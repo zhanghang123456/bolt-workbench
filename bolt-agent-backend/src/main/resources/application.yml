@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: bolt-agent-backend
+
+server:
+  port: 8080
+
+bolt:
+  backend:
+    route-policy:
+      models: legacy
+      llmcall: legacy
+      enhancer: legacy
+      chat: legacy
+    credential:
+      priority:
+        - request
+        - cookie
+        - config
+
+logging:
+  level:
+    root: INFO
+    com.bolt.workbench.backend: INFO
+    org.springframework.web: INFO
