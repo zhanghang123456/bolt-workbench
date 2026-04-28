@@ -1,0 +1,61 @@
+package com.bolt.workbench.backend.modules.model.infrastructure.provider;
+
+import com.bolt.workbench.backend.modules.model.domain.DynamicModelProvider;
+import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
+import com.bolt.workbench.backend.modules.model.domain.ProviderCapabilities;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderCredentialContext;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderRuntimeConfig;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Map;
+
+@Component
+public class LmStudioProviderAdapter extends AbstractModelProviderAdapter implements DynamicModelProvider {
+
+    private final LocalRuntimeUrlResolver localRuntimeUrlResolver;
+
+    public LmStudioProviderAdapter(ObjectMapper objectMapper, LocalRuntimeUrlResolver localRuntimeUrlResolver) {
+        super(
+                objectMapper,
+                ProviderDescriptor.builder()
+                        .name("LMStudio")
+                        .apiKeyLink("https://lmstudio.ai/")
+                        .labelForGetApiKey("Get LMStudio")
+                        .icon("i-ph:cloud-arrow-down")
+                        .capabilities(new ProviderCapabilities(true, true, true, true, true, true))
+                        .build(),
+                ProviderRuntimeConfig.builder()
+                        .defaultBaseUrl("http://localhost:1234")
+                        .baseUrlEnvKey("LMSTUDIO_API_BASE_URL")
+                        .supportsCustomBaseUrl(true)
+                        .build(),
+                List.of());
+        this.localRuntimeUrlResolver = localRuntimeUrlResolver;
+    }
+
+    @Override
+    public List<ModelInfo> fetchDynamicModels(ProviderCredentialContext context, boolean forceRefresh) {
+        String baseUrl = localRuntimeUrlResolver.resolve(resolveBaseUrl(context));
+        if (baseUrl == null) {
+            return List.of();
+        }
+        try {
+            JsonNode root = getJson(baseUrl + "/v1/models", Map.of());
+            List<ModelInfo> items = new java.util.ArrayList<>();
+            for (JsonNode node : root.path("data")) {
+                String modelName = node.path("id").asText(null);
+                if (modelName == null) {
+                    continue;
+                }
+                items.add(new ModelInfo(modelName, modelName, name(), 8000, null));
+            }
+            return items;
+        } catch (Exception exception) {
+            log.warn("Failed to fetch LMStudio dynamic models", exception);
+            return List.of();
+        }
+    }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Third-Party API Evidence Guard"
+  short_description: "Check local usage, official docs, and latest evidence"
+  default_prompt: "Use $search-evidence-migration to implement code that touches third-party libraries or APIs with verified official usage and current best practices."

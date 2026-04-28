@@ -2,8 +2,8 @@ package com.bolt.workbench.backend.infrastructure.web;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
-import com.bolt.workbench.backend.compatibility.dto.stream.StreamEventDto;
-import com.bolt.workbench.backend.compatibility.serializer.StreamEventSerializer;
+import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
+import com.bolt.workbench.backend.contract.serializer.StreamEventSerializer;
 import lombok.RequiredArgsConstructor;
 import java.nio.charset.StandardCharsets;
 import org.reactivestreams.Publisher;

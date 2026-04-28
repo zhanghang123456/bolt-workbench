@@ -1,0 +1,93 @@
+package com.bolt.workbench.backend.modules.model.infrastructure.credential;
+
+import com.bolt.workbench.backend.common.constants.HeaderNames;
+import com.bolt.workbench.backend.common.dto.RequestContext;
+import com.bolt.workbench.backend.contract.parser.BoltContractCookieParser;
+import com.bolt.workbench.backend.modules.model.contract.parser.ProviderSettingCookieParser;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.env.MockEnvironment;
+
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class CompositeCredentialResolverTest {
+
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+    @Test
+    void shouldMergeBodyHeaderCookieEnvAndDefaultByPriority() {
+        CompositeCredentialResolver resolver = new CompositeCredentialResolver(
+                new RequestBodyCredentialResolver(),
+                new HeaderCredentialResolver(),
+                new CookieCredentialResolver(
+                        new BoltContractCookieParser(objectMapper),
+                        new ProviderSettingCookieParser(objectMapper)),
+                new EnvCredentialResolver(new MockEnvironment()
+                        .withProperty("OPENAI_API_KEY", "sk-env")
+                        .withProperty("OPENAI_BASE_URL", "https://env.example.com")),
+                new ProviderDefaultCredentialResolver());
+
+        RequestContext requestContext = new RequestContext(
+                "trace-1",
+                "request-1",
+                null,
+                null,
+                null,
+                Map.of(
+                        HeaderNames.AUTHORIZATION, "Bearer sk-header",
+                        HeaderNames.X_PROVIDER, "openai"),
+                Map.of(
+                        "apiKeys", "{\"OpenAI\":\"sk-cookie\"}",
+                        "providers", "{\"OpenAI\":{\"enabled\":true,\"baseUrl\":\"https://cookie.example.com\"}}",
+                        "selectedProvider", "OpenAI"));
+
+        ProviderCredentialContext context = resolver.resolve(
+                "OpenAI",
+                requestContext,
+                Map.of("provider", "OpenAI", "apiKey", "sk-body"),
+                ProviderRuntimeConfig.builder()
+                        .defaultBaseUrl("https://default.example.com")
+                        .baseUrlEnvKey("OPENAI_BASE_URL")
+                        .apiTokenEnvKey("OPENAI_API_KEY")
+                        .supportsCustomBaseUrl(true)
+                        .build());
+
+        assertEquals("OpenAI", context.getProviderName());
+        assertEquals("sk-body", context.getApiKey());
+        assertEquals("https://cookie.example.com", context.getBaseUrl());
+        assertTrue(Boolean.TRUE.equals(context.getEnabled()));
+        assertEquals(CredentialSource.REQUEST_BODY, context.getCredentialSource());
+    }
+
+    @Test
+    void shouldFallbackToEnvironmentAndProviderDefault() {
+        CompositeCredentialResolver resolver = new CompositeCredentialResolver(
+                new RequestBodyCredentialResolver(),
+                new HeaderCredentialResolver(),
+                new CookieCredentialResolver(
+                        new BoltContractCookieParser(objectMapper),
+                        new ProviderSettingCookieParser(objectMapper)),
+                new EnvCredentialResolver(new MockEnvironment()
+                        .withProperty("OPENAI_LIKE_API_KEY", "sk-env")),
+                new ProviderDefaultCredentialResolver());
+
+        ProviderCredentialContext context = resolver.resolve(
+                "OpenAILike",
+                new RequestContext("trace-1", "request-1", null, null, null, Map.of(), Map.of()),
+                Map.of(),
+                ProviderRuntimeConfig.builder()
+                        .defaultBaseUrl("https://compatible.example.com/v1")
+                        .apiTokenEnvKey("OPENAI_LIKE_API_KEY")
+                        .supportsCustomBaseUrl(true)
+                        .build());
+
+        assertEquals("OpenAILike", context.getProviderName());
+        assertEquals("sk-env", context.getApiKey());
+        assertEquals("https://compatible.example.com/v1", context.getBaseUrl());
+        assertFalse(context.getRawSettings().containsKey("apiKey"));
+    }
+}

@@ -1,0 +1,15 @@
+package com.bolt.workbench.backend.modules.model.domain;
+
+import lombok.AllArgsConstructor;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+@Data
+@NoArgsConstructor
+@AllArgsConstructor
+public class ProviderConfig {
+
+    private String baseUrlKey;
+    private String baseUrl;
+    private String apiTokenKey;
+}

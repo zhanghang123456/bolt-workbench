@@ -1,0 +1,32 @@
+package com.bolt.workbench.backend.modules.model.infrastructure.credential;
+
+import lombok.AllArgsConstructor;
+import lombok.Builder;
+import lombok.Data;
+import lombok.NoArgsConstructor;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+@Data
+@Builder(toBuilder = true)
+@NoArgsConstructor
+@AllArgsConstructor
+public class ProviderCredentialContext {
+
+    private String providerName;
+    private String apiKey;
+    private String baseUrl;
+    private Boolean enabled;
+    @Builder.Default
+    private Map<String, Object> rawSettings = new LinkedHashMap<>();
+    private CredentialSource credentialSource;
+
+    public boolean hasApiKey() {
+        return apiKey != null && !apiKey.isBlank();
+    }
+
+    public boolean hasBaseUrl() {
+        return baseUrl != null && !baseUrl.isBlank();
+    }
+}

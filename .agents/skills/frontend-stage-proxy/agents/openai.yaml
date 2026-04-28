@@ -1,0 +1,4 @@
+interface:
+  display_name: "前端阶段代理"
+  short_description: "用于 bolt.diy 前端阶段 route 薄代理改造与兼容约束"
+  default_prompt: "Use $frontend-stage-proxy to apply the frontend stage route proxy constraints."
