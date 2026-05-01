@@ -17,6 +17,34 @@ bolt:
         - request
         - cookie
         - config
+  llm:
+    max-tokens: 128000
+    fallback-completion-token-cap: 16384
+    completion-limits:
+      OpenAI: 4096
+      Github: 4096
+      Anthropic: 64000
+      Google: 8192
+      Cohere: 4000
+      DeepSeek: 8192
+      Groq: 8192
+      HuggingFace: 4096
+      Mistral: 8192
+      Ollama: 8192
+      OpenRouter: 8192
+      Perplexity: 8192
+      Together: 8192
+      xAI: 8192
+      LMStudio: 8192
+      OpenAILike: 8192
+      AmazonBedrock: 8192
+      Hyperbolic: 8192
+  context:
+    enabled-default: true
+    strict-file-selection: false
+    max-context-files: 5
+    recent-message-window: 3
+    max-file-size-chars: 120000
 
 logging:
   level:

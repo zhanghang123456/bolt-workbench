@@ -1,0 +1,120 @@
+package com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j;
+
+import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
+import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
+import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ToolChoice;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 将 llm 领域 prompt/options 映射为 LangChain4j 请求，隔离第三方 request 细节。
+ */
+@Component
+public class LangChain4jMessageMapper {
+
+    /**
+     * 复用应用层准备好的桥接结果，统一生成同步调用所需的 ChatRequest。
+     */
+    public ChatRequest toRequest(LlmCallApplicationService.PreparedExecution preparedExecution) {
+        if (preparedExecution == null) {
+            return ChatRequest.builder().build();
+        }
+        return toRequest(
+                preparedExecution.getPrompt(),
+                preparedExecution.getOptions(),
+                preparedExecution.getBridge() == null ? null : preparedExecution.getBridge().getModelSelection());
+    }
+
+    /**
+     * 同时处理 system/user/assistant 消息以及 token、temperature 等公共参数。
+     */
+    ChatRequest toRequest(LlmPrompt prompt, LlmExecutionOptions options, ModelSelection modelSelection) {
+        ChatRequest.Builder builder = ChatRequest.builder()
+                .messages(toMessages(prompt));
+        if (shouldUseOpenAiReasoningParameters(options, modelSelection)) {
+            builder.parameters(buildOpenAiReasoningParameters(options));
+        } else {
+            if (options != null && options.getTemperature() != null) {
+                builder.temperature(options.getTemperature());
+            }
+            if (Boolean.TRUE.equals(options == null ? null : options.getToolChoiceNone())) {
+                builder.toolChoice(ToolChoice.NONE);
+            }
+            if (options != null && options.getMaxTokens() != null) {
+                builder.maxOutputTokens(options.getMaxTokens());
+            }
+        }
+        return builder.build();
+    }
+
+    private List<ChatMessage> toMessages(LlmPrompt prompt) {
+        List<ChatMessage> messages = new ArrayList<>();
+        if (prompt == null) {
+            return messages;
+        }
+        if (hasText(prompt.getSystem())) {
+            messages.add(SystemMessage.from(prompt.getSystem()));
+        }
+        if (prompt.getMessages() == null) {
+            return messages;
+        }
+        for (LlmPromptMessage message : prompt.getMessages()) {
+            ChatMessage mappedMessage = toMessage(message);
+            if (mappedMessage != null) {
+                messages.add(mappedMessage);
+            }
+        }
+        return messages;
+    }
+
+    private ChatMessage toMessage(LlmPromptMessage message) {
+        if (message == null || !hasText(message.getContent())) {
+            return null;
+        }
+        LlmPromptRole role = message.getRole() == null ? LlmPromptRole.USER : message.getRole();
+        return switch (role) {
+            case SYSTEM -> SystemMessage.from(message.getContent());
+            case ASSISTANT -> AiMessage.from(message.getContent());
+            case USER -> UserMessage.from(message.getContent());
+        };
+    }
+
+    private boolean shouldUseOpenAiReasoningParameters(LlmExecutionOptions options, ModelSelection modelSelection) {
+        if (options == null || options.getMaxCompletionTokens() == null || !Boolean.TRUE.equals(options.getReasoningModel())) {
+            return false;
+        }
+        String provider = modelSelection == null ? null : modelSelection.getProvider();
+        return "OpenAI".equals(provider)
+                || "OpenRouter".equals(provider)
+                || "LMStudio".equals(provider)
+                || "OpenAILike".equals(provider);
+    }
+
+    private OpenAiChatRequestParameters buildOpenAiReasoningParameters(LlmExecutionOptions options) {
+        OpenAiChatRequestParameters.Builder builder = OpenAiChatRequestParameters.builder()
+                .maxCompletionTokens(options.getMaxCompletionTokens());
+        if (options.getTemperature() != null) {
+            builder.temperature(options.getTemperature());
+        }
+        if (Boolean.TRUE.equals(options.getToolChoiceNone())) {
+            builder.toolChoice(ToolChoice.NONE);
+        }
+        return builder.build();
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+}

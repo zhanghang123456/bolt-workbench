@@ -1,4 +1,5 @@
 interface Env {
+  BOLT_AGENT_BACKEND_URL: string;
   RUNNING_IN_DOCKER: Settings;
   DEFAULT_NUM_CTX: Settings;
   ANTHROPIC_API_KEY: string;

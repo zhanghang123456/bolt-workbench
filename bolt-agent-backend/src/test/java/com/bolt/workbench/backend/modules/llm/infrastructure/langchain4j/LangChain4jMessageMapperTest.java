@@ -1,0 +1,90 @@
+package com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j;
+
+import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
+import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ToolChoice;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+
+class LangChain4jMessageMapperTest {
+
+    private final LangChain4jMessageMapper mapper = new LangChain4jMessageMapper();
+
+    @Test
+    void shouldMapSystemUserAndAssistantMessages() {
+        ChatRequest request = mapper.toRequest(
+                new LlmPrompt("system",
+                        List.of(
+                                new LlmPromptMessage(LlmPromptRole.USER, "hello"),
+                                new LlmPromptMessage(LlmPromptRole.ASSISTANT, "draft"))),
+                LlmExecutionOptions.builder()
+                        .temperature(0.6)
+                        .toolChoiceNone(true)
+                        .maxTokens(256)
+                        .reasoningModel(false)
+                        .build(),
+                new ModelSelection("OpenAI", "gpt-4o"));
+
+        assertEquals(3, request.messages().size());
+        assertInstanceOf(SystemMessage.class, request.messages().get(0));
+        assertInstanceOf(UserMessage.class, request.messages().get(1));
+        assertInstanceOf(AiMessage.class, request.messages().get(2));
+        assertEquals("system", ((SystemMessage) request.messages().get(0)).text());
+        assertEquals("hello", ((UserMessage) request.messages().get(1)).singleText());
+        assertEquals("draft", ((AiMessage) request.messages().get(2)).text());
+        assertSame(ToolChoice.NONE, request.toolChoice());
+        assertEquals(0.6, request.temperature());
+        assertEquals(256, request.maxOutputTokens());
+    }
+
+    @Test
+    void shouldUseMaxCompletionTokensForReasoningOpenAiModels() {
+        ChatRequest request = mapper.toRequest(
+                LlmPrompt.singleUserMessage("system", "question"),
+                LlmExecutionOptions.builder()
+                        .temperature(1D)
+                        .maxCompletionTokens(1024)
+                        .toolChoiceNone(true)
+                        .reasoningModel(true)
+                        .build(),
+                new ModelSelection("OpenAI", "gpt-5"));
+
+        assertNull(request.maxOutputTokens());
+        assertInstanceOf(OpenAiChatRequestParameters.class, request.parameters());
+        assertEquals(1024, ((OpenAiChatRequestParameters) request.parameters()).maxCompletionTokens());
+        assertEquals(1D, ((OpenAiChatRequestParameters) request.parameters()).temperature());
+        assertSame(ToolChoice.NONE, ((OpenAiChatRequestParameters) request.parameters()).toolChoice());
+    }
+
+    @Test
+    void shouldKeepNonReasoningRequestsOnCommonMaxOutputTokens() {
+        ChatRequest request = mapper.toRequest(
+                LlmPrompt.singleUserMessage(null, "question"),
+                LlmExecutionOptions.builder()
+                        .temperature(0D)
+                        .maxTokens(512)
+                        .toolChoiceNone(false)
+                        .reasoningModel(false)
+                        .build(),
+                new ModelSelection("Anthropic", "claude-3-5-sonnet"));
+
+        assertEquals(512, request.maxOutputTokens());
+        assertNull(request.toolChoice());
+        assertEquals(0D, request.temperature());
+        assertEquals(512, request.parameters().maxOutputTokens());
+    }
+}

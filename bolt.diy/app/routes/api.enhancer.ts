@@ -1,137 +1,58 @@
 import { type ActionFunctionArgs } from '@remix-run/cloudflare';
-import { streamText } from '~/lib/.server/llm/stream-text';
-import { stripIndents } from '~/utils/stripIndent';
-import type { ProviderInfo } from '~/types/model';
-import { getApiKeysFromCookie, getProviderSettingsFromCookie } from '~/lib/api/cookies';
-import { createScopedLogger } from '~/utils/logger';
 
-export async function action(args: ActionFunctionArgs) {
-  return enhancerAction(args);
+const DEFAULT_BACKEND_BASE_URL = 'http://localhost:8080';
+
+type BackendProxyContext = {
+  cloudflare?: {
+    env?: {
+      BOLT_AGENT_BACKEND_URL?: string;
+    };
+  };
+};
+
+function resolveBackendBaseUrl(context?: BackendProxyContext) {
+  return (
+    context?.cloudflare?.env?.BOLT_AGENT_BACKEND_URL ||
+    process.env.BOLT_AGENT_BACKEND_URL ||
+    DEFAULT_BACKEND_BASE_URL
+  ).replace(/\/+$/, '');
 }
 
-const logger = createScopedLogger('api.enhancher');
+function buildBackendEnhancerUrl(request: Request, context?: BackendProxyContext) {
+  const requestUrl = new URL(request.url);
+  const backendUrl = new URL(`${resolveBackendBaseUrl(context)}/api/enhancer`);
+  backendUrl.search = requestUrl.search;
+  return backendUrl;
+}
 
-async function enhancerAction({ context, request }: ActionFunctionArgs) {
-  const { message, model, provider } = await request.json<{
-    message: string;
-    model: string;
-    provider: ProviderInfo;
-    apiKeys?: Record<string, string>;
-  }>();
+function forwardHeaders(request: Request) {
+  const headers = new Headers(request.headers);
+  headers.delete('host');
+  headers.delete('content-length');
+  return headers;
+}
 
-  const { name: providerName } = provider;
+/**
+ * enhancer 已迁移到后端，这里只保留原路径并原样透传 raw text stream。
+ */
+export async function action({ request, context }: ActionFunctionArgs) {
+  const backendUrl = buildBackendEnhancerUrl(request, context);
+  const fetchOptions: RequestInit & { duplex?: 'half' } = {
+    method: request.method,
+    headers: forwardHeaders(request),
+    redirect: 'follow',
+  };
 
-  // validate 'model' and 'provider' fields
-  if (!model || typeof model !== 'string') {
-    throw new Response('Invalid or missing model', {
-      status: 400,
-      statusText: 'Bad Request',
-    });
+  if (!['GET', 'HEAD'].includes(request.method)) {
+    fetchOptions.body = request.body;
+    fetchOptions.duplex = 'half';
   }
 
-  if (!providerName || typeof providerName !== 'string') {
-    throw new Response('Invalid or missing provider', {
-      status: 400,
-      statusText: 'Bad Request',
-    });
-  }
+  const response = await fetch(backendUrl, fetchOptions);
 
-  const cookieHeader = request.headers.get('Cookie');
-  const apiKeys = getApiKeysFromCookie(cookieHeader);
-  const providerSettings = getProviderSettingsFromCookie(cookieHeader);
-
-  try {
-    const result = await streamText({
-      messages: [
-        {
-          role: 'user',
-          content:
-            `[Model: ${model}]\n\n[Provider: ${providerName}]\n\n` +
-            stripIndents`
-            You are a professional prompt engineer specializing in crafting precise, effective prompts.
-            Your task is to enhance prompts by making them more specific, actionable, and effective.
-
-            I want you to improve the user prompt that is wrapped in \`<original_prompt>\` tags.
-
-            For valid prompts:
-            - Make instructions explicit and unambiguous
-            - Add relevant context and constraints
-            - Remove redundant information
-            - Maintain the core intent
-            - Ensure the prompt is self-contained
-            - Use professional language
-
-            For invalid or unclear prompts:
-            - Respond with clear, professional guidance
-            - Keep responses concise and actionable
-            - Maintain a helpful, constructive tone
-            - Focus on what the user should provide
-            - Use a standard template for consistency
-
-            IMPORTANT: Your response must ONLY contain the enhanced prompt text.
-            Do not include any explanations, metadata, or wrapper tags.
-
-            <original_prompt>
-              ${message}
-            </original_prompt>
-          `,
-        },
-      ],
-      env: context.cloudflare?.env as any,
-      apiKeys,
-      providerSettings,
-      options: {
-        system:
-          'You are a senior software principal architect, you should help the user analyse the user query and enrich it with the necessary context and constraints to make it more specific, actionable, and effective. You should also ensure that the prompt is self-contained and uses professional language. Your response should ONLY contain the enhanced prompt text. Do not include any explanations, metadata, or wrapper tags.',
-
-        /*
-         * onError: (event) => {
-         *   throw new Response(null, {
-         *     status: 500,
-         *     statusText: 'Internal Server Error',
-         *   });
-         * }
-         */
-      },
-    });
-
-    // Handle streaming errors in a non-blocking way
-    (async () => {
-      try {
-        for await (const part of result.fullStream) {
-          if (part.type === 'error') {
-            const error: any = part.error;
-            logger.error('Streaming error:', error);
-            break;
-          }
-        }
-      } catch (error) {
-        logger.error('Error processing stream:', error);
-      }
-    })();
-
-    // Return the text stream directly since it's already text data
-    return new Response(result.textStream, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/event-stream',
-        Connection: 'keep-alive',
-        'Cache-Control': 'no-cache',
-      },
-    });
-  } catch (error: unknown) {
-    console.log(error);
-
-    if (error instanceof Error && error.message?.includes('API key')) {
-      throw new Response('Invalid or missing API key', {
-        status: 401,
-        statusText: 'Unauthorized',
-      });
-    }
-
-    throw new Response(null, {
-      status: 500,
-      statusText: 'Internal Server Error',
-    });
-  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
 }
