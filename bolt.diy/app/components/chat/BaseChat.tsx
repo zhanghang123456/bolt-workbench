@@ -218,7 +218,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
           .then((response) => response.json())
           .then((data) => {
             const typedData = data as { modelList: ModelInfo[] };
-            setModelList(typedData.modelList);
+            setModelList(typedData.modelList ?? []);
           })
           .catch((error) => {
             console.error('Error fetching model list:', error);
@@ -241,15 +241,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       try {
         const response = await fetch(`/api/models/${encodeURIComponent(providerName)}`);
         const data = await response.json();
-        providerModels = (data as { modelList: ModelInfo[] }).modelList;
+        providerModels = (data as { modelList?: ModelInfo[] }).modelList ?? [];
       } catch (error) {
         console.error('Error loading dynamic models for:', providerName, error);
       }
 
       // Only update models for the specific provider
       setModelList((prevModels) => {
-        const otherModels = prevModels.filter((model) => model.provider !== providerName);
-        return [...otherModels, ...providerModels];
+        const safePrevModels = Array.isArray(prevModels) ? prevModels : [];
+        const safeProviderModels = Array.isArray(providerModels) ? providerModels : [];
+        const otherModels = safePrevModels.filter((model) => model.provider !== providerName);
+        return [...otherModels, ...safeProviderModels];
       });
       setIsModelLoading(undefined);
     };

@@ -11,12 +11,17 @@ bolt:
       models: legacy
       llmcall: legacy
       enhancer: legacy
-      chat: legacy
+      chat: spring
     credential:
       priority:
         - request
         - cookie
         - config
+  chat:
+    fake-stream:
+      # 阶段 2 切换期：先开 fake 流验证 前端→Remix proxy→Java→SSE→useChat 管道
+      # 管道验证通过后改为 false 切到真实 ChatApplicationService 链路
+      enabled: true
   llm:
     max-tokens: 128000
     fallback-completion-token-cap: 16384
