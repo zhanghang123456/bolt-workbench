@@ -7,6 +7,7 @@ import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.response.CommonResponseMetadataDto;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
+import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.ReasoningModelPolicy;
 import com.bolt.workbench.backend.modules.llm.domain.TokenLimitPolicy;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jLlmExecutor;
@@ -26,18 +27,20 @@ import dev.langchain4j.model.chat.StreamingChatModel;
 import lombok.Builder;
 import lombok.RequiredArgsConstructor;
 import lombok.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * 统一负责 llm -> model 模块桥接，避免在 llm 内重复 provider/model/credential 解析逻辑。
  */
 @Service
-@RequiredArgsConstructor
+@RequiredArgsConstructor(onConstructor_ = @Autowired)
 public class LlmCallApplicationService {
 
     private final ModelCatalogApplicationService modelCatalogApplicationService;
@@ -87,6 +90,13 @@ public class LlmCallApplicationService {
      * streamOutput=true 时复用 prepareExecution，并把执行委托给流式 executor。
      */
     public Flux<String> stream(LlmExecutionCommand command) {
+        return stream(command, null);
+    }
+
+    /**
+     * 为需要 completion 元数据的调用方补充观察点，同时保持既有 Flux<String> 返回契约不变。
+     */
+    public Flux<String> stream(LlmExecutionCommand command, Consumer<LlmTextResult> completionConsumer) {
         LlmExecutionCommand safeCommand = requireCommand(command);
         if (!isStreaming(safeCommand.getOptions())) {
             throw new BizException(
@@ -96,7 +106,7 @@ public class LlmCallApplicationService {
         if (langChain4jStreamingLlmExecutor == null) {
             throw new BizException(ErrorCodes.INVALID_REQUEST, "Streaming executor is not configured");
         }
-        return langChain4jStreamingLlmExecutor.execute(prepareExecution(safeCommand));
+        return langChain4jStreamingLlmExecutor.execute(prepareExecution(safeCommand), safeCompletionConsumer(completionConsumer));
     }
 
     /**
@@ -235,6 +245,11 @@ public class LlmCallApplicationService {
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private Consumer<LlmTextResult> safeCompletionConsumer(Consumer<LlmTextResult> completionConsumer) {
+        return completionConsumer == null ? ignored -> {
+        } : completionConsumer;
     }
 
     private CommonResponseMetadataDto toResponseMetadata(RequestContext requestContext) {

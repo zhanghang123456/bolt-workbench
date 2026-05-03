@@ -33,10 +33,8 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
                         protocolLine("2", java.util.List.of(Map.of(
                                 "type", "progress",
                                 "label", progressEventDto.getStage(),
-                                "status", progressEventDto.getProgress() != null && progressEventDto.getProgress() >= 100
-                                        ? "complete"
-                                        : "in-progress",
-                                "order", defaultNumber(progressEventDto.getProgress()),
+                                "status", defaultProgressStatus(progressEventDto.getStatus()),
+                                "order", defaultNumber(progressEventDto.getOrder()),
                                 "message", progressEventDto.getMessage())));
                 case AnnotationEventDto annotationEventDto ->
                         protocolLine("8", java.util.List.of(buildAnnotationPayload(annotationEventDto)));
@@ -57,8 +55,9 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
                         protocolLine("d", Map.of(
                                 "finishReason", defaultFinishReason(doneEventDto.getFinishReason()),
                                 "usage", Map.of(
-                                        "promptTokens", 0,
-                                        "completionTokens", 0)));
+                                        "promptTokens", defaultNumber(doneEventDto.getPromptTokens()),
+                                        "completionTokens", defaultNumber(doneEventDto.getCompletionTokens()),
+                                        "totalTokens", defaultNumber(doneEventDto.getTotalTokens()))));
                 default ->
                         protocolLine("2", java.util.List.of(event));
             };
@@ -86,6 +85,10 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
 
     private String defaultFinishReason(String finishReason) {
         return (finishReason == null || finishReason.isBlank()) ? "stop" : finishReason;
+    }
+
+    private String defaultProgressStatus(String status) {
+        return (status == null || status.isBlank()) ? "in-progress" : status;
     }
 
     private String protocolLine(String prefix, Object value) throws JsonProcessingException {

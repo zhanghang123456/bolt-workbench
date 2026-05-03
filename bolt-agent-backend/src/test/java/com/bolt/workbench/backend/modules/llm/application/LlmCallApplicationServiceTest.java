@@ -36,6 +36,8 @@ import reactor.core.publisher.Flux;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -308,7 +310,7 @@ class LlmCallApplicationServiceTest {
                 .thenReturn(credentialContext);
         Mockito.when(providerModelFactoryRouter.createStreamingChatModel(Mockito.any(), Mockito.same(credentialContext)))
                 .thenReturn(streamingChatModel);
-        Mockito.when(streamingLlmExecutor.execute(Mockito.any())).thenReturn(Flux.just("hel", "lo"));
+        Mockito.when(streamingLlmExecutor.execute(Mockito.any(), Mockito.any())).thenReturn(Flux.just("hel", "lo"));
 
         Flux<String> result = service.stream(LlmExecutionCommand.builder()
                 .requestContext(requestContext)
@@ -320,8 +322,63 @@ class LlmCallApplicationServiceTest {
                 .build());
 
         assertEquals(List.of("hel", "lo"), result.collectList().block());
-        Mockito.verify(streamingLlmExecutor).execute(Mockito.any(LlmCallApplicationService.PreparedExecution.class));
+        Mockito.verify(streamingLlmExecutor).execute(Mockito.any(LlmCallApplicationService.PreparedExecution.class), Mockito.any());
         Mockito.verifyNoInteractions(langChain4jLlmExecutor);
+    }
+
+    @Test
+    void shouldForwardCompletionObserverToStreamingExecutor() {
+        ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
+        ProviderApplicationService providerApplicationService = Mockito.mock(ProviderApplicationService.class);
+        CompositeCredentialResolver compositeCredentialResolver = Mockito.mock(CompositeCredentialResolver.class);
+        ProviderModelFactoryRouter providerModelFactoryRouter = Mockito.mock(ProviderModelFactoryRouter.class);
+        LangChain4jLlmExecutor langChain4jLlmExecutor = Mockito.mock(LangChain4jLlmExecutor.class);
+        LangChain4jStreamingLlmExecutor streamingLlmExecutor = Mockito.mock(LangChain4jStreamingLlmExecutor.class);
+        LlmCallApplicationService service = new LlmCallApplicationService(
+                modelCatalogApplicationService,
+                providerApplicationService,
+                compositeCredentialResolver,
+                providerModelFactoryRouter,
+                tokenLimitPolicy(),
+                new ReasoningModelPolicy(),
+                langChain4jLlmExecutor,
+                streamingLlmExecutor);
+
+        RequestContext requestContext = new RequestContext("trace-stream-observer", "req-stream-observer", null, null, null, Map.of(), Map.of());
+        ProviderRuntimeConfig runtimeConfig = ProviderRuntimeConfig.builder().defaultBaseUrl("https://api.openai.com").build();
+        ProviderCredentialContext credentialContext = ProviderCredentialContext.builder().providerName("OpenAI").apiKey("sk-test").build();
+        ModelProvider provider = provider("OpenAI", runtimeConfig, new ProviderCapabilities(false, true, true, true, false, true));
+        StreamingChatModel streamingChatModel = Mockito.mock(StreamingChatModel.class);
+        AtomicReference<Consumer<LlmTextResult>> observerRef = new AtomicReference<>();
+
+        Mockito.when(providerApplicationService.requireProvider("OpenAI")).thenReturn(provider);
+        Mockito.when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
+                .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4o", "GPT-4o", "OpenAI", 128000, 16384)), List.of(), null));
+        Mockito.when(compositeCredentialResolver.resolve(Mockito.eq("OpenAI"), Mockito.same(requestContext), Mockito.anyMap(), Mockito.same(runtimeConfig)))
+                .thenReturn(credentialContext);
+        Mockito.when(providerModelFactoryRouter.createStreamingChatModel(Mockito.any(), Mockito.same(credentialContext)))
+                .thenReturn(streamingChatModel);
+        Mockito.when(streamingLlmExecutor.execute(Mockito.any(), Mockito.any()))
+                .thenAnswer(invocation -> {
+                    observerRef.set(invocation.getArgument(1));
+                    return Flux.just("token");
+                });
+
+        Flux<String> result = service.stream(
+                LlmExecutionCommand.builder()
+                        .requestContext(requestContext)
+                        .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
+                        .providerName("OpenAI")
+                        .prompt(LlmPrompt.singleUserMessage("system", "message"))
+                        .options(new LlmExecutionOptions(null, 256, null, null, null, true))
+                        .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
+                        .build(),
+                completion -> {
+                });
+
+        assertEquals(List.of("token"), result.collectList().block());
+        assertNotNull(observerRef.get());
+        Mockito.verify(streamingLlmExecutor).execute(Mockito.any(LlmCallApplicationService.PreparedExecution.class), Mockito.any());
     }
 
     @Test

@@ -1,0 +1,66 @@
+package com.bolt.workbench.backend.modules.chat.api;
+
+import com.bolt.workbench.backend.common.flag.FeatureFlagService;
+import com.bolt.workbench.backend.common.constants.ErrorCodes;
+import com.bolt.workbench.backend.common.dto.RequestContext;
+import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.infrastructure.web.RequestContextExtractor;
+import com.bolt.workbench.backend.infrastructure.web.SseResponseWriter;
+import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
+import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
+import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.core.io.buffer.DataBuffer;
+import reactor.core.publisher.Mono;
+
+/**
+ * `/api/chat` 只负责提取上下文、映射命令并把事件流交给 legacy writer。
+ */
+@RestController
+@RequestMapping("/api/chat")
+@RequiredArgsConstructor
+public class ChatController {
+
+    private static final String CHAT_ROUTE_DISABLED_MESSAGE = "Spring chat route is disabled when bolt.backend.route-policy.chat=legacy";
+
+    private final ChatApplicationService chatApplicationService;
+    private final FeatureFlagService featureFlagService;
+    private final RequestContextExtractor requestContextExtractor;
+    private final ChatApiMapper chatApiMapper;
+    private final SseResponseWriter sseResponseWriter;
+
+    /**
+     * 保持 controller 仅做接线，不在这里展开 summary、provider 或 continuation 细节。
+     */
+    @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Mono<Void> chat(@RequestBody Mono<ChatRequestDto> requestBody, ServerWebExchange exchange) {
+        // 通过显式 feature flag 守住 `/api/chat`，确保默认 legacy 配置可直接回滚。
+        if (!featureFlagService.useSpringForChat()) {
+            return writeRouteDisabled(exchange);
+        }
+        RequestContext requestContext = requestContextExtractor.extract(exchange);
+        return requestBody
+                .switchIfEmpty(Mono.error(new BizException(ErrorCodes.INVALID_REQUEST, "Request body is required")))
+                .map(request -> chatApiMapper.toExecutionCommand(request, requestContext))
+                .flatMap(command -> sseResponseWriter.write(exchange.getResponse(), chatApplicationService.stream(command)));
+    }
+
+    /**
+     * legacy 模式下直接拒绝当前 Spring chat 路由，避免请求误入未启用链路。
+     */
+    private Mono<Void> writeRouteDisabled(ServerWebExchange exchange) {
+        exchange.getResponse().setStatusCode(HttpStatus.NOT_FOUND);
+        exchange.getResponse().getHeaders().setContentType(MediaType.TEXT_PLAIN);
+        DataBuffer body = exchange.getResponse()
+                .bufferFactory()
+                .wrap(CHAT_ROUTE_DISABLED_MESSAGE.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return exchange.getResponse().writeWith(Mono.just(body));
+    }
+}

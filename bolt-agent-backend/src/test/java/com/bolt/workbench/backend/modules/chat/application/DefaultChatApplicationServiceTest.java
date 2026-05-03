@@ -1,0 +1,477 @@
+package com.bolt.workbench.backend.modules.chat.application;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.nullable;
+
+import com.bolt.workbench.backend.common.dto.ProviderConfigRefDto;
+import com.bolt.workbench.backend.common.dto.RequestContext;
+import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.contract.dto.stream.AnnotationEventDto;
+import com.bolt.workbench.backend.contract.dto.stream.DoneEventDto;
+import com.bolt.workbench.backend.contract.dto.stream.ErrorEventDto;
+import com.bolt.workbench.backend.contract.dto.stream.ProgressEventDto;
+import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
+import com.bolt.workbench.backend.contract.dto.stream.TokenEventDto;
+import com.bolt.workbench.backend.contract.dto.stream.UsageEventDto;
+import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.continuation.DefaultChatContinuationOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.progress.DefaultChatProgressCoordinator;
+import com.bolt.workbench.backend.modules.chat.application.usage.DefaultChatUsageAccumulator;
+import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
+import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
+import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
+import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
+import com.bolt.workbench.backend.modules.context.application.ContextUsage;
+import com.bolt.workbench.backend.modules.context.contract.dto.ChatSummaryAnnotationDto;
+import com.bolt.workbench.backend.modules.context.contract.dto.CodeContextAnnotationDto;
+import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
+import com.bolt.workbench.backend.modules.context.domain.ContextMessageRole;
+import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
+import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
+import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
+import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+import reactor.core.publisher.Flux;
+
+class DefaultChatApplicationServiceTest {
+
+    /**
+     * fake 模式必须输出固定事件顺序，供 legacy 协议回放测试直接校验。
+     */
+    @Test
+    void shouldReplayFixedFakeStreamWhenFakeModeEnabled() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                Mockito.mock(LlmCallApplicationService.class),
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                true);
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-fake", "request-1", null, null, null, Map.of(), Map.of()))
+                .build();
+
+        List<StreamEventDto> events = service.stream(command).collectList().block();
+
+        assertEquals(8, events.size());
+        ProgressEventDto started = assertInstanceOf(ProgressEventDto.class, events.get(0));
+        assertEquals("response", started.getStage());
+        assertEquals("in-progress", started.getStatus());
+        assertEquals(5, started.getOrder());
+        assertEquals("Generating Response", started.getMessage());
+        assertEquals("<boltArtifact id=\"fake-artifact\" title=\"Fake Replay\">",
+                assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
+        assertEquals("<boltAction type=\"file\" filePath=\"src/App.tsx\">",
+                assertInstanceOf(TokenEventDto.class, events.get(2)).getToken());
+        assertEquals("Fake protocol replay content", assertInstanceOf(TokenEventDto.class, events.get(3)).getToken());
+        assertEquals("</boltAction></boltArtifact>", assertInstanceOf(TokenEventDto.class, events.get(4)).getToken());
+        UsageEventDto usage = assertInstanceOf(UsageEventDto.class, events.get(5));
+        assertEquals(24, usage.getInputTokens());
+        assertEquals(42, usage.getOutputTokens());
+        assertEquals(66, usage.getTotalTokens());
+        ProgressEventDto completed = assertInstanceOf(ProgressEventDto.class, events.get(6));
+        assertEquals("complete", completed.getStatus());
+        assertEquals(6, completed.getOrder());
+        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(7));
+        assertEquals("stop", done.getFinishReason());
+        assertEquals(66, done.getTotalTokens());
+    }
+
+    /**
+     * 真实模式应先输出最小 progress 骨架，再把 llm token 原样透传为 legacy token 事件。
+     */
+    @Test
+    void shouldBridgeRealStreamingTokensWhenFakeModeDisabled() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
+                .thenAnswer(invocation -> {
+                    Consumer<LlmTextResult> completionConsumer = invocation.getArgument(1);
+                    completionConsumer.accept(LlmTextResult.builder()
+                            .finishReason("STOP")
+                            .usage(new LlmUsage(3, 5, 8))
+                            .build());
+                    return Flux.just("hel", "lo");
+                });
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                false);
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-real", "request-2", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .providerConfig(new ProviderConfigRefDto("OpenAI", "default"))
+                .requestBodyApiKeys(Map.of("OpenAI", "sk-test"))
+                .messages(List.of(
+                        new ChatMessage("sys", ChatMessageRole.SYSTEM, "You are helpful", List.of(), List.of(), List.of(), Map.of()),
+                        new ChatMessage(
+                                "user",
+                                ChatMessageRole.USER,
+                                List.of(Map.of("type", "text", "text", "hello")),
+                                List.of(new ChatMessagePart("text", "hello", null, null, null, Map.of())),
+                                List.of(),
+                                List.of(),
+                                Map.of()),
+                        new ChatMessage("assistant", ChatMessageRole.ASSISTANT, "draft", List.of(), List.of(), List.of(), Map.of())))
+                .build();
+
+        List<StreamEventDto> events = service.stream(command).collectList().block();
+
+        assertEquals(6, events.size());
+        ProgressEventDto started = assertInstanceOf(ProgressEventDto.class, events.get(0));
+        assertEquals("in-progress", started.getStatus());
+        assertEquals("hel", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
+        assertEquals("lo", assertInstanceOf(TokenEventDto.class, events.get(2)).getToken());
+        UsageEventDto usage = assertInstanceOf(UsageEventDto.class, events.get(3));
+        assertEquals(3, usage.getInputTokens());
+        assertEquals(8, usage.getTotalTokens());
+        ProgressEventDto completed = assertInstanceOf(ProgressEventDto.class, events.get(4));
+        assertEquals("complete", completed.getStatus());
+        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(5));
+        assertEquals("STOP", done.getFinishReason());
+        assertEquals(8, done.getTotalTokens());
+
+        ArgumentCaptor<LlmExecutionCommand> commandCaptor = ArgumentCaptor.forClass(LlmExecutionCommand.class);
+        Mockito.verify(llmCallApplicationService).stream(commandCaptor.capture(), nullable(Consumer.class));
+        LlmExecutionCommand llmCommand = commandCaptor.getValue();
+        assertEquals("OpenAI", llmCommand.getProviderName());
+        assertEquals("gpt-4o-mini", llmCommand.getModelSelection().getModel());
+        assertEquals(Boolean.TRUE, llmCommand.getOptions().getStreamOutput());
+        assertEquals("default", llmCommand.getProviderConfig().getConfigKey());
+        assertEquals("sk-test", llmCommand.getRequestBodyApiKeys().get("OpenAI"));
+        assertEquals("You are helpful", llmCommand.getPrompt().getSystem());
+        assertEquals(2, llmCommand.getPrompt().getMessages().size());
+        assertEquals("hello", llmCommand.getPrompt().getMessages().get(0).getContent());
+        assertEquals("draft", llmCommand.getPrompt().getMessages().get(1).getContent());
+    }
+
+    /**
+     * context 打开且存在 files 时，应该先输出 summary/context progress 和 annotation，再继续真实 token 流。
+     */
+    @Test
+    void shouldEmitContextProgressAndAnnotationsBeforeRealTokens() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        ContextPreparationApplicationService contextPreparationApplicationService = Mockito.mock(ContextPreparationApplicationService.class);
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
+                .thenAnswer(invocation -> {
+                    Consumer<LlmTextResult> completionConsumer = invocation.getArgument(1);
+                    completionConsumer.accept(LlmTextResult.builder()
+                            .finishReason("LENGTH")
+                            .usage(new LlmUsage(7, 8, 15))
+                            .build());
+                    return Flux.just("reply");
+                });
+        Mockito.when(contextPreparationApplicationService.prepare(any(), any()))
+                .thenAnswer(invocation -> {
+                    var sink = (com.bolt.workbench.backend.modules.context.application.ContextProgressSink) invocation.getArgument(1);
+                    sink.emit(com.bolt.workbench.backend.modules.context.application.ContextProgressSink.ContextProgressUpdate.of(
+                            "summary",
+                            "in-progress",
+                            "Analysing Request"));
+                    sink.emit(com.bolt.workbench.backend.modules.context.application.ContextProgressSink.ContextProgressUpdate.of(
+                            "summary",
+                            "complete",
+                            "Analysis Complete"));
+                    sink.emit(com.bolt.workbench.backend.modules.context.application.ContextProgressSink.ContextProgressUpdate.of(
+                            "context",
+                            "in-progress",
+                            "Determining Files to Read"));
+                    sink.emit(com.bolt.workbench.backend.modules.context.application.ContextProgressSink.ContextProgressUpdate.of(
+                            "context",
+                            "complete",
+                            "Code Files Selected"));
+                    return ContextPreparationResult.builder()
+                            .enabled(true)
+                            .sanitizedMessages(List.of(new ContextMessage("user", ContextMessageRole.USER, "sanitized prompt", List.of())))
+                            .contextBuffer("<boltArtifact id=\"code-content\" title=\"Code Content\" >...</boltArtifact>")
+                            .chatSummaryAnnotation(new ChatSummaryAnnotationDto("chatSummary", "summary text", "user"))
+                            .codeContextAnnotation(new CodeContextAnnotationDto("codeContext", List.of("src/App.tsx")))
+                            .usage(ContextUsage.of(new LlmUsage(1, 2, 3), new LlmUsage(4, 5, 9)))
+                            .build();
+                });
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                contextPreparationApplicationService,
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                false);
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-context", "request-3", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "hello", List.of(), List.of(), List.of(), Map.of())))
+                .contextOptimization(true)
+                .workspaceFiles(new com.bolt.workbench.backend.modules.context.domain.WorkspaceFileMap(
+                        Map.of("/home/project/src/App.tsx",
+                                new com.bolt.workbench.backend.modules.context.domain.WorkspaceFile(
+                                        new com.bolt.workbench.backend.modules.context.domain.WorkspaceFilePath("/home/project/src/App.tsx", "src/App.tsx"),
+                                        com.bolt.workbench.backend.modules.context.domain.WorkspaceFileType.FILE,
+                                        "console.log('hi')",
+                                        false,
+                                        null,
+                                        null)),
+                        Map.of("src/App.tsx",
+                                new com.bolt.workbench.backend.modules.context.domain.WorkspaceFile(
+                                        new com.bolt.workbench.backend.modules.context.domain.WorkspaceFilePath("/home/project/src/App.tsx", "src/App.tsx"),
+                                        com.bolt.workbench.backend.modules.context.domain.WorkspaceFileType.FILE,
+                                        "console.log('hi')",
+                                        false,
+                                        null,
+                                        null))))
+                .build();
+
+        List<StreamEventDto> events = service.stream(command).collectList().block();
+
+        assertEquals(11, events.size());
+        assertEquals("summary", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
+        assertEquals("summary", assertInstanceOf(ProgressEventDto.class, events.get(1)).getStage());
+        assertEquals("context", assertInstanceOf(ProgressEventDto.class, events.get(2)).getStage());
+        assertEquals("context", assertInstanceOf(ProgressEventDto.class, events.get(3)).getStage());
+        assertEquals("chatSummary", assertInstanceOf(AnnotationEventDto.class, events.get(4)).getAnnotationType());
+        assertEquals("codeContext", assertInstanceOf(AnnotationEventDto.class, events.get(5)).getAnnotationType());
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(6)).getStage());
+        assertEquals("reply", assertInstanceOf(TokenEventDto.class, events.get(7)).getToken());
+        assertEquals(27, assertInstanceOf(UsageEventDto.class, events.get(8)).getTotalTokens());
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(9)).getStage());
+        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(10));
+        assertEquals("LENGTH", done.getFinishReason());
+        assertEquals(27, done.getTotalTokens());
+
+        ArgumentCaptor<LlmExecutionCommand> commandCaptor = ArgumentCaptor.forClass(LlmExecutionCommand.class);
+        Mockito.verify(llmCallApplicationService).stream(commandCaptor.capture(), nullable(Consumer.class));
+        assertEquals("<boltArtifact id=\"code-content\" title=\"Code Content\" >...</boltArtifact>",
+                commandCaptor.getValue().getPrompt().getSystem());
+        assertEquals("sanitized prompt", commandCaptor.getValue().getPrompt().getMessages().get(0).getContent());
+    }
+
+    /**
+     * 流式 preflight 失败必须直接冒泡，避免先发 started 事件后才暴露缺凭证错误。
+     */
+    @Test
+    void shouldBubblePreflightErrorBeforeAnyRealStreamEvent() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        BizException error = new BizException("CREDENTIAL_NOT_FOUND", "Missing api key");
+        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class))).thenThrow(error);
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                false);
+
+        BizException thrown = assertThrows(
+                BizException.class,
+                () -> service.stream(ChatExecutionCommand.builder().build()));
+
+        assertSame(error, thrown);
+    }
+
+    /**
+     * started 后的真实流异常必须转成单个 error 事件，不能再把异常冒泡给全局 handler。
+     */
+    @Test
+    void shouldEmitErrorEventWhenStreamingFailsAfterStarted() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        IllegalStateException error = new IllegalStateException("provider timeout");
+        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
+                .thenReturn(Flux.concat(Flux.just("partial"), Flux.error(error)));
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                false);
+
+        List<StreamEventDto> events = service.stream(ChatExecutionCommand.builder()
+                        .requestContext(new RequestContext("trace-error", "request-4", null, null, null, Map.of(), Map.of()))
+                        .providerName("OpenAI")
+                        .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                        .build())
+                .collectList()
+                .block();
+
+        assertEquals(3, events.size());
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
+        assertEquals("partial", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
+        ErrorEventDto errorEvent = assertInstanceOf(ErrorEventDto.class, events.get(2));
+        assertEquals("Request timed out", errorEvent.getMessage());
+    }
+
+    /**
+     * 首段 length 且未超段数上限时，应在同一响应流中继续下一段并只发一次 done。
+     */
+    @Test
+    void shouldContinueStreamingWhenFinishReasonIsLength() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
+                .thenAnswer(invocation -> {
+                    LlmExecutionCommand llmCommand = invocation.getArgument(0);
+                    Consumer<LlmTextResult> completionConsumer = invocation.getArgument(1);
+                    String lastMessage = llmCommand.getPrompt().getMessages().get(llmCommand.getPrompt().getMessages().size() - 1).getContent();
+                    if (lastMessage != null && lastMessage.contains(DefaultChatContinuationOrchestrator.CONTINUE_PROMPT)) {
+                        completionConsumer.accept(LlmTextResult.builder()
+                                .finishReason("STOP")
+                                .usage(new LlmUsage(2, 4, 6))
+                                .build());
+                        return Flux.just("world");
+                    }
+                    completionConsumer.accept(LlmTextResult.builder()
+                            .finishReason("LENGTH")
+                            .usage(new LlmUsage(1, 3, 4))
+                            .build());
+                    return Flux.just("hello ");
+                });
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                false);
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-continuation", "request-5", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .providerConfig(new ProviderConfigRefDto("OpenAI", "default"))
+                .requestBodyApiKeys(Map.of("OpenAI", "sk-test"))
+                .enableContinuation(true)
+                .maxResponseSegments(2)
+                .continuationPolicy(new ChatContinuationPolicy(true, 2))
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "Say hello", List.of(), List.of(), List.of(), Map.of())))
+                .build();
+
+        List<StreamEventDto> events = service.stream(command).collectList().block();
+
+        assertEquals(6, events.size());
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
+        assertEquals("hello ", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
+        assertEquals("world", assertInstanceOf(TokenEventDto.class, events.get(2)).getToken());
+        UsageEventDto usage = assertInstanceOf(UsageEventDto.class, events.get(3));
+        assertEquals(3, usage.getInputTokens());
+        assertEquals(7, usage.getOutputTokens());
+        assertEquals(10, usage.getTotalTokens());
+        assertEquals("complete", assertInstanceOf(ProgressEventDto.class, events.get(4)).getStatus());
+        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(5));
+        assertEquals("STOP", done.getFinishReason());
+        assertEquals(10, done.getTotalTokens());
+        assertEquals(1L, events.stream().filter(DoneEventDto.class::isInstance).count());
+
+        ArgumentCaptor<LlmExecutionCommand> commandCaptor = ArgumentCaptor.forClass(LlmExecutionCommand.class);
+        Mockito.verify(llmCallApplicationService, Mockito.times(2)).stream(commandCaptor.capture(), nullable(Consumer.class));
+        List<LlmExecutionCommand> llmCommands = commandCaptor.getAllValues();
+        assertEquals("Say hello", llmCommands.get(0).getPrompt().getMessages().get(0).getContent());
+        assertEquals("hello ", llmCommands.get(1).getPrompt().getMessages().get(1).getContent());
+        assertEquals(
+                "[Model: gpt-4o-mini]\n\n[Provider: OpenAI]\n\n" + DefaultChatContinuationOrchestrator.CONTINUE_PROMPT,
+                llmCommands.get(1).getPrompt().getMessages().get(2).getContent());
+    }
+
+    /**
+     * 连续 length 且达到最大段数后，应受控输出 error 而不是重复 done 或无限续写。
+     */
+    @Test
+    void shouldEmitControlledErrorWhenContinuationExceedsMaxSegments() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
+                .thenAnswer(invocation -> {
+                    Consumer<LlmTextResult> completionConsumer = invocation.getArgument(1);
+                    completionConsumer.accept(LlmTextResult.builder()
+                            .finishReason("LENGTH")
+                            .usage(new LlmUsage(1, 1, 2))
+                            .build());
+                    return Flux.just("part");
+                });
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                false);
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-limit", "request-6", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .enableContinuation(true)
+                .maxResponseSegments(2)
+                .continuationPolicy(new ChatContinuationPolicy(true, 2))
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "Long reply", List.of(), List.of(), List.of(), Map.of())))
+                .build();
+
+        List<StreamEventDto> events = service.stream(command).collectList().block();
+
+        assertEquals(4, events.size());
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
+        assertEquals("part", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
+        assertEquals("part", assertInstanceOf(TokenEventDto.class, events.get(2)).getToken());
+        ErrorEventDto errorEvent = assertInstanceOf(ErrorEventDto.class, events.get(3));
+        assertEquals("Cannot continue message: Maximum segments reached", errorEvent.getMessage());
+        assertEquals(0L, events.stream().filter(DoneEventDto.class::isInstance).count());
+    }
+}

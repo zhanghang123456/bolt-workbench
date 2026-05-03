@@ -2,6 +2,7 @@ package com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j;
 
 import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
+import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import dev.langchain4j.data.message.AiMessage;
@@ -9,6 +10,8 @@ import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.output.FinishReason;
+import dev.langchain4j.model.output.TokenUsage;
 import org.junit.jupiter.api.Test;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
@@ -17,6 +20,7 @@ import reactor.test.StepVerifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -25,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class LangChain4jStreamingLlmExecutorTest {
 
     private final LangChain4jStreamingLlmExecutor executor =
-            new LangChain4jStreamingLlmExecutor(new LangChain4jMessageMapper());
+            new LangChain4jStreamingLlmExecutor(new LangChain4jMessageMapper(), new LangChain4jResponseMapper());
 
     /**
      * 验证 partial token 会按原顺序进入 Flux，且空 token 会被过滤。
@@ -42,6 +46,22 @@ class LangChain4jStreamingLlmExecutorTest {
         StepVerifier.create(tokens)
                 .expectNext("hel", "lo")
                 .verifyComplete();
+    }
+
+    /**
+     * completion 回调应拿到 finishReason 和 usage，供 chat 路径在不改 token API 的前提下聚合终态。
+     */
+    @Test
+    void shouldPublishCompletionMetadataToObserver() {
+        AtomicReference<LlmTextResult> completionRef = new AtomicReference<>();
+
+        Flux<String> tokens = executor.execute(
+                preparedExecution((request, handler) -> handler.onCompleteResponse(completeResponse())),
+                completionRef::set);
+
+        StepVerifier.create(tokens).verifyComplete();
+        assertEquals("STOP", completionRef.get().getFinishReason());
+        assertEquals(33, completionRef.get().getUsage().getTotalTokens());
     }
 
     /**
@@ -111,6 +131,8 @@ class LangChain4jStreamingLlmExecutorTest {
     private ChatResponse completeResponse() {
         return ChatResponse.builder()
                 .aiMessage(AiMessage.from(""))
+                .finishReason(FinishReason.STOP)
+                .tokenUsage(new TokenUsage(11, 22, 33))
                 .build();
     }
 

@@ -23,4 +23,19 @@ class FeatureRoutePolicyTest {
         assertFalse(service.useSpringForEnhancer());
         assertTrue(service.useSpringForChat());
     }
+
+    /**
+     * 验证 chat 路由默认回退到 legacy，只有显式 spring 才会放行 Spring controller。
+     */
+    @Test
+    void shouldFallbackChatRouteToLegacyByDefault() {
+        FeatureFlagConfig config = new FeatureFlagConfig();
+        FeatureRoutePolicy policy = new FeatureRoutePolicy(config);
+        FeatureFlagService service = new FeatureFlagService(policy);
+
+        assertFalse(service.useSpringForChat());
+
+        config.getRoutePolicy().setChat("unknown");
+        assertFalse(service.useSpringForChat());
+    }
 }

@@ -1,0 +1,536 @@
+package com.bolt.workbench.backend.modules.chat.application;
+
+import com.bolt.workbench.backend.common.constants.ErrorCodes;
+import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
+import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
+import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
+import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumulator;
+import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason;
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
+import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
+import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;
+import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
+import com.bolt.workbench.backend.modules.context.application.ContextPreparationCommand;
+import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
+import com.bolt.workbench.backend.modules.context.contract.dto.ChatSummaryAnnotationDto;
+import com.bolt.workbench.backend.modules.context.contract.dto.CodeContextAnnotationDto;
+import com.bolt.workbench.backend.modules.context.contract.dto.WorkspaceFileInputDto;
+import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
+import com.bolt.workbench.backend.modules.context.domain.ContextMessageRole;
+import com.bolt.workbench.backend.modules.context.domain.WorkspaceFile;
+import com.bolt.workbench.backend.modules.context.domain.WorkspaceFileType;
+import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
+import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
+import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
+import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
+import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
+import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
+
+/**
+ * 为 `/api/chat` 提供最小可运行的流式实现，后续阶段再替换为完整编排链路。
+ */
+@Service
+public class DefaultChatApplicationService implements ChatApplicationService {
+
+    private static final ChatStreamPhase RESPONSE_PHASE = new ChatStreamPhase("response");
+    private static final String RESPONSE_IN_PROGRESS = "Generating Response";
+    private static final String RESPONSE_COMPLETE = "Response Generated";
+    private static final String FINISH_REASON_PLACEHOLDER = "unknown";
+
+    private final FakeChatStreamFactory fakeChatStreamFactory;
+    private final ContextPreparationApplicationService contextPreparationApplicationService;
+    private final LlmCallApplicationService llmCallApplicationService;
+    private final ChatStreamEventMapper chatStreamEventMapper;
+    private final ChatProgressCoordinator chatProgressCoordinator;
+    private final ChatContinuationOrchestrator chatContinuationOrchestrator;
+    private final ChatUsageAccumulator chatUsageAccumulator;
+    private final ChatExceptionMapper chatExceptionMapper;
+    private final boolean fakeStreamEnabled;
+
+    public DefaultChatApplicationService(
+            FakeChatStreamFactory fakeChatStreamFactory,
+            ContextPreparationApplicationService contextPreparationApplicationService,
+            LlmCallApplicationService llmCallApplicationService,
+            ChatStreamEventMapper chatStreamEventMapper,
+            ChatProgressCoordinator chatProgressCoordinator,
+            ChatContinuationOrchestrator chatContinuationOrchestrator,
+            ChatUsageAccumulator chatUsageAccumulator,
+            ChatExceptionMapper chatExceptionMapper,
+            @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled) {
+        this.fakeChatStreamFactory = fakeChatStreamFactory;
+        this.contextPreparationApplicationService = contextPreparationApplicationService;
+        this.llmCallApplicationService = llmCallApplicationService;
+        this.chatStreamEventMapper = chatStreamEventMapper;
+        this.chatProgressCoordinator = chatProgressCoordinator;
+        this.chatContinuationOrchestrator = chatContinuationOrchestrator;
+        this.chatUsageAccumulator = chatUsageAccumulator;
+        this.chatExceptionMapper = chatExceptionMapper;
+        this.fakeStreamEnabled = fakeStreamEnabled;
+    }
+
+    /**
+     * fake 开关打开时回放固定协议流；真实模式桥接 llm streaming 并维持最小事件顺序。
+     */
+    @Override
+    public Flux<StreamEventDto> stream(ChatExecutionCommand command) {
+        if (fakeStreamEnabled) {
+            return fakeChatStreamFactory.create(command);
+        }
+        return createRealStream(command);
+    }
+
+    /**
+     * 先完成 llm preflight，再输出 response/token/done，确保流前错误不会变成 started 后失败。
+     */
+    private Flux<StreamEventDto> createRealStream(ChatExecutionCommand command) {
+        String traceId = resolveTraceId(command);
+        ContextOutput contextOutput = prepareContext(command, traceId);
+        ChatExecutionState executionState = createExecutionState(contextOutput.accumulatedUsage());
+        return Flux.concat(
+                        Flux.fromIterable(contextOutput.prefixEvents()),
+                        createResponseStartedEvent(traceId, executionState),
+                        streamResponseSegments(traceId, command, contextOutput, executionState, contextOutput.messages()),
+                        Flux.defer(() -> Flux.fromIterable(buildSuccessTailEvents(traceId, executionState))))
+                .onErrorResume(error -> handleStreamingError(traceId, executionState, error));
+    }
+
+    /**
+     * 每一段 response 都复用同一条流与同一份 usage 状态，续写只追加消息不重复准备 context。
+     */
+    private Flux<StreamEventDto> streamResponseSegments(
+            String traceId,
+            ChatExecutionCommand command,
+            ContextOutput contextOutput,
+            ChatExecutionState executionState,
+            List<ChatMessage> messages) {
+        StringBuilder assistantResponse = new StringBuilder();
+        return llmCallApplicationService.stream(
+                        toLlmExecutionCommand(command, messages, contextOutput.contextBuffer()),
+                        result -> recordSegmentCompletion(executionState, result))
+                .map(token -> mapTokenEvent(traceId, token, executionState, assistantResponse))
+                .concatWith(Flux.defer(() -> continueIfNecessary(
+                        traceId,
+                        command,
+                        contextOutput,
+                        executionState,
+                        messages,
+                        assistantResponse.toString())));
+    }
+
+    /**
+     * 真实流命令始终沿用原 provider/model/options，仅替换当前段要发送给模型的消息列表。
+     */
+    private LlmExecutionCommand toLlmExecutionCommand(
+            ChatExecutionCommand command,
+            List<ChatMessage> messages,
+            String contextBuffer) {
+        return LlmExecutionCommand.builder()
+                .requestContext(command == null ? null : command.getRequestContext())
+                .modelSelection(command == null ? null : command.getModelSelection())
+                .providerName(command == null ? null : command.getProviderName())
+                .prompt(toPrompt(messages, contextBuffer))
+                .options(LlmExecutionOptions.builder()
+                        .streamOutput(true)
+                        .build())
+                .requestBodyApiKeys(command == null || command.getRequestBodyApiKeys() == null
+                        ? Map.of()
+                        : command.getRequestBodyApiKeys())
+                .providerConfig(command == null ? null : command.getProviderConfig())
+                .build();
+    }
+
+    private void recordSegmentCompletion(ChatExecutionState executionState, LlmTextResult result) {
+        executionState.recordResponseSegment();
+        executionState.recordCompletion(
+                new ChatFinishReason(normalizeFinishReason(result == null ? null : result.getFinishReason())),
+                chatUsageAccumulator.accumulate(
+                        executionState.getUsage(),
+                        result == null ? null : result.getUsage()));
+    }
+
+    /**
+     * contextBuffer 会先注入到系统提示，再把消息压缩为文本 prompt，保持上下文先于正文进入模型。
+     */
+    private LlmPrompt toPrompt(List<ChatMessage> messages, String contextBuffer) {
+        StringBuilder systemBuilder = new StringBuilder();
+        appendLine(systemBuilder, contextBuffer);
+        List<LlmPromptMessage> promptMessages = new ArrayList<>();
+        if (messages != null) {
+            for (ChatMessage message : messages) {
+                appendPromptMessage(systemBuilder, promptMessages, message);
+            }
+        }
+        return new LlmPrompt(blankToNull(systemBuilder.toString()), promptMessages);
+    }
+
+    /**
+     * system 消息合并到顶层 system，其余可识别角色按原顺序保留给 llm 模块继续处理。
+     */
+    private void appendPromptMessage(StringBuilder systemBuilder, List<LlmPromptMessage> promptMessages, ChatMessage message) {
+        if (message == null) {
+            return;
+        }
+        String content = extractMessageText(message);
+        if (content == null || content.isBlank()) {
+            return;
+        }
+        if (message.getRole() == ChatMessageRole.SYSTEM) {
+            appendLine(systemBuilder, content);
+            return;
+        }
+        LlmPromptRole promptRole = toPromptRole(message.getRole());
+        if (promptRole != null) {
+            promptMessages.add(new LlmPromptMessage(promptRole, content));
+        }
+    }
+
+    /**
+     * 优先读取标准 text part，其次兼容旧 content 的字符串/数组结构，保证真实流先跑通文本链路。
+     */
+    private String extractMessageText(ChatMessage message) {
+        String partText = joinPartTexts(message == null ? null : message.getParts());
+        if (partText != null) {
+            return partText;
+        }
+        return extractTextValue(message == null ? null : message.getContent());
+    }
+
+    private String joinPartTexts(List<ChatMessagePart> parts) {
+        if (parts == null || parts.isEmpty()) {
+            return null;
+        }
+        StringBuilder builder = new StringBuilder();
+        for (ChatMessagePart part : parts) {
+            if (part != null && part.getText() != null && !part.getText().isBlank()) {
+                appendLine(builder, part.getText());
+            }
+        }
+        return blankToNull(builder.toString());
+    }
+
+    /**
+     * 递归抽取 content 内的 text 字段，为后续富内容扩展保留单点演进位置。
+     */
+    private String extractTextValue(Object value) {
+        if (value instanceof String text) {
+            return blankToNull(text);
+        }
+        if (value instanceof List<?> list) {
+            StringBuilder builder = new StringBuilder();
+            for (Object item : list) {
+                appendLine(builder, extractTextValue(item));
+            }
+            return blankToNull(builder.toString());
+        }
+        if (value instanceof Map<?, ?> map) {
+            if (map.get("text") != null) {
+                return extractTextValue(map.get("text"));
+            }
+            if (map.get("content") != null) {
+                return extractTextValue(map.get("content"));
+            }
+        }
+        return null;
+    }
+
+    private LlmPromptRole toPromptRole(ChatMessageRole role) {
+        if (role == null) {
+            return null;
+        }
+        return switch (role) {
+            case USER -> LlmPromptRole.USER;
+            case ASSISTANT -> LlmPromptRole.ASSISTANT;
+            default -> null;
+        };
+    }
+
+    private String resolveTraceId(ChatExecutionCommand command) {
+        return command == null || command.getRequestContext() == null
+                ? null
+                : command.getRequestContext().getTraceId();
+    }
+
+    private void appendLine(StringBuilder builder, String value) {
+        if (value == null || value.isBlank()) {
+            return;
+        }
+        if (!builder.isEmpty()) {
+            builder.append('\n');
+        }
+        builder.append(value);
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value;
+    }
+
+    /**
+     * 按约定条件接入 Context 模块，并把 progress/annotation/usage 收口为流前缀与后续 prompt 输入。
+     */
+    private ContextOutput prepareContext(ChatExecutionCommand command, String traceId) {
+        if (!shouldPrepareContext(command)) {
+            return new ContextOutput(
+                    command == null ? List.of() : safeMessages(command.getMessages()),
+                    null,
+                    List.of(),
+                    null);
+        }
+
+        ChatContextProgressSinkAdapter progressSinkAdapter = new ChatContextProgressSinkAdapter(traceId, chatProgressCoordinator);
+        ContextPreparationResult result = contextPreparationApplicationService.prepare(
+                ContextPreparationCommand.builder()
+                        .requestContext(command.getRequestContext())
+                        .messages(toContextMessages(command.getMessages()))
+                        .files(toContextFiles(command))
+                        .modelSelection(command.getModelSelection())
+                        .providerName(command.getProviderName())
+                        .providerConfig(command.getProviderConfig())
+                        .promptId(command.getPromptId())
+                        .contextOptimization(command.getContextOptimization())
+                        .requestBodyApiKeys(command.getRequestBodyApiKeys())
+                        .options(LlmExecutionOptions.builder().streamOutput(false).build())
+                        .build(),
+                progressSinkAdapter);
+
+        List<StreamEventDto> prefixEvents = new ArrayList<>(progressSinkAdapter.getEmittedEvents());
+        appendAnnotationEvent(prefixEvents, traceId, result == null ? null : result.getChatSummaryAnnotation());
+        appendAnnotationEvent(prefixEvents, traceId, result == null ? null : result.getCodeContextAnnotation());
+
+        LlmUsage accumulatedUsage = chatUsageAccumulator.accumulate(
+                null,
+                result == null || result.getUsage() == null ? null : result.getUsage().getTotalUsage());
+        return new ContextOutput(
+                toChatMessages(result == null ? null : result.getSanitizedMessages(), command == null ? null : command.getMessages()),
+                result == null ? null : result.getContextBuffer(),
+                prefixEvents,
+                accumulatedUsage);
+    }
+
+    private boolean shouldPrepareContext(ChatExecutionCommand command) {
+        return command != null
+                && Boolean.TRUE.equals(command.getContextOptimization())
+                && command.getWorkspaceFiles() != null
+                && !command.getWorkspaceFiles().allFiles().isEmpty();
+    }
+
+    private Map<String, WorkspaceFileInputDto> toContextFiles(ChatExecutionCommand command) {
+        if (command == null || command.getWorkspaceFiles() == null || command.getWorkspaceFiles().allFiles().isEmpty()) {
+            return Map.of();
+        }
+        Map<String, WorkspaceFileInputDto> files = new LinkedHashMap<>();
+        for (WorkspaceFile file : command.getWorkspaceFiles().allFiles()) {
+            if (file == null || file.getPath() == null) {
+                continue;
+            }
+            String type = file.getType() == WorkspaceFileType.FOLDER ? "folder" : "file";
+            files.put(file.getPath().getRelativePath(), new WorkspaceFileInputDto(
+                    type,
+                    file.getContent(),
+                    file.isBinary(),
+                    file.getLocked(),
+                    file.getLockedByFolder()));
+        }
+        return files;
+    }
+
+    private List<ContextMessage> toContextMessages(List<ChatMessage> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return List.of();
+        }
+        List<ContextMessage> contextMessages = new ArrayList<>(messages.size());
+        for (ChatMessage message : messages) {
+            contextMessages.add(new ContextMessage(
+                    message == null ? null : message.getId(),
+                    ContextMessageRole.fromValue(message == null || message.getRole() == null ? null : message.getRole().name()),
+                    message == null ? null : message.getContent(),
+                    message == null ? List.of() : new ArrayList<>(message.getAnnotations())));
+        }
+        return contextMessages;
+    }
+
+    private List<ChatMessage> toChatMessages(List<ContextMessage> contextMessages, List<ChatMessage> fallbackMessages) {
+        if (contextMessages == null || contextMessages.isEmpty()) {
+            return safeMessages(fallbackMessages);
+        }
+        List<ChatMessage> chatMessages = new ArrayList<>(contextMessages.size());
+        for (ContextMessage contextMessage : contextMessages) {
+            chatMessages.add(new ChatMessage(
+                    contextMessage == null ? null : contextMessage.getId(),
+                    ChatMessageRole.fromValue(contextMessage == null || contextMessage.getRole() == null ? null : contextMessage.getRole().name()),
+                    contextMessage == null ? null : contextMessage.getContent(),
+                    List.of(),
+                    contextMessage == null || contextMessage.getAnnotations() == null ? List.of() : new ArrayList<>(contextMessage.getAnnotations()),
+                    List.of(),
+                    Map.of()));
+        }
+        return chatMessages;
+    }
+
+    private List<ChatMessage> safeMessages(List<ChatMessage> messages) {
+        return messages == null ? List.of() : messages;
+    }
+
+    private void appendAnnotationEvent(List<StreamEventDto> events, String traceId, ChatSummaryAnnotationDto annotation) {
+        if (annotation == null) {
+            return;
+        }
+        events.add(chatStreamEventMapper.annotation(
+                traceId,
+                annotation.getType(),
+                Map.of(
+                        "summary", annotation.getSummary(),
+                        "chatId", annotation.getChatId())));
+    }
+
+    private void appendAnnotationEvent(List<StreamEventDto> events, String traceId, CodeContextAnnotationDto annotation) {
+        if (annotation == null) {
+            return;
+        }
+        events.add(chatStreamEventMapper.annotation(
+                traceId,
+                annotation.getType(),
+                Map.of("files", annotation.getFiles() == null ? List.of() : annotation.getFiles())));
+    }
+
+    private int safeUsageValue(Integer value) {
+        return value == null ? 0 : value;
+    }
+
+    /**
+     * 真实流默认带上占位 finishReason，并把 context usage 作为后续 completion 聚合的基线。
+     */
+    private ChatExecutionState createExecutionState(LlmUsage initialUsage) {
+        return ChatExecutionState.builder()
+                .phase(RESPONSE_PHASE)
+                .finishReason(new ChatFinishReason(FINISH_REASON_PLACEHOLDER))
+                .segmentCount(0)
+                .responseSegmentCount(0)
+                .usage(initialUsage)
+                .build();
+    }
+
+    /**
+     * 显式记录 started 时刻，确保 started 后错误能稳定切到流内 error 路径。
+     */
+    private Flux<StreamEventDto> createResponseStartedEvent(String traceId, ChatExecutionState executionState) {
+        return Flux.defer(() -> {
+            executionState.markResponseStarted(RESPONSE_PHASE);
+            return Flux.just(chatProgressCoordinator.createProgressEvent(
+                    traceId,
+                    RESPONSE_PHASE,
+                    "in-progress",
+                    5,
+                    RESPONSE_IN_PROGRESS));
+        });
+    }
+
+    /**
+     * token 事件发出时顺带累计片段数，为续写或 watchdog 扩展保留最小状态。
+     */
+    private StreamEventDto mapTokenEvent(
+            String traceId,
+            String token,
+            ChatExecutionState executionState,
+            StringBuilder assistantResponse) {
+        if (token != null) {
+            assistantResponse.append(token);
+        }
+        executionState.recordSegment();
+        return chatStreamEventMapper.token(traceId, token);
+    }
+
+    /**
+     * 命中 length 时按 orchestrator 决定是否续写；超过段数上限则转成受控错误结束流。
+     */
+    private Flux<StreamEventDto> continueIfNecessary(
+            String traceId,
+            ChatExecutionCommand command,
+            ContextOutput contextOutput,
+            ChatExecutionState executionState,
+            List<ChatMessage> messages,
+            String assistantResponse) {
+        ChatContinuationOrchestrator.ContinuationPlan continuationPlan = chatContinuationOrchestrator.planNextSegment(
+                command,
+                executionState,
+                command == null ? null : command.getContinuationPolicy(),
+                messages,
+                assistantResponse);
+        if (continuationPlan.maxSegmentsReached()) {
+            return Flux.error(new BizException(
+                    ErrorCodes.INVALID_REQUEST,
+                    "Cannot continue message: Maximum segments reached"));
+        }
+        if (!continuationPlan.shouldContinue()) {
+            return Flux.empty();
+        }
+        return streamResponseSegments(
+                traceId,
+                command,
+                contextOutput,
+                executionState,
+                continuationPlan.nextMessages());
+    }
+
+    /**
+     * 正常完成时统一补 usage annotation、response complete 和 done，保证 fake/real 终态一致。
+     */
+    private List<StreamEventDto> buildSuccessTailEvents(String traceId, ChatExecutionState executionState) {
+        LlmUsage usage = executionState.getUsage();
+        int promptTokens = safeUsageValue(usage == null ? null : usage.getInputTokens());
+        int completionTokens = safeUsageValue(usage == null ? null : usage.getOutputTokens());
+        int totalTokens = safeUsageValue(usage == null ? null : usage.getTotalTokens());
+        return List.of(
+                chatStreamEventMapper.usage(traceId, promptTokens, completionTokens, totalTokens),
+                chatProgressCoordinator.createProgressEvent(
+                        traceId,
+                        RESPONSE_PHASE,
+                        "complete",
+                        6,
+                        RESPONSE_COMPLETE),
+                chatStreamEventMapper.done(
+                        traceId,
+                        normalizeFinishReason(executionState.getFinishReason() == null
+                                ? null
+                                : executionState.getFinishReason().getValue()),
+                        promptTokens,
+                        completionTokens,
+                        totalTokens));
+    }
+
+    /**
+     * preflight 异常继续外抛；started 后异常改写成单个 error 事件并关闭流。
+     */
+    private Flux<StreamEventDto> handleStreamingError(
+            String traceId,
+            ChatExecutionState executionState,
+            Throwable error) {
+        if (executionState == null || !executionState.isResponseStarted() || !executionState.markErrorEmitted()) {
+            return Flux.error(error);
+        }
+        return Flux.just(chatExceptionMapper.toErrorEvent(traceId, error));
+    }
+
+    private String normalizeFinishReason(String finishReason) {
+        return finishReason == null || finishReason.isBlank() ? FINISH_REASON_PLACEHOLDER : finishReason;
+    }
+
+    private record ContextOutput(
+            List<ChatMessage> messages,
+            String contextBuffer,
+            List<StreamEventDto> prefixEvents,
+            LlmUsage accumulatedUsage) {
+    }
+}
