@@ -32,6 +32,8 @@ public class AgentMessagePo {
     private String contentJson;
     private String provider;
     private String model;
+    @Column("sequence_no")
+    private Long sequenceNo;
     @Column("created_at")
     private OffsetDateTime createdAt;
     @Column("metadata_json")

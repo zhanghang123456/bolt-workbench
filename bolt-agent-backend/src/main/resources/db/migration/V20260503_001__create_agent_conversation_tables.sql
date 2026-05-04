@@ -27,12 +27,16 @@ CREATE TABLE IF NOT EXISTS agent_message (
     content_json JSONB NULL,
     provider VARCHAR(64) NULL,
     model VARCHAR(128) NULL,
+    sequence_no BIGINT NOT NULL DEFAULT 0,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     metadata_json JSONB NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_agent_message_conversation_id
     ON agent_message (conversation_id);
+
+CREATE INDEX IF NOT EXISTS idx_agent_message_conversation_sequence
+    ON agent_message (conversation_id, sequence_no);
 
 CREATE INDEX IF NOT EXISTS idx_agent_message_run_id
     ON agent_message (run_id);

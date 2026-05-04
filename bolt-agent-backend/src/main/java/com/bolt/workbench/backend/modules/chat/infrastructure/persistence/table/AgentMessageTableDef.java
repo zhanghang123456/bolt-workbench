@@ -13,6 +13,7 @@ public final class AgentMessageTableDef {
     public static final String CONTENT_JSON = "content_json";
     public static final String PROVIDER = "provider";
     public static final String MODEL = "model";
+    public static final String SEQUENCE_NO = "sequence_no";
     public static final String CREATED_AT = "created_at";
     public static final String METADATA_JSON = "metadata_json";
 
