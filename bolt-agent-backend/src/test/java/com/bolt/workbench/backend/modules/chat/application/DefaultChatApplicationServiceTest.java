@@ -20,6 +20,7 @@ import com.bolt.workbench.backend.contract.dto.stream.UsageEventDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.continuation.DefaultChatContinuationOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.DefaultChatProgressCoordinator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
@@ -28,6 +29,7 @@ import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuat
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
+import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
 import com.bolt.workbench.backend.modules.context.application.ContextUsage;
@@ -114,6 +116,13 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator());
         LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .run(ChatRunRecord.builder().id(2002L).build())
+                .build());
         Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
                 .thenAnswer(invocation -> {
                     Consumer<LlmTextResult> completionConsumer = invocation.getArgument(1);
@@ -131,9 +140,9 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
-                Mockito.mock(ChatPersistenceOrchestrator.class),
-                Mockito.mock(ChatRunRecorder.class),
-                Mockito.mock(ChatRunStateGateway.class),
+                persistenceOrchestrator,
+                chatRunRecorder,
+                chatRunStateGateway,
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
@@ -186,6 +195,9 @@ class DefaultChatApplicationServiceTest {
         assertEquals(2, llmCommand.getPrompt().getMessages().size());
         assertEquals("hello", llmCommand.getPrompt().getMessages().get(0).getContent());
         assertEquals("draft", llmCommand.getPrompt().getMessages().get(1).getContent());
+        Mockito.verify(chatRunRecorder).markStreaming(any());
+        Mockito.verify(chatRunRecorder, Mockito.never()).markContextPreparing(any());
+        Mockito.verify(chatRunRecorder, Mockito.never()).markContextPrepared(any(), any());
     }
 
     /**
@@ -207,6 +219,15 @@ class DefaultChatApplicationServiceTest {
                             .build());
                     return Flux.just("reply");
                 });
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        ContextSnapshotRecorder contextSnapshotRecorder = Mockito.mock(ContextSnapshotRecorder.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .run(ChatRunRecord.builder().id(3003L).build())
+                .build());
+        Mockito.when(contextSnapshotRecorder.record(any(), any(), any(), any())).thenReturn(4004L);
         Mockito.when(contextPreparationApplicationService.prepare(any(), any()))
                 .thenAnswer(invocation -> {
                     var sink = (com.bolt.workbench.backend.modules.context.application.ContextProgressSink) invocation.getArgument(1);
@@ -243,10 +264,10 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
-                Mockito.mock(ChatPersistenceOrchestrator.class),
-                Mockito.mock(ChatRunRecorder.class),
-                Mockito.mock(ChatRunStateGateway.class),
-                Mockito.mock(ContextSnapshotRecorder.class),
+                persistenceOrchestrator,
+                chatRunRecorder,
+                chatRunStateGateway,
+                contextSnapshotRecorder,
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
                 false,
@@ -298,6 +319,11 @@ class DefaultChatApplicationServiceTest {
         assertEquals("<boltArtifact id=\"code-content\" title=\"Code Content\" >...</boltArtifact>",
                 commandCaptor.getValue().getPrompt().getSystem());
         assertEquals("sanitized prompt", commandCaptor.getValue().getPrompt().getMessages().get(0).getContent());
+        var order = Mockito.inOrder(chatRunRecorder, contextSnapshotRecorder);
+        order.verify(chatRunRecorder).markContextPreparing(any());
+        order.verify(contextSnapshotRecorder).record(any(), any(), any(), any());
+        order.verify(chatRunRecorder).markContextPrepared(any(), org.mockito.ArgumentMatchers.eq(4004L));
+        order.verify(chatRunRecorder).markStreaming(any());
     }
 
     /**

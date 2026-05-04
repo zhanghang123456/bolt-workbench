@@ -41,13 +41,13 @@ public class DefaultContextSnapshotRecorder implements ContextSnapshotRecorder {
      * 默认只保存 summary/buffer 与选中文件元数据，不保存完整文件内容。
      */
     @Override
-    public void record(
+    public Long record(
             ContextPreparationCommand command,
             ContextPreparationResult result,
             RequestContext requestContext,
             Long runId) {
         if (command == null || result == null) {
-            return;
+            return null;
         }
         try {
             OffsetDateTime now = dbTimeProvider.now();
@@ -73,16 +73,20 @@ public class DefaultContextSnapshotRecorder implements ContextSnapshotRecorder {
                     .createdAt(now)
                     .build());
 
-            if (snapshot == null || snapshot.getId() == null || selectedFileCount == 0) {
-                return;
+            if (snapshot == null || snapshot.getId() == null) {
+                return null;
             }
-            contextSelectedFileRepository.createBatch(toSelectedFiles(snapshot.getId(), result.getSelectedFiles(), now));
+            if (selectedFileCount > 0) {
+                contextSelectedFileRepository.createBatch(toSelectedFiles(snapshot.getId(), result.getSelectedFiles(), now));
+            }
+            return snapshot.getId();
         } catch (Exception ex) {
             log.warn(
                     "Failed to persist context snapshot, traceId={}, runId={}",
                     requestContext == null ? null : requestContext.getTraceId(),
                     runId,
                     ex);
+            return null;
         }
     }
 

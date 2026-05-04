@@ -12,7 +12,7 @@ public interface ContextSnapshotRecorder {
     /**
      * 在 context 阶段完成后记录最小快照；实现方需自行处理降级，不能影响 chat 主流程。
      */
-    void record(
+    Long record(
             ContextPreparationCommand command,
             ContextPreparationResult result,
             RequestContext requestContext,

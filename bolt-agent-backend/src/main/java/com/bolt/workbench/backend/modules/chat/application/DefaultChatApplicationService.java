@@ -126,12 +126,17 @@ public class DefaultChatApplicationService implements ChatApplicationService {
      */
     private Flux<StreamEventDto> createRealStream(ChatExecutionCommand command, ChatPersistenceSession persistenceSession) {
         String traceId = resolveTraceId(command);
-        ContextOutput contextOutput = prepareContext(command, traceId);
-        ChatExecutionState executionState = createExecutionState(contextOutput.accumulatedUsage());
+        ChatExecutionState executionState = createExecutionState(null);
         if (persistenceSession != null && persistenceSession.getRun() != null) {
             executionState.setRunId(ChatRunId.fromLong(persistenceSession.getRun().getId()));
         }
-        tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), executionState, traceId);
+        markContextPreparingIfNeeded(command, executionState, traceId);
+        ContextOutput contextOutput = prepareContext(command, traceId);
+        executionState.recordCompletion(
+                executionState.getFinishReason(),
+                chatUsageAccumulator.accumulate(executionState.getUsage(), contextOutput.accumulatedUsage()));
+        Long contextSnapshotId = tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), executionState, traceId);
+        markContextPreparedIfNeeded(command, executionState, contextSnapshotId, traceId);
         Flux<StreamEventDto> stream = Flux.concat(
                         Flux.fromIterable(contextOutput.prefixEvents()),
                         createResponseStartedEvent(traceId, executionState),
@@ -504,16 +509,54 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         return value == null ? 0 : value;
     }
 
+
+    private void markContextPreparingIfNeeded(ChatExecutionCommand command, ChatExecutionState executionState, String traceId) {
+        if (!shouldPrepareContext(command) || resolveRunId(executionState) == null) {
+            return;
+        }
+        try {
+            chatRunRecorder.markContextPreparing(executionState);
+        } catch (Exception ex) {
+            log.warn("Failed to mark context preparing, traceId={}, runId={}", traceId, resolveRunId(executionState), ex);
+        }
+    }
+
+    private void markContextPreparedIfNeeded(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            Long contextSnapshotId,
+            String traceId) {
+        if (!shouldPrepareContext(command) || resolveRunId(executionState) == null) {
+            return;
+        }
+        try {
+            chatRunRecorder.markContextPrepared(executionState, contextSnapshotId);
+        } catch (Exception ex) {
+            log.warn("Failed to mark context prepared, traceId={}, runId={}", traceId, resolveRunId(executionState), ex);
+        }
+    }
+
+    private void markStreaming(ChatExecutionState executionState, String traceId) {
+        if (resolveRunId(executionState) == null) {
+            return;
+        }
+        try {
+            chatRunRecorder.markStreaming(executionState);
+        } catch (Exception ex) {
+            log.warn("Failed to mark streaming, traceId={}, runId={}", traceId, resolveRunId(executionState), ex);
+        }
+    }
+
     /**
      * context 快照落库失败只记录日志，不允许破坏主流程；runId 缺失时显式按空 runId 降级。
      */
-    private void tryPersistContextSnapshot(
+    private Long tryPersistContextSnapshot(
             ChatExecutionCommand command,
             ContextPreparationResult contextPreparationResult,
             ChatExecutionState executionState,
             String traceId) {
         if (contextPreparationResult == null) {
-            return;
+            return null;
         }
         Long runId = executionState == null || executionState.getRunId() == null
                 ? null
@@ -522,7 +565,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             log.warn("Persisting context snapshot without runId, traceId={}", traceId);
         }
         try {
-            contextSnapshotRecorder.record(
+            return contextSnapshotRecorder.record(
                     ContextPreparationCommand.builder()
                             .requestContext(command == null ? null : command.getRequestContext())
                             .messages(toContextMessages(command == null ? null : command.getMessages()))
@@ -540,6 +583,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                     runId);
         } catch (Exception ex) {
             log.warn("Failed to trigger context snapshot persistence, traceId={}, runId={}", traceId, runId, ex);
+            return null;
         }
     }
 
@@ -561,6 +605,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
      */
     private Flux<StreamEventDto> createResponseStartedEvent(String traceId, ChatExecutionState executionState) {
         return Flux.defer(() -> {
+            markStreaming(executionState, traceId);
             executionState.markResponseStarted(RESPONSE_PHASE);
             return Flux.just(chatProgressCoordinator.createProgressEvent(
                     traceId,

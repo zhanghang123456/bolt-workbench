@@ -13,6 +13,22 @@ public interface ChatRunRecorder {
      */
     void initializeOrThrow(ChatExecutionCommand command, ChatExecutionState executionState);
 
+
+    /**
+     * Context 准备开始前标记 run 进入 CONTEXT_PREPARING。
+     */
+    void markContextPreparing(ChatExecutionState executionState);
+
+    /**
+     * Context 准备完成后标记 run 并可绑定 context snapshot。
+     */
+    void markContextPrepared(ChatExecutionState executionState, Long contextSnapshotId);
+
+    /**
+     * LLM stream 启动前标记 run 进入 STREAMING。
+     */
+    void markStreaming(ChatExecutionState executionState);
+
     /**
      * 成功完成后异步收敛 run/usage，失败仅记录日志不反向污染已发流事件。
      */

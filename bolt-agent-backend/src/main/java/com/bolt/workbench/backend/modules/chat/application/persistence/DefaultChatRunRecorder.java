@@ -59,6 +59,38 @@ public class DefaultChatRunRecorder implements ChatRunRecorder {
         }
     }
 
+
+    @Override
+    public void markContextPreparing(ChatExecutionState executionState) {
+        Long runId = resolveRunId(executionState);
+        if (runId == null) {
+            return;
+        }
+        chatRunRepository.markContextPreparing(runId, dbTimeProvider.now());
+    }
+
+    @Override
+    public void markContextPrepared(ChatExecutionState executionState, Long contextSnapshotId) {
+        Long runId = resolveRunId(executionState);
+        if (runId == null) {
+            return;
+        }
+        OffsetDateTime now = dbTimeProvider.now();
+        chatRunRepository.markContextPrepared(runId, now);
+        if (contextSnapshotId != null) {
+            chatRunRepository.bindContextSnapshot(runId, contextSnapshotId);
+        }
+    }
+
+    @Override
+    public void markStreaming(ChatExecutionState executionState) {
+        Long runId = resolveRunId(executionState);
+        if (runId == null) {
+            return;
+        }
+        chatRunRepository.markStreaming(runId, dbTimeProvider.now());
+    }
+
     /**
      * 正常完成后异步更新 run completed 并写 usage，任何异常都只打日志不回抛。
      */
