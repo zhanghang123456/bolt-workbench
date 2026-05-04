@@ -544,15 +544,16 @@ class DefaultChatApplicationServiceTest {
     }
 
     /**
-     * 后置完成态落库触发异常时，流协议仍需保持 usage/done 正常输出。
+     * 完成态事务失败时不得继续输出 complete/done 伪造成已完成。
      */
     @Test
-    void shouldNotBreakStreamWhenCompletionPersistenceTriggerFails() {
+    void shouldEmitErrorWhenCompletionPersistenceFailsBeforeDone() {
         FakeChatStreamFactory factory = new FakeChatStreamFactory(
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator());
         LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
         ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
         Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
                 .thenAnswer(invocation -> {
                     Consumer<LlmTextResult> completionConsumer = invocation.getArgument(1);
@@ -562,7 +563,7 @@ class DefaultChatApplicationServiceTest {
                             .build());
                     return Flux.just("ok");
                 });
-        Mockito.doThrow(new IllegalStateException("db down")).when(chatRunRecorder).persistCompletionAsync(any(), any());
+        Mockito.doThrow(new IllegalStateException("db down")).when(persistenceOrchestrator).complete(any(), any(), any());
 
         DefaultChatApplicationService service = new DefaultChatApplicationService(
                 factory,
@@ -571,7 +572,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
-                Mockito.mock(ChatPersistenceOrchestrator.class),
+                persistenceOrchestrator,
                 chatRunRecorder,
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
@@ -588,11 +589,15 @@ class DefaultChatApplicationServiceTest {
                 .collectList()
                 .block();
 
-        assertEquals(5, events.size());
+        assertEquals(3, events.size());
         assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
         assertEquals("ok", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
-        assertEquals(3, assertInstanceOf(UsageEventDto.class, events.get(2)).getTotalTokens());
-        assertEquals("complete", assertInstanceOf(ProgressEventDto.class, events.get(3)).getStatus());
-        assertEquals("STOP", assertInstanceOf(DoneEventDto.class, events.get(4)).getFinishReason());
+        assertInstanceOf(ErrorEventDto.class, events.get(2));
+        assertEquals(0L, events.stream().filter(DoneEventDto.class::isInstance).count());
+        assertEquals(0L, events.stream()
+                .filter(ProgressEventDto.class::isInstance)
+                .map(ProgressEventDto.class::cast)
+                .filter(event -> "complete".equals(event.getStatus()))
+                .count());
     }
 }

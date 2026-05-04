@@ -1,15 +1,22 @@
 package com.bolt.workbench.backend.modules.chat.application.persistence;
 
+import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.RequestContext;
+import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.infrastructure.persistence.time.DbTimeProvider;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.conversation.ChatConversationResolver;
 import com.bolt.workbench.backend.modules.chat.application.message.ChatMessageRecorder;
+import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
+import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationRepository;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunRepository;
+import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunUsageRepository;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
+import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunUsageRecord;
+import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -27,6 +34,8 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
     private final ChatConversationResolver conversationResolver;
     private final ChatMessageRecorder messageRecorder;
     private final ChatRunRepository chatRunRepository;
+    private final ChatRunUsageRepository chatRunUsageRepository;
+    private final ChatConversationRepository conversationRepository;
     private final DbTimeProvider dbTimeProvider;
 
     @Override
@@ -40,6 +49,65 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
                 .userMessage(userMessage)
                 .run(run)
                 .build();
+    }
+
+
+    @Override
+    @Transactional
+    public ChatPersistenceSession complete(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            String assistantContent) {
+        Long runId = executionState == null || executionState.getRunId() == null
+                ? null
+                : executionState.getRunId().asLong();
+        if (runId == null) {
+            return ChatPersistenceSession.builder().build();
+        }
+        ChatRunRecord run = chatRunRepository.findById(runId)
+                .orElseThrow(() -> new BizException(ErrorCodes.INTERNAL_ERROR, "Chat run not found"));
+        Long conversationId = run.getConversationId();
+        OffsetDateTime now = dbTimeProvider.now();
+        ChatMessageRecord assistantMessage = messageRecorder.recordAssistantMessage(
+                command,
+                conversationId,
+                runId,
+                assistantContent);
+        chatRunRepository.bindAssistantMessage(runId, assistantMessage.getId());
+        persistUsage(runId, executionState == null ? null : executionState.getUsage(), now);
+        chatRunRepository.markCompleted(
+                runId,
+                executionState == null || executionState.getFinishReason() == null
+                        ? null
+                        : executionState.getFinishReason().getValue(),
+                now);
+        if (conversationId != null) {
+            conversationRepository.touch(conversationId, now);
+        }
+        run.setAssistantMessageId(assistantMessage.getId());
+        run.setStatus(ChatRunStatus.COMPLETED.name());
+        run.setFinishedAt(now);
+        return ChatPersistenceSession.builder()
+                .run(run)
+                .assistantMessage(assistantMessage)
+                .build();
+    }
+
+    private void persistUsage(Long runId, LlmUsage usage, OffsetDateTime now) {
+        chatRunUsageRepository.upsertByRunId(ChatRunUsageRecord.builder()
+                .runId(runId)
+                .inputTokens(safeToken(usage == null ? null : usage.getInputTokens()))
+                .outputTokens(safeToken(usage == null ? null : usage.getOutputTokens()))
+                .totalTokens(safeToken(usage == null ? null : usage.getTotalTokens()))
+                .reasoningTokens(0)
+                .cachedTokens(0)
+                .rawUsage(Map.of())
+                .createdAt(now)
+                .build());
+    }
+
+    private int safeToken(Integer token) {
+        return token == null ? 0 : token;
     }
 
     private ChatRunRecord createRun(

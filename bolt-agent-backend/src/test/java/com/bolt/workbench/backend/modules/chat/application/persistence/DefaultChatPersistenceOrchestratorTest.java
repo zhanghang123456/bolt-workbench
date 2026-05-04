@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -13,11 +14,17 @@ import com.bolt.workbench.backend.infrastructure.persistence.time.DbTimeProvider
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.conversation.ChatConversationResolver;
 import com.bolt.workbench.backend.modules.chat.application.message.ChatMessageRecorder;
+import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
+import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationRepository;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunRepository;
+import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunUsageRepository;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
+import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunUsageRecord;
+import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
+import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import java.time.OffsetDateTime;
 import java.util.Map;
@@ -30,11 +37,15 @@ class DefaultChatPersistenceOrchestratorTest {
     private final ChatConversationResolver conversationResolver = Mockito.mock(ChatConversationResolver.class);
     private final ChatMessageRecorder messageRecorder = Mockito.mock(ChatMessageRecorder.class);
     private final ChatRunRepository runRepository = Mockito.mock(ChatRunRepository.class);
+    private final ChatRunUsageRepository usageRepository = Mockito.mock(ChatRunUsageRepository.class);
+    private final ChatConversationRepository conversationRepository = Mockito.mock(ChatConversationRepository.class);
     private final DbTimeProvider dbTimeProvider = () -> OffsetDateTime.parse("2026-05-04T12:00:00Z");
     private final DefaultChatPersistenceOrchestrator orchestrator = new DefaultChatPersistenceOrchestrator(
             conversationResolver,
             messageRecorder,
             runRepository,
+            usageRepository,
+            conversationRepository,
             dbTimeProvider);
 
     @Test
@@ -122,6 +133,49 @@ class DefaultChatPersistenceOrchestratorTest {
         ArgumentCaptor<ChatRunRecord> captor = ArgumentCaptor.forClass(ChatRunRecord.class);
         verify(runRepository).create(captor.capture());
         assertEquals(ChatRunStatus.CREATED.name(), captor.getValue().getStatus());
+    }
+
+
+    @Test
+    void completePersistsAssistantMessageUsageRunAndTouchesConversation() {
+        ChatExecutionCommand command = command("101");
+        ChatRunRecord run = ChatRunRecord.builder()
+                .id(301L)
+                .conversationId(101L)
+                .status(ChatRunStatus.STREAMING.name())
+                .build();
+        ChatMessageRecord assistantMessage = ChatMessageRecord.builder()
+                .id(401L)
+                .conversationId(101L)
+                .runId(301L)
+                .role("assistant")
+                .contentText("Answer\n<boltArtifact id=\"a\">x</boltArtifact>")
+                .build();
+        ChatExecutionState executionState = ChatExecutionState.builder()
+                .runId(ChatRunId.fromLong(301L))
+                .usage(new LlmUsage(3, 5, 8))
+                .finishReason(new com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason("stop"))
+                .build();
+        when(runRepository.findById(301L)).thenReturn(java.util.Optional.of(run));
+        when(messageRecorder.recordAssistantMessage(command, 101L, 301L, assistantMessage.getContentText()))
+                .thenReturn(assistantMessage);
+        when(usageRepository.upsertByRunId(any(ChatRunUsageRecord.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ChatPersistenceSession session = orchestrator.complete(command, executionState, assistantMessage.getContentText());
+
+        assertSame(assistantMessage, session.getAssistantMessage());
+        assertEquals(401L, session.getRun().getAssistantMessageId());
+        assertEquals(ChatRunStatus.COMPLETED.name(), session.getRun().getStatus());
+        verify(messageRecorder).recordAssistantMessage(command, 101L, 301L, assistantMessage.getContentText());
+        verify(runRepository).bindAssistantMessage(301L, 401L);
+        ArgumentCaptor<ChatRunUsageRecord> usageCaptor = ArgumentCaptor.forClass(ChatRunUsageRecord.class);
+        verify(usageRepository).upsertByRunId(usageCaptor.capture());
+        assertEquals(301L, usageCaptor.getValue().getRunId());
+        assertEquals(3, usageCaptor.getValue().getInputTokens());
+        assertEquals(5, usageCaptor.getValue().getOutputTokens());
+        assertEquals(8, usageCaptor.getValue().getTotalTokens());
+        verify(runRepository).markCompleted(eq(301L), eq("stop"), any(OffsetDateTime.class));
+        verify(conversationRepository).touch(eq(101L), any(OffsetDateTime.class));
     }
 
     private ChatExecutionCommand command(String conversationId) {

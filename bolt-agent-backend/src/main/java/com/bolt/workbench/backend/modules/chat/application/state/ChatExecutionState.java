@@ -26,6 +26,7 @@ public class ChatExecutionState {
     private Integer segmentCount;
     private Integer responseSegmentCount;
     private LlmUsage usage;
+    private String assistantContent;
     private boolean responseStarted;
     private boolean errorEmitted;
 
@@ -59,6 +60,16 @@ public class ChatExecutionState {
             this.finishReason = chatFinishReason;
         }
         this.usage = accumulatedUsage;
+    }
+
+    /**
+     * 累计完整 assistant 输出，供完成态一次性保存，避免逐 token 入库。
+     */
+    public void appendAssistantContent(String token) {
+        if (token == null || token.isEmpty()) {
+            return;
+        }
+        this.assistantContent = (this.assistantContent == null ? "" : this.assistantContent) + token;
     }
 
     /**

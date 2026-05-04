@@ -10,4 +10,10 @@ import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 public interface ChatMessageRecorder {
 
     ChatMessageRecord recordUserMessage(ChatExecutionCommand command, ChatConversation conversation);
+
+    ChatMessageRecord recordAssistantMessage(
+            ChatExecutionCommand command,
+            Long conversationId,
+            Long runId,
+            String assistantContent);
 }

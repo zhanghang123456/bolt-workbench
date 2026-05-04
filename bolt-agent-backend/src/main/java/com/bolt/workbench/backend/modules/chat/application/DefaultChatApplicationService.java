@@ -626,6 +626,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             StringBuilder assistantResponse) {
         if (token != null) {
             assistantResponse.append(token);
+            executionState.appendAssistantContent(token);
         }
         executionState.recordSegment();
         return chatStreamEventMapper.token(traceId, token);
@@ -667,7 +668,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
      * 正常完成时统一补 usage annotation、response complete 和 done，保证 fake/real 终态一致。
      */
     private List<StreamEventDto> buildSuccessTailEvents(String traceId, ChatExecutionCommand command, ChatExecutionState executionState) {
-        tryPersistCompletion(command, executionState);
+        completePersistence(command, executionState);
         LlmUsage usage = executionState.getUsage();
         int promptTokens = safeUsageValue(usage == null ? null : usage.getInputTokens());
         int completionTokens = safeUsageValue(usage == null ? null : usage.getOutputTokens());
@@ -706,17 +707,13 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 成功尾部的后置落库失败只记录日志，不能影响已准备发出的 usage/done 事件。
+     * 成功尾部先完成事务，再生成 complete/done 事件，避免数据库失败时伪造已完成状态。
      */
-    private void tryPersistCompletion(ChatExecutionCommand command, ChatExecutionState executionState) {
-        try {
-            chatRunRecorder.persistCompletionAsync(command, executionState);
-        } catch (Exception ex) {
-            log.warn(
-                    "Failed to trigger completion persistence, runId={}",
-                    executionState == null || executionState.getRunId() == null ? null : executionState.getRunId().getValue(),
-                    ex);
-        }
+    private void completePersistence(ChatExecutionCommand command, ChatExecutionState executionState) {
+        chatPersistenceOrchestrator.complete(
+                command,
+                executionState,
+                executionState == null ? null : executionState.getAssistantContent());
     }
 
     /**

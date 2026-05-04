@@ -39,6 +39,27 @@ public class DefaultChatMessageRecorder implements ChatMessageRecorder {
                 .build());
     }
 
+
+    @Override
+    public ChatMessageRecord recordAssistantMessage(
+            ChatExecutionCommand command,
+            Long conversationId,
+            Long runId,
+            String assistantContent) {
+        String content = assistantContent == null ? "" : assistantContent;
+        return messageRepository.appendWithNextSequence(ChatMessageRecord.builder()
+                .conversationId(conversationId)
+                .role("assistant")
+                .contentText(content)
+                .contentJson(List.of(Map.of("type", "text", "text", content)))
+                .provider(command == null ? null : command.getProviderName())
+                .model(command == null || command.getModelSelection() == null ? null : command.getModelSelection().getModel())
+                .runId(runId)
+                .createdAt(dbTimeProvider.now())
+                .metadata(Map.of())
+                .build());
+    }
+
     private ChatMessage findLastUserMessage(ChatExecutionCommand command) {
         List<ChatMessage> messages = command == null ? null : command.getMessages();
         if (messages == null || messages.isEmpty()) {

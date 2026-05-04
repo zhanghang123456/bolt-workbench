@@ -19,5 +19,6 @@ public class ChatPersistenceSession {
 
     private ChatConversation conversation;
     private ChatMessageRecord userMessage;
+    private ChatMessageRecord assistantMessage;
     private ChatRunRecord run;
 }
