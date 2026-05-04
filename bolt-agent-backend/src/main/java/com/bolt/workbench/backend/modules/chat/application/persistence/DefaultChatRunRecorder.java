@@ -45,13 +45,14 @@ public class DefaultChatRunRecorder implements ChatRunRecorder {
                     .model(command == null || command.getModelSelection() == null ? null : command.getModelSelection().getModel())
                     .status(ChatRunStatus.CREATED.name())
                     .mode(command == null || command.getChatMode() == null ? null : command.getChatMode().getValue())
+                    .createdAt(now)
                     .startedAt(now)
                     .traceId(resolveTraceId(command))
                     .requestMetadata(toRequestMetadata(command))
                     .runtimeOptions(toRuntimeOptions(command))
-                    .metadata(Map.of())
+                    .extra(Map.of())
                     .build());
-            chatRunRepository.markRunning(created.getId(), now);
+            chatRunRepository.markStreaming(created.getId(), now);
             executionState.setRunId(ChatRunId.fromLong(created.getId()));
         } catch (Exception ex) {
             throw new BizException(ErrorCodes.INTERNAL_ERROR, "Failed to initialize chat run");
@@ -94,6 +95,7 @@ public class DefaultChatRunRecorder implements ChatRunRecorder {
                     runId,
                     ErrorCodes.INTERNAL_ERROR,
                     error == null ? "An unexpected error occurred" : error.getMessage(),
+                    error == null ? null : error.getClass().getName(),
                     resolveTraceId(command),
                     now);
             persistUsage(runId, executionState == null ? null : executionState.getUsage(), now);
@@ -104,7 +106,7 @@ public class DefaultChatRunRecorder implements ChatRunRecorder {
      * usage 允许缺失，统一降级为 0 并只在收敛点写一次，避免逐 token 入库。
      */
     private void persistUsage(Long runId, LlmUsage usage, OffsetDateTime now) {
-        chatRunUsageRepository.create(ChatRunUsageRecord.builder()
+        chatRunUsageRepository.upsertByRunId(ChatRunUsageRecord.builder()
                 .runId(runId)
                 .inputTokens(safeToken(usage == null ? null : usage.getInputTokens()))
                 .outputTokens(safeToken(usage == null ? null : usage.getOutputTokens()))

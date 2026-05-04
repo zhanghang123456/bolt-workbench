@@ -27,15 +27,19 @@ public class ChatRunPersistenceConverter {
                 .model(record.getModel())
                 .status(record.getStatus())
                 .mode(record.getMode())
+                .createdAt(record.getCreatedAt())
                 .startedAt(record.getStartedAt())
+                .contextPreparedAt(record.getContextPreparedAt())
+                .firstTokenAt(record.getFirstTokenAt())
                 .finishedAt(record.getFinishedAt())
                 .finishReason(record.getFinishReason())
                 .errorCode(record.getErrorCode())
                 .errorMessage(record.getErrorMessage())
+                .errorDetail(record.getErrorDetail())
                 .traceId(record.getTraceId())
                 .requestMetadataJson(jsonColumnMapper.toJson(record.getRequestMetadata()))
                 .runtimeOptionsJson(jsonColumnMapper.toJson(record.getRuntimeOptions()))
-                .metadataJson(jsonColumnMapper.toJson(record.getMetadata()))
+                .extraJson(jsonColumnMapper.toJson(record.getExtra()))
                 .build();
     }
 
@@ -49,15 +53,19 @@ public class ChatRunPersistenceConverter {
                 .model(po.getModel())
                 .status(po.getStatus())
                 .mode(po.getMode())
+                .createdAt(po.getCreatedAt())
                 .startedAt(po.getStartedAt())
+                .contextPreparedAt(po.getContextPreparedAt())
+                .firstTokenAt(po.getFirstTokenAt())
                 .finishedAt(po.getFinishedAt())
                 .finishReason(po.getFinishReason())
                 .errorCode(po.getErrorCode())
                 .errorMessage(po.getErrorMessage())
+                .errorDetail(po.getErrorDetail())
                 .traceId(po.getTraceId())
                 .requestMetadata(jsonColumnMapper.toMap(po.getRequestMetadataJson()))
                 .runtimeOptions(jsonColumnMapper.toMap(po.getRuntimeOptionsJson()))
-                .metadata(jsonColumnMapper.toMap(po.getMetadataJson()))
+                .extra(jsonColumnMapper.toMap(po.getExtraJson()))
                 .build();
     }
 

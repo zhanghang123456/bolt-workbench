@@ -11,11 +11,29 @@ public interface ChatRunRepository {
 
     ChatRunRecord create(ChatRunRecord runRecord);
 
-    void markRunning(Long runId, OffsetDateTime startedAt);
+    void markContextPreparing(Long runId, OffsetDateTime startedAt);
+
+    void markContextPrepared(Long runId, OffsetDateTime contextPreparedAt);
+
+    void markStreaming(Long runId, OffsetDateTime startedAt);
+
+    void markFirstToken(Long runId, OffsetDateTime firstTokenAt);
+
+    void markCompleting(Long runId, OffsetDateTime finishedAt);
 
     void markCompleted(Long runId, String finishReason, OffsetDateTime finishedAt);
 
-    void markFailed(Long runId, String errorCode, String errorMessage, String traceId, OffsetDateTime finishedAt);
+    void markFailed(Long runId, String errorCode, String errorMessage, String errorDetail, String traceId, OffsetDateTime finishedAt);
+
+    void markCancelling(Long runId, OffsetDateTime finishedAt);
+
+    void markCancelled(Long runId, String errorCode, String errorMessage, String errorDetail, OffsetDateTime finishedAt);
+
+    void markTimeout(Long runId, String errorCode, String errorMessage, String errorDetail, OffsetDateTime finishedAt);
+
+    void bindAssistantMessage(Long runId, Long assistantMessageId);
+
+    void bindContextSnapshot(Long runId, Long contextSnapshotId);
 
     Optional<ChatRunRecord> findById(Long runId);
 }

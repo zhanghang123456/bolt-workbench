@@ -5,9 +5,20 @@ package com.bolt.workbench.backend.modules.chat.domain.run;
  */
 public enum ChatRunStatus {
     CREATED,
-    RUNNING,
+    CONTEXT_PREPARING,
+    CONTEXT_PREPARED,
+    STREAMING,
+    COMPLETING,
     COMPLETED,
     FAILED,
+    CANCELLING,
     CANCELLED,
-    TIMEOUT
+    TIMEOUT;
+
+    /**
+     * D2: COMPLETED / FAILED / CANCELLED / TIMEOUT are terminal and irreversible.
+     */
+    public boolean isTerminal() {
+        return this == COMPLETED || this == FAILED || this == CANCELLED || this == TIMEOUT;
+    }
 }

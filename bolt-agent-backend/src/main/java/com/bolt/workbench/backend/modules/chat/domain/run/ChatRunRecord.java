@@ -24,14 +24,18 @@ public class ChatRunRecord {
     private String model;
     private String status;
     private String mode;
+    private OffsetDateTime createdAt;
     private OffsetDateTime startedAt;
+    private OffsetDateTime contextPreparedAt;
+    private OffsetDateTime firstTokenAt;
     private OffsetDateTime finishedAt;
     private String finishReason;
     private String errorCode;
     private String errorMessage;
+    private String errorDetail;
     private String traceId;
     private Map<String, Object> requestMetadata;
     private Map<String, Object> runtimeOptions;
-    private Map<String, Object> metadata;
+    private Map<String, Object> extra;
 }
 

@@ -23,6 +23,33 @@ public class MyBatisChatRunUsageRepository implements ChatRunUsageRepository {
 
     @Override
     public ChatRunUsageRecord create(ChatRunUsageRecord usageRecord) {
+        return insert(usageRecord);
+    }
+
+    @Override
+    public ChatRunUsageRecord upsertByRunId(ChatRunUsageRecord usageRecord) {
+        try {
+            AgentChatRunUsagePo existing = usageMapper.selectOneByRunId(usageRecord.getRunId());
+            if (existing == null) {
+                return insert(usageRecord);
+            }
+            existing.setInputTokens(usageRecord.getInputTokens());
+            existing.setOutputTokens(usageRecord.getOutputTokens());
+            existing.setTotalTokens(usageRecord.getTotalTokens());
+            existing.setReasoningTokens(usageRecord.getReasoningTokens());
+            existing.setCachedTokens(usageRecord.getCachedTokens());
+            existing.setRawUsageJson(converter.toUsagePo(usageRecord).getRawUsageJson());
+            if (usageRecord.getCreatedAt() != null) {
+                existing.setCreatedAt(usageRecord.getCreatedAt());
+            }
+            usageMapper.update(existing);
+            return converter.toUsageRecord(existing);
+        } catch (Exception ex) {
+            throw new PersistenceInfrastructureException("Failed to upsert chat run usage", ex);
+        }
+    }
+
+    private ChatRunUsageRecord insert(ChatRunUsageRecord usageRecord) {
         try {
             ChatRunUsageRecord recordToPersist = usageRecord;
             if (usageRecord.getId() == null) {

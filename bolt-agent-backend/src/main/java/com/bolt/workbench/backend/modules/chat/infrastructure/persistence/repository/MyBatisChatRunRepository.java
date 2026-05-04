@@ -4,10 +4,13 @@ import com.bolt.workbench.backend.infrastructure.persistence.id.IdGenerator;
 import com.bolt.workbench.backend.infrastructure.persistence.support.PersistenceInfrastructureException;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunRepository;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
+import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
 import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.converter.ChatRunPersistenceConverter;
 import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.entity.AgentChatRunPo;
 import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.mapper.AgentChatRunMapper;
 import java.time.OffsetDateTime;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -26,28 +29,30 @@ public class MyBatisChatRunRepository implements ChatRunRepository {
     @Override
     public ChatRunRecord create(ChatRunRecord runRecord) {
         try {
-            ChatRunRecord recordToPersist = runRecord;
-            if (runRecord.getId() == null) {
-                recordToPersist = ChatRunRecord.builder()
-                        .id(idGenerator.nextId())
-                        .conversationId(runRecord.getConversationId())
-                        .requestMessageId(runRecord.getRequestMessageId())
-                        .assistantMessageId(runRecord.getAssistantMessageId())
-                        .provider(runRecord.getProvider())
-                        .model(runRecord.getModel())
-                        .status(runRecord.getStatus())
-                        .mode(runRecord.getMode())
-                        .startedAt(runRecord.getStartedAt())
-                        .finishedAt(runRecord.getFinishedAt())
-                        .finishReason(runRecord.getFinishReason())
-                        .errorCode(runRecord.getErrorCode())
-                        .errorMessage(runRecord.getErrorMessage())
-                        .traceId(runRecord.getTraceId())
-                        .requestMetadata(runRecord.getRequestMetadata())
-                        .runtimeOptions(runRecord.getRuntimeOptions())
-                        .metadata(runRecord.getMetadata())
-                        .build();
-            }
+            OffsetDateTime now = runRecord.getCreatedAt() == null ? OffsetDateTime.now() : runRecord.getCreatedAt();
+            ChatRunRecord recordToPersist = ChatRunRecord.builder()
+                    .id(runRecord.getId() == null ? idGenerator.nextId() : runRecord.getId())
+                    .conversationId(runRecord.getConversationId())
+                    .requestMessageId(runRecord.getRequestMessageId())
+                    .assistantMessageId(runRecord.getAssistantMessageId())
+                    .provider(runRecord.getProvider())
+                    .model(runRecord.getModel())
+                    .status(runRecord.getStatus() == null ? ChatRunStatus.CREATED.name() : runRecord.getStatus())
+                    .mode(runRecord.getMode())
+                    .createdAt(now)
+                    .startedAt(runRecord.getStartedAt())
+                    .contextPreparedAt(runRecord.getContextPreparedAt())
+                    .firstTokenAt(runRecord.getFirstTokenAt())
+                    .finishedAt(runRecord.getFinishedAt())
+                    .finishReason(runRecord.getFinishReason())
+                    .errorCode(runRecord.getErrorCode())
+                    .errorMessage(runRecord.getErrorMessage())
+                    .errorDetail(runRecord.getErrorDetail())
+                    .traceId(runRecord.getTraceId())
+                    .requestMetadata(runRecord.getRequestMetadata())
+                    .runtimeOptions(runRecord.getRuntimeOptions())
+                    .extra(runRecord.getExtra())
+                    .build();
             AgentChatRunPo po = converter.toPo(recordToPersist);
             chatRunMapper.insert(po);
             return converter.toRecord(po);
@@ -57,18 +62,118 @@ public class MyBatisChatRunRepository implements ChatRunRepository {
     }
 
     @Override
-    public void markRunning(Long runId, OffsetDateTime startedAt) {
-        updateStatus(runId, "RUNNING", null, null, null, startedAt);
+    public void markContextPreparing(Long runId, OffsetDateTime startedAt) {
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.CONTEXT_PREPARING.name());
+            if (po.getStartedAt() == null) {
+                po.setStartedAt(startedAt);
+            }
+        });
+    }
+
+    @Override
+    public void markContextPrepared(Long runId, OffsetDateTime contextPreparedAt) {
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.CONTEXT_PREPARED.name());
+            po.setContextPreparedAt(contextPreparedAt);
+        });
+    }
+
+    @Override
+    public void markStreaming(Long runId, OffsetDateTime startedAt) {
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.STREAMING.name());
+            if (po.getStartedAt() == null) {
+                po.setStartedAt(startedAt);
+            }
+        });
+    }
+
+    @Override
+    public void markFirstToken(Long runId, OffsetDateTime firstTokenAt) {
+        updateNonTerminal(runId, po -> po.setFirstTokenAt(firstTokenAt));
+    }
+
+    @Override
+    public void markCompleting(Long runId, OffsetDateTime finishedAt) {
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.COMPLETING.name());
+            po.setFinishedAt(finishedAt);
+        });
     }
 
     @Override
     public void markCompleted(Long runId, String finishReason, OffsetDateTime finishedAt) {
-        updateStatus(runId, "COMPLETED", finishReason, null, null, finishedAt);
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.COMPLETED.name());
+            po.setFinishReason(finishReason);
+            po.setFinishedAt(finishedAt);
+        });
     }
 
     @Override
-    public void markFailed(Long runId, String errorCode, String errorMessage, String traceId, OffsetDateTime finishedAt) {
-        updateStatus(runId, "FAILED", null, errorCode, errorMessage, finishedAt, traceId);
+    public void markFailed(
+            Long runId,
+            String errorCode,
+            String errorMessage,
+            String errorDetail,
+            String traceId,
+            OffsetDateTime finishedAt) {
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.FAILED.name());
+            po.setErrorCode(errorCode);
+            po.setErrorMessage(errorMessage);
+            po.setErrorDetail(errorDetail);
+            if (traceId != null) {
+                po.setTraceId(traceId);
+            }
+            po.setFinishedAt(finishedAt);
+        });
+    }
+
+    @Override
+    public void markCancelling(Long runId, OffsetDateTime finishedAt) {
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.CANCELLING.name());
+            po.setFinishedAt(finishedAt);
+        });
+    }
+
+    @Override
+    public void markCancelled(Long runId, String errorCode, String errorMessage, String errorDetail, OffsetDateTime finishedAt) {
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.CANCELLED.name());
+            po.setErrorCode(errorCode);
+            po.setErrorMessage(errorMessage);
+            po.setErrorDetail(errorDetail);
+            po.setFinishedAt(finishedAt);
+        });
+    }
+
+    @Override
+    public void markTimeout(Long runId, String errorCode, String errorMessage, String errorDetail, OffsetDateTime finishedAt) {
+        updateNonTerminal(runId, po -> {
+            po.setStatus(ChatRunStatus.TIMEOUT.name());
+            po.setErrorCode(errorCode);
+            po.setErrorMessage(errorMessage);
+            po.setErrorDetail(errorDetail);
+            po.setFinishedAt(finishedAt);
+        });
+    }
+
+    @Override
+    public void bindAssistantMessage(Long runId, Long assistantMessageId) {
+        updateNonTerminal(runId, po -> po.setAssistantMessageId(assistantMessageId));
+    }
+
+    @Override
+    public void bindContextSnapshot(Long runId, Long contextSnapshotId) {
+        updateNonTerminal(runId, po -> {
+            ChatRunRecord record = converter.toRecord(po);
+            Map<String, Object> extra = new LinkedHashMap<>(record.getExtra() == null ? Map.of() : record.getExtra());
+            extra.put("contextSnapshotId", contextSnapshotId);
+            po.setExtraJson(converter.toPo(ChatRunRecord.builder().extra(extra).build()).getExtraJson());
+        });
     }
 
     @Override
@@ -81,51 +186,37 @@ public class MyBatisChatRunRepository implements ChatRunRepository {
         }
     }
 
-    private void updateStatus(
-            Long runId,
-            String status,
-            String finishReason,
-            String errorCode,
-            String errorMessage,
-            OffsetDateTime finishedAt) {
-        updateStatus(runId, status, finishReason, errorCode, errorMessage, finishedAt, null);
-    }
-
-    private void updateStatus(
-            Long runId,
-            String status,
-            String finishReason,
-            String errorCode,
-            String errorMessage,
-            OffsetDateTime finishedAt,
-            String traceId) {
+    private void updateNonTerminal(Long runId, ChatRunMutation mutation) {
         try {
             AgentChatRunPo po = chatRunMapper.selectOneById(runId);
             if (po == null) {
                 throw new PersistenceInfrastructureException("Chat run not found: " + runId, null);
             }
-            po.setStatus(status);
-            if (finishReason != null) {
-                po.setFinishReason(finishReason);
+            if (isTerminal(po.getStatus())) {
+                return;
             }
-            if (errorCode != null) {
-                po.setErrorCode(errorCode);
-            }
-            if (errorMessage != null) {
-                po.setErrorMessage(errorMessage);
-            }
-            if (traceId != null) {
-                po.setTraceId(traceId);
-            }
-            if (finishedAt != null) {
-                po.setFinishedAt(finishedAt);
-            }
+            mutation.apply(po);
             chatRunMapper.update(po);
         } catch (PersistenceInfrastructureException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new PersistenceInfrastructureException("Failed to update chat run status", ex);
+            throw new PersistenceInfrastructureException("Failed to update chat run", ex);
         }
     }
-}
 
+    private boolean isTerminal(String status) {
+        if (status == null) {
+            return false;
+        }
+        try {
+            return ChatRunStatus.valueOf(status).isTerminal();
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+    }
+
+    @FunctionalInterface
+    private interface ChatRunMutation {
+        void apply(AgentChatRunPo po);
+    }
+}

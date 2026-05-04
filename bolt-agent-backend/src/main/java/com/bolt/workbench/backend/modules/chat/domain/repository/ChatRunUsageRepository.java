@@ -8,5 +8,7 @@ import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunUsageRecord;
 public interface ChatRunUsageRepository {
 
     ChatRunUsageRecord create(ChatRunUsageRecord usageRecord);
+
+    ChatRunUsageRecord upsertByRunId(ChatRunUsageRecord usageRecord);
 }
 

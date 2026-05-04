@@ -31,8 +31,14 @@ public class AgentChatRunPo {
     private String model;
     private String status;
     private String mode;
+    @Column("created_at")
+    private OffsetDateTime createdAt;
     @Column("started_at")
     private OffsetDateTime startedAt;
+    @Column("context_prepared_at")
+    private OffsetDateTime contextPreparedAt;
+    @Column("first_token_at")
+    private OffsetDateTime firstTokenAt;
     @Column("finished_at")
     private OffsetDateTime finishedAt;
     @Column("finish_reason")
@@ -41,13 +47,15 @@ public class AgentChatRunPo {
     private String errorCode;
     @Column("error_message")
     private String errorMessage;
+    @Column("error_detail")
+    private String errorDetail;
     @Column("trace_id")
     private String traceId;
     @Column("request_metadata_json")
     private String requestMetadataJson;
     @Column("runtime_options_json")
     private String runtimeOptionsJson;
-    @Column("metadata_json")
-    private String metadataJson;
+    @Column("extra_json")
+    private String extraJson;
 }
 

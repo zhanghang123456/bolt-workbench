@@ -50,17 +50,21 @@ CREATE TABLE IF NOT EXISTS agent_chat_run (
     model VARCHAR(128) NOT NULL,
     status VARCHAR(32) NOT NULL,
     mode VARCHAR(64) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    context_prepared_at TIMESTAMPTZ NULL,
+    first_token_at TIMESTAMPTZ NULL,
     finished_at TIMESTAMPTZ NULL,
     finish_reason VARCHAR(64) NULL,
     error_code VARCHAR(128) NULL,
     error_message TEXT NULL,
+    error_detail TEXT NULL,
     trace_id VARCHAR(128) NULL,
     request_metadata_json JSONB NULL,
     runtime_options_json JSONB NULL,
-    metadata_json JSONB NULL,
+    extra_json JSONB NULL,
     CONSTRAINT chk_agent_chat_run_status
-        CHECK (status IN ('CREATED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED', 'TIMEOUT'))
+        CHECK (status IN ('CREATED', 'CONTEXT_PREPARING', 'CONTEXT_PREPARED', 'STREAMING', 'COMPLETING', 'COMPLETED', 'FAILED', 'CANCELLING', 'CANCELLED', 'TIMEOUT'))
 );
 
 CREATE INDEX IF NOT EXISTS idx_agent_chat_run_conversation_id
@@ -91,6 +95,9 @@ CREATE TABLE IF NOT EXISTS agent_chat_run_usage (
 );
 
 CREATE INDEX IF NOT EXISTS idx_agent_chat_run_usage_run_id
+    ON agent_chat_run_usage (run_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uk_agent_chat_run_usage_run_id
     ON agent_chat_run_usage (run_id);
 
 CREATE INDEX IF NOT EXISTS idx_agent_chat_run_usage_created_at
