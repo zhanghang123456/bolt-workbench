@@ -23,12 +23,17 @@ public class AgentConversationPo {
     private Long id;
     @Column("user_id")
     private String userId;
+    @Column("tenant_id")
+    private String tenantId;
     private String title;
+    private String status;
     private String source;
     @Column("created_at")
     private OffsetDateTime createdAt;
     @Column("updated_at")
     private OffsetDateTime updatedAt;
+    @Column("archived_at")
+    private OffsetDateTime archivedAt;
     @Column("deleted_at")
     private OffsetDateTime deletedAt;
     @Column("metadata_json")
