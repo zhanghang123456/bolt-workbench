@@ -26,7 +26,7 @@ public class ChatExceptionMapper {
                 Map.of());
     }
 
-    private String resolveCode(Throwable throwable) {
+    public String resolveCode(Throwable throwable) {
         if (throwable instanceof BizException bizException && bizException.getCode() != null && !bizException.getCode().isBlank()) {
             return bizException.getCode();
         }
@@ -36,7 +36,7 @@ public class ChatExceptionMapper {
     /**
      * 认证类错误统一归一化，未知异常退化为通用文案，避免泄露请求细节或秘钥片段。
      */
-    private String resolveMessage(Throwable throwable) {
+    public String resolveMessage(Throwable throwable) {
         String rawMessage = throwable == null ? null : throwable.getMessage();
         if (throwable instanceof BizException bizException) {
             return switch (bizException.getCode()) {
@@ -47,6 +47,9 @@ public class ChatExceptionMapper {
         }
         if (containsIgnoreCase(rawMessage, "api key") || containsIgnoreCase(rawMessage, "authorization")) {
             return "Invalid or missing API key";
+        }
+        if (containsIgnoreCase(rawMessage, "cancelled") || containsIgnoreCase(rawMessage, "canceled")) {
+            return "Chat run cancelled";
         }
         if (containsIgnoreCase(rawMessage, "timeout") || containsIgnoreCase(rawMessage, "timed out")) {
             return "Request timed out";

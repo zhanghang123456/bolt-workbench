@@ -17,7 +17,6 @@ import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.mapper
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 
 class MyBatisChatRunRepositoryTest {
 
@@ -80,6 +79,28 @@ class MyBatisChatRunRepositoryTest {
         repository.markCompleted(1001L, "stop", OffsetDateTime.now());
 
         assertEquals(ChatRunStatus.FAILED.name(), po.getStatus());
+        verify(mapper, never()).update(any(AgentChatRunPo.class));
+    }
+
+    @Test
+    void cancelledRunCannotBeOverwrittenByCompleted() {
+        AgentChatRunPo po = runPo(ChatRunStatus.CANCELLED.name());
+        when(mapper.selectOneById(1001L)).thenReturn(po);
+
+        repository.markCompleted(1001L, "stop", OffsetDateTime.now());
+
+        assertEquals(ChatRunStatus.CANCELLED.name(), po.getStatus());
+        verify(mapper, never()).update(any(AgentChatRunPo.class));
+    }
+
+    @Test
+    void timeoutRunCannotBeOverwrittenByCompleted() {
+        AgentChatRunPo po = runPo(ChatRunStatus.TIMEOUT.name());
+        when(mapper.selectOneById(1001L)).thenReturn(po);
+
+        repository.markCompleted(1001L, "stop", OffsetDateTime.now());
+
+        assertEquals(ChatRunStatus.TIMEOUT.name(), po.getStatus());
         verify(mapper, never()).update(any(AgentChatRunPo.class));
     }
 

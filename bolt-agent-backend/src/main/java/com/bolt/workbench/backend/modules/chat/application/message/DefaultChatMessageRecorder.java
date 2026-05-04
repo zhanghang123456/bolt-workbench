@@ -46,6 +46,16 @@ public class DefaultChatMessageRecorder implements ChatMessageRecorder {
             Long conversationId,
             Long runId,
             String assistantContent) {
+        return recordAssistantMessage(command, conversationId, runId, assistantContent, Map.of());
+    }
+
+    @Override
+    public ChatMessageRecord recordAssistantMessage(
+            ChatExecutionCommand command,
+            Long conversationId,
+            Long runId,
+            String assistantContent,
+            Map<String, Object> metadata) {
         String content = assistantContent == null ? "" : assistantContent;
         return messageRepository.appendWithNextSequence(ChatMessageRecord.builder()
                 .conversationId(conversationId)
@@ -56,7 +66,7 @@ public class DefaultChatMessageRecorder implements ChatMessageRecorder {
                 .model(command == null || command.getModelSelection() == null ? null : command.getModelSelection().getModel())
                 .runId(runId)
                 .createdAt(dbTimeProvider.now())
-                .metadata(Map.of())
+                .metadata(metadata == null ? Map.of() : metadata)
                 .build());
     }
 

@@ -204,11 +204,10 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         }
         return Flux.interval(cancellationPollInterval)
                 .flatMap(tick -> Mono.fromCallable(() -> chatRunStateGateway.isCancelled(runId))
-                        .subscribeOn(Schedulers.boundedElastic()))
-                .filter(Boolean.TRUE::equals)
-                .map(ignored -> 0L)
-                .next()
-                .flux();
+                        .subscribeOn(Schedulers.boundedElastic())
+                        .flatMap(cancelled -> Boolean.TRUE.equals(cancelled)
+                                ? Mono.<Long>error(new ChatRunCancelledException())
+                                : Mono.empty()));
     }
 
     private Mono<Void> releaseRunLock(String runId) {
@@ -702,7 +701,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         if (executionState == null || !executionState.isResponseStarted() || !executionState.markErrorEmitted()) {
             return Flux.error(error);
         }
-        tryPersistFailure(command, executionState, error);
+        persistAbnormalTerminal(command, executionState, error);
         return Flux.just(chatExceptionMapper.toErrorEvent(traceId, error));
     }
 
@@ -717,21 +716,40 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * started 后失败场景仅尽力触发 failed 落库，不允许反向污染流内 error 事件输出。
+     * started 后异常必须进入 PostgreSQL 终态；落库失败只记录日志，避免吞掉流内 error 事件。
      */
-    private void tryPersistFailure(ChatExecutionCommand command, ChatExecutionState executionState, Throwable error) {
+    private void persistAbnormalTerminal(ChatExecutionCommand command, ChatExecutionState executionState, Throwable error) {
         try {
-            chatRunRecorder.persistFailureAsync(command, executionState, error);
+            if (error instanceof ChatRunCancelledException) {
+                chatPersistenceOrchestrator.cancel(command, executionState, executionState == null ? null : executionState.getAssistantContent());
+                return;
+            }
+            if (isTimeout(error)) {
+                chatPersistenceOrchestrator.timeout(command, executionState, error, executionState == null ? null : executionState.getAssistantContent());
+                return;
+            }
+            chatPersistenceOrchestrator.fail(command, executionState, error, executionState == null ? null : executionState.getAssistantContent());
         } catch (Exception ex) {
             log.warn(
-                    "Failed to trigger failed persistence, runId={}",
+                    "Failed to persist abnormal terminal state, runId={}",
                     executionState == null || executionState.getRunId() == null ? null : executionState.getRunId().getValue(),
                     ex);
         }
     }
 
+    private boolean isTimeout(Throwable error) {
+        String message = error == null ? null : error.getMessage();
+        return message != null && message.toLowerCase(java.util.Locale.ROOT).contains("timeout");
+    }
+
     private String normalizeFinishReason(String finishReason) {
         return finishReason == null || finishReason.isBlank() ? FINISH_REASON_PLACEHOLDER : finishReason;
+    }
+
+    private static class ChatRunCancelledException extends RuntimeException {
+        private ChatRunCancelledException() {
+            super("Chat run cancelled");
+        }
     }
 
     private record ContextOutput(

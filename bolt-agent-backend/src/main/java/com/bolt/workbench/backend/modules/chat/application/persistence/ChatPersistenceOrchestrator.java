@@ -14,4 +14,21 @@ public interface ChatPersistenceOrchestrator {
             ChatExecutionCommand command,
             ChatExecutionState executionState,
             String assistantContent);
+
+    ChatPersistenceSession fail(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            Throwable error,
+            String assistantContent);
+
+    ChatPersistenceSession cancel(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            String assistantContent);
+
+    ChatPersistenceSession timeout(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            Throwable error,
+            String assistantContent);
 }

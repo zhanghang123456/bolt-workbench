@@ -24,12 +24,18 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(BizException.class)
     public ResponseEntity<ApiErrorDto> handleBizException(BizException exception, ServerWebExchange exchange) {
-        return ResponseEntity.badRequest()
+        HttpStatus status = isCredentialError(exception) ? HttpStatus.UNAUTHORIZED : HttpStatus.BAD_REQUEST;
+        String message = isCredentialError(exception) ? "Invalid or missing API key" : exception.getMessage();
+        return ResponseEntity.status(status)
                 .body(new ApiErrorDto(
                         exception.getCode(),
-                        exception.getMessage(),
+                        message,
                         resolveTraceId(exchange),
-                        exception.getDetails()));
+                        exception.getDetails(),
+                        true,
+                        status.value(),
+                        !isCredentialError(exception),
+                        "unknown"));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
@@ -84,6 +90,12 @@ public class GlobalExceptionHandler {
                         "Internal server error",
                         resolveTraceId(exchange),
                         Map.of("exception", exception.getClass().getSimpleName())));
+    }
+
+    private boolean isCredentialError(BizException exception) {
+        return exception != null
+                && (ErrorCodes.CREDENTIAL_NOT_FOUND.equals(exception.getCode())
+                || ErrorCodes.CREDENTIAL_INVALID.equals(exception.getCode()));
     }
 
     private Map<String, Object> buildValidationDetails(Iterable<FieldError> fieldErrors) {

@@ -20,6 +20,7 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -66,6 +67,9 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         }
         ChatRunRecord run = chatRunRepository.findById(runId)
                 .orElseThrow(() -> new BizException(ErrorCodes.INTERNAL_ERROR, "Chat run not found"));
+        if (isTerminal(run)) {
+            return ChatPersistenceSession.builder().run(run).build();
+        }
         Long conversationId = run.getConversationId();
         OffsetDateTime now = dbTimeProvider.now();
         ChatMessageRecord assistantMessage = messageRecorder.recordAssistantMessage(
@@ -91,6 +95,152 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
                 .run(run)
                 .assistantMessage(assistantMessage)
                 .build();
+    }
+
+
+    @Override
+    @Transactional
+    public ChatPersistenceSession fail(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            Throwable error,
+            String assistantContent) {
+        return finishAbnormally(
+                command,
+                executionState,
+                assistantContent,
+                ChatRunStatus.FAILED,
+                resolveErrorCode(error),
+                resolveErrorMessage(error),
+                error == null ? null : error.getClass().getName(),
+                error);
+    }
+
+    @Override
+    @Transactional
+    public ChatPersistenceSession cancel(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            String assistantContent) {
+        return finishAbnormally(
+                command,
+                executionState,
+                assistantContent,
+                ChatRunStatus.CANCELLED,
+                ErrorCodes.INVALID_REQUEST,
+                "Chat run cancelled",
+                "cancelled",
+                null);
+    }
+
+    @Override
+    @Transactional
+    public ChatPersistenceSession timeout(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            Throwable error,
+            String assistantContent) {
+        return finishAbnormally(
+                command,
+                executionState,
+                assistantContent,
+                ChatRunStatus.TIMEOUT,
+                ErrorCodes.INTERNAL_ERROR,
+                "Request timed out",
+                error == null ? "timeout" : error.getClass().getName(),
+                error);
+    }
+
+    private ChatPersistenceSession finishAbnormally(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            String assistantContent,
+            ChatRunStatus terminalStatus,
+            String errorCode,
+            String errorMessage,
+            String errorDetail,
+            Throwable error) {
+        Long runId = executionState == null || executionState.getRunId() == null
+                ? null
+                : executionState.getRunId().asLong();
+        if (runId == null) {
+            return ChatPersistenceSession.builder().build();
+        }
+        ChatRunRecord run = chatRunRepository.findById(runId)
+                .orElseThrow(() -> new BizException(ErrorCodes.INTERNAL_ERROR, "Chat run not found"));
+        if (isTerminal(run)) {
+            return ChatPersistenceSession.builder().run(run).build();
+        }
+        Long conversationId = run.getConversationId();
+        OffsetDateTime now = dbTimeProvider.now();
+        ChatMessageRecord assistantMessage = persistPartialAssistantMessage(
+                command, conversationId, runId, assistantContent, terminalStatus);
+        if (assistantMessage != null) {
+            chatRunRepository.bindAssistantMessage(runId, assistantMessage.getId());
+            run.setAssistantMessageId(assistantMessage.getId());
+        }
+        if (terminalStatus == ChatRunStatus.CANCELLED) {
+            chatRunRepository.markCancelling(runId, now);
+            chatRunRepository.markCancelled(runId, errorCode, errorMessage, errorDetail, now);
+        } else if (terminalStatus == ChatRunStatus.TIMEOUT) {
+            chatRunRepository.markTimeout(runId, errorCode, errorMessage, errorDetail, now);
+        } else {
+            chatRunRepository.markFailed(runId, errorCode, errorMessage, errorDetail, resolveTraceId(command), now);
+        }
+        if (conversationId != null) {
+            conversationRepository.touch(conversationId, now);
+        }
+        run.setStatus(terminalStatus.name());
+        run.setErrorCode(errorCode);
+        run.setErrorMessage(errorMessage);
+        run.setErrorDetail(errorDetail);
+        run.setFinishedAt(now);
+        return ChatPersistenceSession.builder()
+                .run(run)
+                .assistantMessage(assistantMessage)
+                .build();
+    }
+
+    private ChatMessageRecord persistPartialAssistantMessage(
+            ChatExecutionCommand command,
+            Long conversationId,
+            Long runId,
+            String assistantContent,
+            ChatRunStatus reason) {
+        if (assistantContent == null || assistantContent.isBlank() || conversationId == null) {
+            return null;
+        }
+        return messageRecorder.recordAssistantMessage(
+                command,
+                conversationId,
+                runId,
+                assistantContent,
+                Map.of("partial", true, "reason", reason.name()));
+    }
+
+    private boolean isTerminal(ChatRunRecord run) {
+        if (run == null || run.getStatus() == null) {
+            return false;
+        }
+        try {
+            return ChatRunStatus.valueOf(run.getStatus()).isTerminal();
+        } catch (IllegalArgumentException ignored) {
+            return false;
+        }
+    }
+
+    private String resolveErrorCode(Throwable error) {
+        if (error instanceof BizException bizException && bizException.getCode() != null) {
+            return bizException.getCode();
+        }
+        return ErrorCodes.INTERNAL_ERROR;
+    }
+
+    private String resolveErrorMessage(Throwable error) {
+        if (error == null || error.getMessage() == null || error.getMessage().isBlank()) {
+            return "An unexpected error occurred";
+        }
+        return error.getMessage();
     }
 
     private void persistUsage(Long runId, LlmUsage usage, OffsetDateTime now) {

@@ -29,6 +29,24 @@ class GlobalExceptionHandlerTest {
     }
 
     @Test
+    void shouldMapCredentialErrorToLegacyApiKeyEnvelope() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/chat").build());
+        new TraceContext("trace-key", "request-key").writeTo(exchange);
+
+        var response = handler.handleBizException(
+                new BizException(ErrorCodes.CREDENTIAL_NOT_FOUND, "Missing api key"),
+                exchange);
+
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertEquals("Invalid or missing API key", response.getBody().getMessage());
+        assertEquals(401, response.getBody().getStatusCode());
+        assertEquals(false, response.getBody().getIsRetryable());
+        assertEquals("unknown", response.getBody().getProvider());
+        assertEquals(true, response.getBody().isError());
+    }
+
+    @Test
     void shouldMapUnknownExceptionToInternalError() {
         GlobalExceptionHandler handler = new GlobalExceptionHandler();
         MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/test").build());

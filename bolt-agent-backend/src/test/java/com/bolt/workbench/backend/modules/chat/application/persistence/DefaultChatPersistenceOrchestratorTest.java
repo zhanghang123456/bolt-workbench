@@ -5,10 +5,12 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.infrastructure.persistence.time.DbTimeProvider;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
@@ -178,6 +180,142 @@ class DefaultChatPersistenceOrchestratorTest {
         verify(conversationRepository).touch(eq(101L), any(OffsetDateTime.class));
     }
 
+    @Test
+    void failPersistsPartialAssistantMessageMarksRunAndTouchesConversation() {
+        ChatExecutionCommand command = command("101");
+        ChatRunRecord run = runningRun(301L, 101L);
+        ChatExecutionState executionState = ChatExecutionState.builder()
+                .runId(ChatRunId.fromLong(301L))
+                .build();
+        ChatMessageRecord partialMessage = ChatMessageRecord.builder()
+                .id(401L)
+                .conversationId(101L)
+                .runId(301L)
+                .role("assistant")
+                .contentText("partial")
+                .metadata(Map.of("partial", true, "reason", ChatRunStatus.FAILED.name()))
+                .build();
+        when(runRepository.findById(301L)).thenReturn(java.util.Optional.of(run));
+        when(messageRecorder.recordAssistantMessage(
+                eq(command), eq(101L), eq(301L), eq("partial"), Mockito.<Map<String, Object>>any()))
+                .thenReturn(partialMessage);
+
+        ChatPersistenceSession session = orchestrator.fail(
+                command, executionState, new IllegalStateException("boom"), "partial");
+
+        assertSame(partialMessage, session.getAssistantMessage());
+        assertEquals(ChatRunStatus.FAILED.name(), session.getRun().getStatus());
+        ArgumentCaptor<Map> metadataCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(messageRecorder).recordAssistantMessage(
+                eq(command), eq(101L), eq(301L), eq("partial"), metadataCaptor.capture());
+        assertEquals(true, metadataCaptor.getValue().get("partial"));
+        assertEquals(ChatRunStatus.FAILED.name(), metadataCaptor.getValue().get("reason"));
+        verify(runRepository).bindAssistantMessage(301L, 401L);
+        verify(runRepository).markFailed(
+                eq(301L),
+                eq(ErrorCodes.INTERNAL_ERROR),
+                eq("boom"),
+                eq(IllegalStateException.class.getName()),
+                eq("trace-1"),
+                any(OffsetDateTime.class));
+        verify(conversationRepository).touch(eq(101L), any(OffsetDateTime.class));
+    }
+
+    @Test
+    void cancelPersistsPartialAssistantMessageAndMovesCancellingToCancelled() {
+        ChatExecutionCommand command = command("101");
+        ChatRunRecord run = runningRun(302L, 101L);
+        ChatExecutionState executionState = ChatExecutionState.builder()
+                .runId(ChatRunId.fromLong(302L))
+                .build();
+        ChatMessageRecord partialMessage = ChatMessageRecord.builder()
+                .id(402L)
+                .conversationId(101L)
+                .runId(302L)
+                .role("assistant")
+                .contentText("partial cancel")
+                .build();
+        when(runRepository.findById(302L)).thenReturn(java.util.Optional.of(run));
+        when(messageRecorder.recordAssistantMessage(
+                eq(command), eq(101L), eq(302L), eq("partial cancel"), Mockito.<Map<String, Object>>any()))
+                .thenReturn(partialMessage);
+
+        ChatPersistenceSession session = orchestrator.cancel(command, executionState, "partial cancel");
+
+        assertSame(partialMessage, session.getAssistantMessage());
+        assertEquals(ChatRunStatus.CANCELLED.name(), session.getRun().getStatus());
+        ArgumentCaptor<Map> metadataCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(messageRecorder).recordAssistantMessage(
+                eq(command), eq(101L), eq(302L), eq("partial cancel"), metadataCaptor.capture());
+        assertEquals(true, metadataCaptor.getValue().get("partial"));
+        assertEquals(ChatRunStatus.CANCELLED.name(), metadataCaptor.getValue().get("reason"));
+        verify(runRepository).markCancelling(eq(302L), any(OffsetDateTime.class));
+        verify(runRepository).markCancelled(
+                eq(302L),
+                eq(ErrorCodes.INVALID_REQUEST),
+                eq("Chat run cancelled"),
+                eq("cancelled"),
+                any(OffsetDateTime.class));
+        verify(conversationRepository).touch(eq(101L), any(OffsetDateTime.class));
+    }
+
+    @Test
+    void timeoutPersistsPartialAssistantMessageMarksTimeoutAndTouchesConversation() {
+        ChatExecutionCommand command = command("101");
+        ChatRunRecord run = runningRun(303L, 101L);
+        ChatExecutionState executionState = ChatExecutionState.builder()
+                .runId(ChatRunId.fromLong(303L))
+                .build();
+        ChatMessageRecord partialMessage = ChatMessageRecord.builder()
+                .id(403L)
+                .conversationId(101L)
+                .runId(303L)
+                .role("assistant")
+                .contentText("partial timeout")
+                .build();
+        when(runRepository.findById(303L)).thenReturn(java.util.Optional.of(run));
+        when(messageRecorder.recordAssistantMessage(
+                eq(command), eq(101L), eq(303L), eq("partial timeout"), Mockito.<Map<String, Object>>any()))
+                .thenReturn(partialMessage);
+
+        ChatPersistenceSession session = orchestrator.timeout(
+                command, executionState, new RuntimeException("read timeout"), "partial timeout");
+
+        assertSame(partialMessage, session.getAssistantMessage());
+        assertEquals(ChatRunStatus.TIMEOUT.name(), session.getRun().getStatus());
+        ArgumentCaptor<Map> metadataCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(messageRecorder).recordAssistantMessage(
+                eq(command), eq(101L), eq(303L), eq("partial timeout"), metadataCaptor.capture());
+        assertEquals(true, metadataCaptor.getValue().get("partial"));
+        assertEquals(ChatRunStatus.TIMEOUT.name(), metadataCaptor.getValue().get("reason"));
+        verify(runRepository).markTimeout(
+                eq(303L),
+                eq(ErrorCodes.INTERNAL_ERROR),
+                eq("Request timed out"),
+                eq(RuntimeException.class.getName()),
+                any(OffsetDateTime.class));
+        verify(conversationRepository).touch(eq(101L), any(OffsetDateTime.class));
+    }
+
+    @Test
+    void terminalRunIsNotOverwrittenByFailureTransaction() {
+        ChatExecutionCommand command = command("101");
+        ChatRunRecord run = runningRun(304L, 101L);
+        run.setStatus(ChatRunStatus.COMPLETED.name());
+        ChatExecutionState executionState = ChatExecutionState.builder()
+                .runId(ChatRunId.fromLong(304L))
+                .build();
+        when(runRepository.findById(304L)).thenReturn(java.util.Optional.of(run));
+
+        ChatPersistenceSession session = orchestrator.fail(
+                command, executionState, new IllegalStateException("late failure"), "partial");
+
+        assertSame(run, session.getRun());
+        verify(messageRecorder, never()).recordAssistantMessage(any(), any(), any(), any(), Mockito.<Map<String, Object>>any());
+        verify(runRepository, never()).markFailed(any(), any(), any(), any(), any(), any());
+        verify(conversationRepository, never()).touch(any(), any());
+    }
+
     private ChatExecutionCommand command(String conversationId) {
         return ChatExecutionCommand.builder()
                 .requestContext(new RequestContext("trace-1", "request-1", "web", "workspace-1", conversationId, Map.of(), Map.of()))
@@ -204,6 +342,14 @@ class DefaultChatPersistenceOrchestratorTest {
                 .role("user")
                 .contentText("hello")
                 .sequenceNo(1L)
+                .build();
+    }
+
+    private ChatRunRecord runningRun(Long id, Long conversationId) {
+        return ChatRunRecord.builder()
+                .id(id)
+                .conversationId(conversationId)
+                .status(ChatRunStatus.STREAMING.name())
                 .build();
     }
 }
