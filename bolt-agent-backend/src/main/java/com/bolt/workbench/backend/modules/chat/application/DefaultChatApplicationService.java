@@ -5,6 +5,8 @@ import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
@@ -14,6 +16,7 @@ import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishRea
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
+import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
 import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationCommand;
@@ -64,6 +67,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ChatStreamEventMapper chatStreamEventMapper;
     private final ChatProgressCoordinator chatProgressCoordinator;
     private final ChatContinuationOrchestrator chatContinuationOrchestrator;
+    private final ChatPersistenceOrchestrator chatPersistenceOrchestrator;
     private final ChatRunRecorder chatRunRecorder;
     private final ChatRunStateGateway chatRunStateGateway;
     private final ContextSnapshotRecorder contextSnapshotRecorder;
@@ -79,6 +83,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ChatStreamEventMapper chatStreamEventMapper,
             ChatProgressCoordinator chatProgressCoordinator,
             ChatContinuationOrchestrator chatContinuationOrchestrator,
+            ChatPersistenceOrchestrator chatPersistenceOrchestrator,
             ChatRunRecorder chatRunRecorder,
             ChatRunStateGateway chatRunStateGateway,
             ContextSnapshotRecorder contextSnapshotRecorder,
@@ -92,6 +97,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         this.chatStreamEventMapper = chatStreamEventMapper;
         this.chatProgressCoordinator = chatProgressCoordinator;
         this.chatContinuationOrchestrator = chatContinuationOrchestrator;
+        this.chatPersistenceOrchestrator = chatPersistenceOrchestrator;
         this.chatRunRecorder = chatRunRecorder;
         this.chatRunStateGateway = chatRunStateGateway;
         this.contextSnapshotRecorder = contextSnapshotRecorder;
@@ -109,17 +115,22 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         if (fakeStreamEnabled) {
             return fakeChatStreamFactory.create(command);
         }
-        return createRealStream(command);
+        return Mono.fromCallable(() -> chatPersistenceOrchestrator.begin(command))
+                .defaultIfEmpty(ChatPersistenceSession.builder().build())
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(session -> createRealStream(command, session));
     }
 
     /**
      * 先完成 llm preflight，再输出 response/token/done，确保流前错误不会变成 started 后失败。
      */
-    private Flux<StreamEventDto> createRealStream(ChatExecutionCommand command) {
+    private Flux<StreamEventDto> createRealStream(ChatExecutionCommand command, ChatPersistenceSession persistenceSession) {
         String traceId = resolveTraceId(command);
         ContextOutput contextOutput = prepareContext(command, traceId);
         ChatExecutionState executionState = createExecutionState(contextOutput.accumulatedUsage());
-        chatRunRecorder.initializeOrThrow(command, executionState);
+        if (persistenceSession != null && persistenceSession.getRun() != null) {
+            executionState.setRunId(ChatRunId.fromLong(persistenceSession.getRun().getId()));
+        }
         tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), executionState, traceId);
         Flux<StreamEventDto> stream = Flux.concat(
                         Flux.fromIterable(contextOutput.prefixEvents()),

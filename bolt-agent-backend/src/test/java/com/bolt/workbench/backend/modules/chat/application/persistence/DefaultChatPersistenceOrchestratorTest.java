@@ -1,0 +1,155 @@
+package com.bolt.workbench.backend.modules.chat.application.persistence;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import com.bolt.workbench.backend.common.dto.RequestContext;
+import com.bolt.workbench.backend.infrastructure.persistence.time.DbTimeProvider;
+import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.conversation.ChatConversationResolver;
+import com.bolt.workbench.backend.modules.chat.application.message.ChatMessageRecorder;
+import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
+import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunRepository;
+import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
+import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
+import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import java.time.OffsetDateTime;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mockito;
+
+class DefaultChatPersistenceOrchestratorTest {
+
+    private final ChatConversationResolver conversationResolver = Mockito.mock(ChatConversationResolver.class);
+    private final ChatMessageRecorder messageRecorder = Mockito.mock(ChatMessageRecorder.class);
+    private final ChatRunRepository runRepository = Mockito.mock(ChatRunRepository.class);
+    private final DbTimeProvider dbTimeProvider = () -> OffsetDateTime.parse("2026-05-04T12:00:00Z");
+    private final DefaultChatPersistenceOrchestrator orchestrator = new DefaultChatPersistenceOrchestrator(
+            conversationResolver,
+            messageRecorder,
+            runRepository,
+            dbTimeProvider);
+
+    @Test
+    void beginCreatesConversationUserMessageAndRunWhenConversationIdMissing() {
+        ChatExecutionCommand command = command(null);
+        ChatConversation conversation = conversation(101L);
+        ChatMessageRecord userMessage = userMessage(201L, conversation.getId());
+        when(conversationResolver.resolve(command)).thenReturn(conversation);
+        when(messageRecorder.recordUserMessage(command, conversation)).thenReturn(userMessage);
+        when(runRepository.create(any(ChatRunRecord.class))).thenAnswer(invocation -> {
+            ChatRunRecord record = invocation.getArgument(0);
+            record.setId(301L);
+            return record;
+        });
+
+        ChatPersistenceSession session = orchestrator.begin(command);
+
+        assertSame(conversation, session.getConversation());
+        assertSame(userMessage, session.getUserMessage());
+        assertEquals(301L, session.getRun().getId());
+        assertEquals(ChatRunStatus.CREATED.name(), session.getRun().getStatus());
+        assertEquals(101L, session.getRun().getConversationId());
+        assertEquals(201L, session.getRun().getRequestMessageId());
+    }
+
+    @Test
+    void beginAppendsUserMessageAndRunWhenConversationIdExists() {
+        ChatExecutionCommand command = command("101");
+        ChatConversation conversation = conversation(101L);
+        ChatMessageRecord userMessage = userMessage(202L, conversation.getId());
+        when(conversationResolver.resolve(command)).thenReturn(conversation);
+        when(messageRecorder.recordUserMessage(command, conversation)).thenReturn(userMessage);
+        when(runRepository.create(any(ChatRunRecord.class))).thenAnswer(invocation -> {
+            ChatRunRecord record = invocation.getArgument(0);
+            record.setId(302L);
+            return record;
+        });
+
+        ChatPersistenceSession session = orchestrator.begin(command);
+
+        assertEquals(101L, session.getConversation().getId());
+        assertEquals(202L, session.getUserMessage().getId());
+        assertEquals(302L, session.getRun().getId());
+    }
+
+    @Test
+    void beginUsesResolverPolicyWhenConversationIdDoesNotExist() {
+        ChatExecutionCommand command = command("999");
+        ChatConversation createdByResolver = conversation(999L);
+        ChatMessageRecord userMessage = userMessage(203L, createdByResolver.getId());
+        when(conversationResolver.resolve(command)).thenReturn(createdByResolver);
+        when(messageRecorder.recordUserMessage(command, createdByResolver)).thenReturn(userMessage);
+        when(runRepository.create(any(ChatRunRecord.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        ChatPersistenceSession session = orchestrator.begin(command);
+
+        assertEquals(999L, session.getConversation().getId());
+    }
+
+    @Test
+    void beginFailureBeforeRunCreationDoesNotCreateOrphanRun() {
+        ChatExecutionCommand command = command(null);
+        ChatConversation conversation = conversation(101L);
+        RuntimeException failure = new RuntimeException("message failed");
+        when(conversationResolver.resolve(command)).thenReturn(conversation);
+        when(messageRecorder.recordUserMessage(command, conversation)).thenThrow(failure);
+
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> orchestrator.begin(command));
+
+        assertSame(failure, thrown);
+        verify(runRepository, never()).create(any(ChatRunRecord.class));
+    }
+
+    @Test
+    void beginCreatesRunWithCreatedStatus() {
+        ChatExecutionCommand command = command(null);
+        ChatConversation conversation = conversation(101L);
+        ChatMessageRecord userMessage = userMessage(201L, conversation.getId());
+        when(conversationResolver.resolve(command)).thenReturn(conversation);
+        when(messageRecorder.recordUserMessage(command, conversation)).thenReturn(userMessage);
+        when(runRepository.create(any(ChatRunRecord.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        orchestrator.begin(command);
+
+        ArgumentCaptor<ChatRunRecord> captor = ArgumentCaptor.forClass(ChatRunRecord.class);
+        verify(runRepository).create(captor.capture());
+        assertEquals(ChatRunStatus.CREATED.name(), captor.getValue().getStatus());
+    }
+
+    private ChatExecutionCommand command(String conversationId) {
+        return ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-1", "request-1", "web", "workspace-1", conversationId, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .build();
+    }
+
+    private ChatConversation conversation(Long id) {
+        return ChatConversation.builder()
+                .id(id)
+                .userId("user-1")
+                .tenantId("workspace-1")
+                .title("New chat")
+                .status("ACTIVE")
+                .source("api_chat")
+                .build();
+    }
+
+    private ChatMessageRecord userMessage(Long id, Long conversationId) {
+        return ChatMessageRecord.builder()
+                .id(id)
+                .conversationId(conversationId)
+                .role("user")
+                .contentText("hello")
+                .sequenceNo(1L)
+                .build();
+    }
+}

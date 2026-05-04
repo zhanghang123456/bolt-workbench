@@ -19,6 +19,7 @@ import com.bolt.workbench.backend.contract.dto.stream.TokenEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.UsageEventDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.continuation.DefaultChatContinuationOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.DefaultChatProgressCoordinator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
@@ -66,6 +67,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatPersistenceOrchestrator.class),
                 Mockito.mock(ChatRunRecorder.class),
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
@@ -129,6 +131,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatPersistenceOrchestrator.class),
                 Mockito.mock(ChatRunRecorder.class),
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
@@ -240,6 +243,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatPersistenceOrchestrator.class),
                 Mockito.mock(ChatRunRecorder.class),
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
@@ -306,7 +310,8 @@ class DefaultChatApplicationServiceTest {
                 new DefaultChatProgressCoordinator());
         LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
         BizException error = new BizException("CREDENTIAL_NOT_FOUND", "Missing api key");
-        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class))).thenThrow(error);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenThrow(error);
 
         DefaultChatApplicationService service = new DefaultChatApplicationService(
                 factory,
@@ -315,6 +320,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                persistenceOrchestrator,
                 Mockito.mock(ChatRunRecorder.class),
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
@@ -325,9 +331,10 @@ class DefaultChatApplicationServiceTest {
 
         BizException thrown = assertThrows(
                 BizException.class,
-                () -> service.stream(ChatExecutionCommand.builder().build()));
+                () -> service.stream(ChatExecutionCommand.builder().build()).collectList().block());
 
         assertSame(error, thrown);
+        Mockito.verifyNoInteractions(llmCallApplicationService);
     }
 
     /**
@@ -350,6 +357,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatPersistenceOrchestrator.class),
                 Mockito.mock(ChatRunRecorder.class),
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
@@ -408,6 +416,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatPersistenceOrchestrator.class),
                 Mockito.mock(ChatRunRecorder.class),
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
@@ -479,6 +488,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatPersistenceOrchestrator.class),
                 Mockito.mock(ChatRunRecorder.class),
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
@@ -535,6 +545,7 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatPersistenceOrchestrator.class),
                 chatRunRecorder,
                 Mockito.mock(ChatRunStateGateway.class),
                 Mockito.mock(ContextSnapshotRecorder.class),
