@@ -15,6 +15,7 @@ import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumu
 import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
+import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
 import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;
@@ -139,6 +140,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         markContextPreparedIfNeeded(command, executionState, contextSnapshotId, traceId);
         Flux<StreamEventDto> stream = Flux.concat(
                         Flux.fromIterable(contextOutput.prefixEvents()),
+                        Flux.fromIterable(buildBeginMetadataEvents(traceId, persistenceSession)),
                         createResponseStartedEvent(traceId, executionState),
                         streamResponseSegments(traceId, command, contextOutput, executionState, contextOutput.messages()),
                         Flux.defer(() -> Flux.fromIterable(buildSuccessTailEvents(traceId, command, executionState))))
@@ -667,12 +669,13 @@ public class DefaultChatApplicationService implements ChatApplicationService {
      * 正常完成时统一补 usage annotation、response complete 和 done，保证 fake/real 终态一致。
      */
     private List<StreamEventDto> buildSuccessTailEvents(String traceId, ChatExecutionCommand command, ChatExecutionState executionState) {
-        completePersistence(command, executionState);
+        ChatPersistenceSession completionSession = completePersistence(command, executionState);
         LlmUsage usage = executionState.getUsage();
         int promptTokens = safeUsageValue(usage == null ? null : usage.getInputTokens());
         int completionTokens = safeUsageValue(usage == null ? null : usage.getOutputTokens());
         int totalTokens = safeUsageValue(usage == null ? null : usage.getTotalTokens());
         return List.of(
+                buildCompletionMetadataEvent(traceId, completionSession, executionState),
                 chatStreamEventMapper.usage(traceId, promptTokens, completionTokens, totalTokens),
                 chatProgressCoordinator.createProgressEvent(
                         traceId,
@@ -701,15 +704,17 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         if (executionState == null || !executionState.isResponseStarted() || !executionState.markErrorEmitted()) {
             return Flux.error(error);
         }
-        persistAbnormalTerminal(command, executionState, error);
-        return Flux.just(chatExceptionMapper.toErrorEvent(traceId, error));
+        ChatPersistenceSession terminalSession = persistAbnormalTerminal(command, executionState, error);
+        return Flux.just(
+                buildTerminalMetadataEvent(traceId, terminalSession, error),
+                chatExceptionMapper.toErrorEvent(traceId, error));
     }
 
     /**
      * 成功尾部先完成事务，再生成 complete/done 事件，避免数据库失败时伪造已完成状态。
      */
-    private void completePersistence(ChatExecutionCommand command, ChatExecutionState executionState) {
-        chatPersistenceOrchestrator.complete(
+    private ChatPersistenceSession completePersistence(ChatExecutionCommand command, ChatExecutionState executionState) {
+        return chatPersistenceOrchestrator.complete(
                 command,
                 executionState,
                 executionState == null ? null : executionState.getAssistantContent());
@@ -718,22 +723,81 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     /**
      * started 后异常必须进入 PostgreSQL 终态；落库失败只记录日志，避免吞掉流内 error 事件。
      */
-    private void persistAbnormalTerminal(ChatExecutionCommand command, ChatExecutionState executionState, Throwable error) {
+    private ChatPersistenceSession persistAbnormalTerminal(ChatExecutionCommand command, ChatExecutionState executionState, Throwable error) {
         try {
             if (error instanceof ChatRunCancelledException) {
-                chatPersistenceOrchestrator.cancel(command, executionState, executionState == null ? null : executionState.getAssistantContent());
-                return;
+                return chatPersistenceOrchestrator.cancel(command, executionState, executionState == null ? null : executionState.getAssistantContent());
             }
             if (isTimeout(error)) {
-                chatPersistenceOrchestrator.timeout(command, executionState, error, executionState == null ? null : executionState.getAssistantContent());
-                return;
+                return chatPersistenceOrchestrator.timeout(command, executionState, error, executionState == null ? null : executionState.getAssistantContent());
             }
-            chatPersistenceOrchestrator.fail(command, executionState, error, executionState == null ? null : executionState.getAssistantContent());
+            return chatPersistenceOrchestrator.fail(command, executionState, error, executionState == null ? null : executionState.getAssistantContent());
         } catch (Exception ex) {
             log.warn(
                     "Failed to persist abnormal terminal state, runId={}",
                     executionState == null || executionState.getRunId() == null ? null : executionState.getRunId().getValue(),
                     ex);
+            return ChatPersistenceSession.builder().build();
+        }
+    }
+
+    private List<StreamEventDto> buildBeginMetadataEvents(String traceId, ChatPersistenceSession session) {
+        Map<String, Object> metadata = buildChatRunMetadata(session);
+        return metadata.isEmpty() ? List.of() : List.of(chatStreamEventMapper.chatRunMetadata(traceId, metadata));
+    }
+
+    private StreamEventDto buildCompletionMetadataEvent(
+            String traceId,
+            ChatPersistenceSession session,
+            ChatExecutionState executionState) {
+        Map<String, Object> metadata = new LinkedHashMap<>(buildChatRunMetadata(session));
+        putIfPresent(metadata, "finishReason", normalizeFinishReason(executionState == null || executionState.getFinishReason() == null
+                ? null
+                : executionState.getFinishReason().getValue()));
+        return chatStreamEventMapper.chatRunMetadata(traceId, metadata);
+    }
+
+    private StreamEventDto buildTerminalMetadataEvent(String traceId, ChatPersistenceSession session, Throwable error) {
+        Map<String, Object> metadata = new LinkedHashMap<>(buildChatRunMetadata(session));
+        putIfPresent(metadata, "terminalStatus", resolveTerminalStatus(error));
+        return chatStreamEventMapper.chatRunMetadata(traceId, metadata);
+    }
+
+    private Map<String, Object> buildChatRunMetadata(ChatPersistenceSession session) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (session == null) {
+            return metadata;
+        }
+        putIfPresent(metadata, "conversationId", session.getConversation() == null ? null : session.getConversation().getId());
+        putIfPresent(metadata, "runId", session.getRun() == null ? null : session.getRun().getId());
+        putIfPresent(metadata, "requestMessageId", session.getUserMessage() == null ? null : session.getUserMessage().getId());
+        putIfPresent(metadata, "assistantMessageId", resolveAssistantMessageId(session));
+        return metadata;
+    }
+
+    private Long resolveAssistantMessageId(ChatPersistenceSession session) {
+        if (session == null) {
+            return null;
+        }
+        if (session.getAssistantMessage() != null && session.getAssistantMessage().getId() != null) {
+            return session.getAssistantMessage().getId();
+        }
+        return session.getRun() == null ? null : session.getRun().getAssistantMessageId();
+    }
+
+    private String resolveTerminalStatus(Throwable error) {
+        if (error instanceof ChatRunCancelledException) {
+            return ChatRunStatus.CANCELLED.name();
+        }
+        if (isTimeout(error)) {
+            return ChatRunStatus.TIMEOUT.name();
+        }
+        return ChatRunStatus.FAILED.name();
+    }
+
+    private void putIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value != null) {
+            target.put(key, String.valueOf(value));
         }
     }
 

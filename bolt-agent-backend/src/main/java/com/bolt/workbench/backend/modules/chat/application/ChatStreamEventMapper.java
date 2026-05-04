@@ -33,6 +33,13 @@ public class ChatStreamEventMapper {
     }
 
     /**
+     * 2.2 兼容 metadata annotation：旧前端未知 type 可忽略，新前端可绑定服务端会话事实。
+     */
+    public StreamEventDto chatRunMetadata(String traceId, Map<String, Object> payload) {
+        return annotation(traceId, "chatRun", payload);
+    }
+
+    /**
      * usage 事件固定走 message annotation 通道，供旧前端读取累计 token 统计。
      */
     public StreamEventDto usage(String traceId, int promptTokens, int completionTokens, int totalTokens) {

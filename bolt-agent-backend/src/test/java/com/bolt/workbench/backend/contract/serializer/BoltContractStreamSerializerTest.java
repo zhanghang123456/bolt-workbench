@@ -49,6 +49,29 @@ class BoltContractStreamSerializerTest {
     }
 
     @Test
+    void shouldSerializeChatRunMetadataAsIgnorableMessageAnnotation() {
+        BoltContractStreamSerializer serializer = new BoltContractStreamSerializer(
+                new ObjectMapper().registerModule(new JavaTimeModule()));
+
+        String payload = serializer.serialize(new AnnotationEventDto(
+                "trace-1",
+                Instant.parse("2026-04-24T00:00:00Z"),
+                "chatRun",
+                Map.of(
+                        "conversationId", "101",
+                        "runId", "301",
+                        "requestMessageId", "201",
+                        "assistantMessageId", "401")));
+
+        assertTrue(payload.startsWith("8:["));
+        assertTrue(payload.contains("\"type\":\"chatRun\""));
+        assertTrue(payload.contains("\"conversationId\":\"101\""));
+        assertTrue(payload.contains("\"runId\":\"301\""));
+        assertTrue(payload.contains("\"requestMessageId\":\"201\""));
+        assertTrue(payload.contains("\"assistantMessageId\":\"401\""));
+    }
+
+    @Test
     void shouldSerializeToolResultAsAiSdkToolResultPart() {
         BoltContractStreamSerializer serializer = new BoltContractStreamSerializer(
                 new ObjectMapper().registerModule(new JavaTimeModule()));

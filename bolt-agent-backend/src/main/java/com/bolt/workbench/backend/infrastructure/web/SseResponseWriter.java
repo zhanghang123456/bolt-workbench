@@ -8,6 +8,7 @@ import lombok.RequiredArgsConstructor;
 import java.nio.charset.StandardCharsets;
 import org.reactivestreams.Publisher;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.stereotype.Component;
@@ -24,6 +25,9 @@ public class SseResponseWriter {
 
     public Mono<Void> write(ServerHttpResponse response, Publisher<? extends StreamEventDto> events) {
         response.getHeaders().setContentType(MediaType.TEXT_EVENT_STREAM);
+        response.getHeaders().set(HttpHeaders.CONNECTION, "keep-alive");
+        response.getHeaders().set(HttpHeaders.CACHE_CONTROL, "no-cache");
+        response.getHeaders().set("Text-Encoding", "chunked");
         response.getHeaders().set(DATA_STREAM_HEADER, "v1");
 
         Flux<String> payload = Flux.from(events)

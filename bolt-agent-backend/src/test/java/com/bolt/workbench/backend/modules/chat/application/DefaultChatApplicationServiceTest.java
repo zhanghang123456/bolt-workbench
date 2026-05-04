@@ -26,8 +26,10 @@ import com.bolt.workbench.backend.modules.chat.application.progress.DefaultChatP
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.application.usage.DefaultChatUsageAccumulator;
 import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
+import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
@@ -121,7 +123,15 @@ class DefaultChatApplicationServiceTest {
         ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
         Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
         Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(1001L).build())
+                .userMessage(ChatMessageRecord.builder().id(1002L).build())
                 .run(ChatRunRecord.builder().id(2002L).build())
+                .build());
+        Mockito.when(persistenceOrchestrator.complete(any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(1001L).build())
+                .userMessage(ChatMessageRecord.builder().id(1002L).build())
+                .assistantMessage(ChatMessageRecord.builder().id(1003L).build())
+                .run(ChatRunRecord.builder().id(2002L).assistantMessageId(1003L).build())
                 .build());
         Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
                 .thenAnswer(invocation -> {
@@ -169,17 +179,26 @@ class DefaultChatApplicationServiceTest {
 
         List<StreamEventDto> events = service.stream(command).collectList().block();
 
-        assertEquals(6, events.size());
-        ProgressEventDto started = assertInstanceOf(ProgressEventDto.class, events.get(0));
+        assertEquals(8, events.size());
+        AnnotationEventDto beginMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(0));
+        assertEquals("chatRun", beginMetadata.getAnnotationType());
+        assertEquals("1001", beginMetadata.getPayload().get("conversationId"));
+        assertEquals("2002", beginMetadata.getPayload().get("runId"));
+        assertEquals("1002", beginMetadata.getPayload().get("requestMessageId"));
+        ProgressEventDto started = assertInstanceOf(ProgressEventDto.class, events.get(1));
         assertEquals("in-progress", started.getStatus());
-        assertEquals("hel", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
-        assertEquals("lo", assertInstanceOf(TokenEventDto.class, events.get(2)).getToken());
-        UsageEventDto usage = assertInstanceOf(UsageEventDto.class, events.get(3));
+        assertEquals("hel", assertInstanceOf(TokenEventDto.class, events.get(2)).getToken());
+        assertEquals("lo", assertInstanceOf(TokenEventDto.class, events.get(3)).getToken());
+        AnnotationEventDto completionMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(4));
+        assertEquals("chatRun", completionMetadata.getAnnotationType());
+        assertEquals("1003", completionMetadata.getPayload().get("assistantMessageId"));
+        assertEquals("STOP", completionMetadata.getPayload().get("finishReason"));
+        UsageEventDto usage = assertInstanceOf(UsageEventDto.class, events.get(5));
         assertEquals(3, usage.getInputTokens());
         assertEquals(8, usage.getTotalTokens());
-        ProgressEventDto completed = assertInstanceOf(ProgressEventDto.class, events.get(4));
+        ProgressEventDto completed = assertInstanceOf(ProgressEventDto.class, events.get(6));
         assertEquals("complete", completed.getStatus());
-        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(5));
+        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(7));
         assertEquals("STOP", done.getFinishReason());
         assertEquals(8, done.getTotalTokens());
 
@@ -225,7 +244,15 @@ class DefaultChatApplicationServiceTest {
         ContextSnapshotRecorder contextSnapshotRecorder = Mockito.mock(ContextSnapshotRecorder.class);
         Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
         Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(3001L).build())
+                .userMessage(ChatMessageRecord.builder().id(3002L).build())
                 .run(ChatRunRecord.builder().id(3003L).build())
+                .build());
+        Mockito.when(persistenceOrchestrator.complete(any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(3001L).build())
+                .userMessage(ChatMessageRecord.builder().id(3002L).build())
+                .assistantMessage(ChatMessageRecord.builder().id(3004L).build())
+                .run(ChatRunRecord.builder().id(3003L).assistantMessageId(3004L).build())
                 .build());
         Mockito.when(contextSnapshotRecorder.record(any(), any(), any(), any())).thenReturn(4004L);
         Mockito.when(contextPreparationApplicationService.prepare(any(), any()))
@@ -299,18 +326,25 @@ class DefaultChatApplicationServiceTest {
 
         List<StreamEventDto> events = service.stream(command).collectList().block();
 
-        assertEquals(11, events.size());
+        assertEquals(13, events.size());
         assertEquals("summary", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
         assertEquals("summary", assertInstanceOf(ProgressEventDto.class, events.get(1)).getStage());
         assertEquals("context", assertInstanceOf(ProgressEventDto.class, events.get(2)).getStage());
         assertEquals("context", assertInstanceOf(ProgressEventDto.class, events.get(3)).getStage());
         assertEquals("chatSummary", assertInstanceOf(AnnotationEventDto.class, events.get(4)).getAnnotationType());
         assertEquals("codeContext", assertInstanceOf(AnnotationEventDto.class, events.get(5)).getAnnotationType());
-        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(6)).getStage());
-        assertEquals("reply", assertInstanceOf(TokenEventDto.class, events.get(7)).getToken());
-        assertEquals(27, assertInstanceOf(UsageEventDto.class, events.get(8)).getTotalTokens());
-        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(9)).getStage());
-        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(10));
+        AnnotationEventDto beginMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(6));
+        assertEquals("chatRun", beginMetadata.getAnnotationType());
+        assertEquals("3001", beginMetadata.getPayload().get("conversationId"));
+        assertEquals("3003", beginMetadata.getPayload().get("runId"));
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(7)).getStage());
+        assertEquals("reply", assertInstanceOf(TokenEventDto.class, events.get(8)).getToken());
+        AnnotationEventDto completionMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(9));
+        assertEquals("chatRun", completionMetadata.getAnnotationType());
+        assertEquals("3004", completionMetadata.getPayload().get("assistantMessageId"));
+        assertEquals(27, assertInstanceOf(UsageEventDto.class, events.get(10)).getTotalTokens());
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(11)).getStage());
+        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(12));
         assertEquals("LENGTH", done.getFinishReason());
         assertEquals(27, done.getTotalTokens());
 
@@ -400,10 +434,13 @@ class DefaultChatApplicationServiceTest {
                 .collectList()
                 .block();
 
-        assertEquals(3, events.size());
+        assertEquals(4, events.size());
         assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
         assertEquals("partial", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
-        ErrorEventDto errorEvent = assertInstanceOf(ErrorEventDto.class, events.get(2));
+        AnnotationEventDto terminalMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(2));
+        assertEquals("chatRun", terminalMetadata.getAnnotationType());
+        assertEquals("TIMEOUT", terminalMetadata.getPayload().get("terminalStatus"));
+        ErrorEventDto errorEvent = assertInstanceOf(ErrorEventDto.class, events.get(3));
         assertEquals("Request timed out", errorEvent.getMessage());
     }
 
@@ -589,10 +626,13 @@ class DefaultChatApplicationServiceTest {
                 .collectList()
                 .block();
 
-        assertEquals(3, events.size());
+        assertEquals(4, events.size());
         assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
         assertEquals("ok", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
-        assertInstanceOf(ErrorEventDto.class, events.get(2));
+        AnnotationEventDto terminalMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(2));
+        assertEquals("chatRun", terminalMetadata.getAnnotationType());
+        assertEquals("FAILED", terminalMetadata.getPayload().get("terminalStatus"));
+        assertInstanceOf(ErrorEventDto.class, events.get(3));
         assertEquals(0L, events.stream().filter(DoneEventDto.class::isInstance).count());
         assertEquals(0L, events.stream()
                 .filter(ProgressEventDto.class::isInstance)
