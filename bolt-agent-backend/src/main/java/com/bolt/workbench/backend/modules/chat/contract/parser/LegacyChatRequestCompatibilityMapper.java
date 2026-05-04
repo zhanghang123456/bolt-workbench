@@ -32,11 +32,12 @@ public class LegacyChatRequestCompatibilityMapper {
      */
     public ChatRequestCompatibilityInput map(ChatRequestDto request, RequestContext requestContext) {
         ChatRequestDto safeRequest = request == null ? new ChatRequestDto() : request;
+        RequestContext effectiveRequestContext = mergeConversationId(requestContext, safeRequest.getConversationId());
         return new ChatRequestCompatibilityInput(
-                requestContext,
+                effectiveRequestContext,
                 safeRequest,
                 readStructuredProviderName(safeRequest.getProvider()),
-                copyProviderSettings(providerApplicationService.resolveProviderSettings(requestContext)));
+                copyProviderSettings(providerApplicationService.resolveProviderSettings(effectiveRequestContext)));
     }
 
     /**
@@ -76,6 +77,30 @@ public class LegacyChatRequestCompatibilityMapper {
             return Map.of();
         }
         return new LinkedHashMap<>(source);
+    }
+
+    private RequestContext mergeConversationId(RequestContext requestContext, String bodyConversationId) {
+        String resolvedConversationId = hasText(bodyConversationId)
+                ? bodyConversationId
+                : requestContext == null ? null : requestContext.getConversationId();
+        if (requestContext == null) {
+            return new RequestContext(null, null, null, null, resolvedConversationId, Map.of(), Map.of());
+        }
+        if (Objects.equals(requestContext.getConversationId(), resolvedConversationId)) {
+            return requestContext;
+        }
+        return new RequestContext(
+                requestContext.getTraceId(),
+                requestContext.getRequestId(),
+                requestContext.getClientVersion(),
+                requestContext.getWorkspaceId(),
+                resolvedConversationId,
+                requestContext.getHeaders(),
+                requestContext.getCookies());
+    }
+
+    private boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     private void copyIfPresent(Map<String, Object> target, String key, Object value) {

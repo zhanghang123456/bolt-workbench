@@ -134,6 +134,38 @@ class ChatApiMapperTest {
         assertEquals("hello", command.getMessages().getFirst().getContent());
     }
 
+    /**
+     * T09：新协议可在请求体传 conversationId，旧协议不传时保持为空并由 begin 事务创建新会话。
+     */
+    @Test
+    void shouldAcceptOptionalBodyConversationIdWithoutBreakingLegacyRequests() {
+        ProviderApplicationService providerApplicationService = Mockito.mock(ProviderApplicationService.class);
+        CompositeCredentialResolver compositeCredentialResolver = Mockito.mock(CompositeCredentialResolver.class);
+        ProviderRuntimeConfig runtimeConfig = ProviderRuntimeConfig.builder().build();
+        ModelProvider defaultProvider = provider("OpenAI", runtimeConfig);
+
+        Mockito.when(providerApplicationService.defaultProvider()).thenReturn(defaultProvider);
+        Mockito.when(providerApplicationService.requireProvider("OpenAI")).thenReturn(defaultProvider);
+        Mockito.when(providerApplicationService.resolveProviderSettings(any())).thenReturn(Map.of());
+        Mockito.when(compositeCredentialResolver.resolve(eq("OpenAI"), any(), any(), eq(runtimeConfig)))
+                .thenReturn(ProviderCredentialContext.builder().providerName("OpenAI").build());
+
+        ChatApiMapper mapper = mapper(providerApplicationService, compositeCredentialResolver);
+        RequestContext legacyContext = new RequestContext("trace-legacy", "request-legacy", null, null, null, Map.of(), Map.of());
+        ChatRequestDto legacyRequest = new ChatRequestDto();
+        legacyRequest.setMessages(List.of(simpleUserMessage("legacy hello")));
+        ChatExecutionCommand legacyCommand = mapper.toExecutionCommand(legacyRequest, legacyContext);
+
+        assertEquals(null, legacyCommand.getRequestContext().getConversationId());
+
+        ChatRequestDto appendRequest = new ChatRequestDto();
+        appendRequest.setConversationId("101");
+        appendRequest.setMessages(List.of(simpleUserMessage("append hello")));
+        ChatExecutionCommand appendCommand = mapper.toExecutionCommand(appendRequest, legacyContext);
+
+        assertEquals("101", appendCommand.getRequestContext().getConversationId());
+    }
+
     private ChatApiMapper mapper(
             ProviderApplicationService providerApplicationService,
             CompositeCredentialResolver compositeCredentialResolver) {

@@ -32,6 +32,11 @@ public class ChatRequestDto extends ChatUnknownFieldsAwareDto {
     private Map<String, String> apiKeys;
 
     /**
+     * 2.2 新增可选 conversationId；旧请求不传时仍按旧协议自动创建 conversation。
+     */
+    private String conversationId;
+
+    /**
      * 兼容新结构化输入字段，但不把它们视为旧 `/api/chat` 的冻结必填事实。
      */
     private String model;

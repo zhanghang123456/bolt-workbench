@@ -32,6 +32,7 @@ import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
+import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
 import com.bolt.workbench.backend.modules.context.application.ContextUsage;
@@ -501,16 +502,19 @@ class DefaultChatApplicationServiceTest {
 
         List<StreamEventDto> events = service.stream(command).collectList().block();
 
-        assertEquals(6, events.size());
+        assertEquals(7, events.size());
         assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
         assertEquals("hello ", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
         assertEquals("world", assertInstanceOf(TokenEventDto.class, events.get(2)).getToken());
-        UsageEventDto usage = assertInstanceOf(UsageEventDto.class, events.get(3));
+        AnnotationEventDto completionMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(3));
+        assertEquals("chatRun", completionMetadata.getAnnotationType());
+        assertEquals("STOP", completionMetadata.getPayload().get("finishReason"));
+        UsageEventDto usage = assertInstanceOf(UsageEventDto.class, events.get(4));
         assertEquals(3, usage.getInputTokens());
         assertEquals(7, usage.getOutputTokens());
         assertEquals(10, usage.getTotalTokens());
-        assertEquals("complete", assertInstanceOf(ProgressEventDto.class, events.get(4)).getStatus());
-        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(5));
+        assertEquals("complete", assertInstanceOf(ProgressEventDto.class, events.get(5)).getStatus());
+        DoneEventDto done = assertInstanceOf(DoneEventDto.class, events.get(6));
         assertEquals("STOP", done.getFinishReason());
         assertEquals(10, done.getTotalTokens());
         assertEquals(1L, events.stream().filter(DoneEventDto.class::isInstance).count());
@@ -571,13 +575,88 @@ class DefaultChatApplicationServiceTest {
 
         List<StreamEventDto> events = service.stream(command).collectList().block();
 
-        assertEquals(4, events.size());
+        assertEquals(5, events.size());
         assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
         assertEquals("part", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
         assertEquals("part", assertInstanceOf(TokenEventDto.class, events.get(2)).getToken());
-        ErrorEventDto errorEvent = assertInstanceOf(ErrorEventDto.class, events.get(3));
+        AnnotationEventDto terminalMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(3));
+        assertEquals("chatRun", terminalMetadata.getAnnotationType());
+        assertEquals("FAILED", terminalMetadata.getPayload().get("terminalStatus"));
+        ErrorEventDto errorEvent = assertInstanceOf(ErrorEventDto.class, events.get(4));
         assertEquals("Cannot continue message: Maximum segments reached", errorEvent.getMessage());
         assertEquals(0L, events.stream().filter(DoneEventDto.class::isInstance).count());
+    }
+
+    /**
+     * T09：模拟用户取消 flag 后应输出取消 metadata、error 事件并清理运行态。
+     */
+    @Test
+    void shouldEmitCancellationMetadataAndReleaseRunStateWhenCancelled() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock("4003")).thenReturn(true);
+        Mockito.when(chatRunStateGateway.isCancelled("4003")).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(4001L).build())
+                .userMessage(ChatMessageRecord.builder().id(4002L).build())
+                .run(ChatRunRecord.builder().id(4003L).build())
+                .build());
+        Mockito.when(persistenceOrchestrator.cancel(any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(4001L).build())
+                .userMessage(ChatMessageRecord.builder().id(4002L).build())
+                .assistantMessage(ChatMessageRecord.builder().id(4004L).build())
+                .run(ChatRunRecord.builder()
+                        .id(4003L)
+                        .assistantMessageId(4004L)
+                        .status(ChatRunStatus.CANCELLED.name())
+                        .build())
+                .build());
+        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
+                .thenReturn(Flux.never());
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                persistenceOrchestrator,
+                Mockito.mock(ChatRunRecorder.class),
+                chatRunStateGateway,
+                Mockito.mock(ContextSnapshotRecorder.class),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                false,
+                Duration.ofMillis(1));
+
+        List<StreamEventDto> events = service.stream(ChatExecutionCommand.builder()
+                        .requestContext(new RequestContext("trace-cancel", "request-cancel", null, null, null, Map.of(), Map.of()))
+                        .providerName("OpenAI")
+                        .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                        .build())
+                .collectList()
+                .block(Duration.ofSeconds(2));
+
+        assertEquals(4, events.size());
+        AnnotationEventDto beginMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(0));
+        assertEquals("chatRun", beginMetadata.getAnnotationType());
+        assertEquals("4001", beginMetadata.getPayload().get("conversationId"));
+        assertEquals("4003", beginMetadata.getPayload().get("runId"));
+        assertEquals("4002", beginMetadata.getPayload().get("requestMessageId"));
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(1)).getStage());
+        AnnotationEventDto terminalMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(2));
+        assertEquals("chatRun", terminalMetadata.getAnnotationType());
+        assertEquals("CANCELLED", terminalMetadata.getPayload().get("terminalStatus"));
+        assertEquals("4004", terminalMetadata.getPayload().get("assistantMessageId"));
+        ErrorEventDto errorEvent = assertInstanceOf(ErrorEventDto.class, events.get(3));
+        assertEquals("Chat run cancelled", errorEvent.getMessage());
+        Mockito.verify(persistenceOrchestrator).cancel(any(), any(), any());
+        Mockito.verify(chatRunStateGateway).releaseLock("4003");
     }
 
     /**

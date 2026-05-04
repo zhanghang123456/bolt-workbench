@@ -81,7 +81,48 @@ class ChatControllerTest {
         Mockito.verify(mapper).toExecutionCommand(requestCaptor.capture(), any());
         assertSame(requestContext, command.getRequestContext());
         assertTrue(requestCaptor.getValue().getMessages().isEmpty());
+        assertEquals(null, requestCaptor.getValue().getConversationId());
         Mockito.verify(service).stream(command);
+    }
+
+    /**
+     * T09：新协议追加消息可以通过请求体传 conversationId，Controller 不要求旧前端改成必填。
+     */
+    @Test
+    void shouldPassOptionalBodyConversationIdToMapper() {
+        ChatApplicationService service = Mockito.mock(ChatApplicationService.class);
+        FeatureFlagService featureFlagService = Mockito.mock(FeatureFlagService.class);
+        RequestContextExtractor extractor = Mockito.mock(RequestContextExtractor.class);
+        ChatApiMapper mapper = Mockito.mock(ChatApiMapper.class);
+        RequestContext requestContext = new RequestContext("trace-chat", "request-chat", null, null, null, Map.of(), Map.of());
+        ChatExecutionCommand command = ChatExecutionCommand.builder().requestContext(requestContext).build();
+
+        Mockito.when(featureFlagService.useSpringForChat()).thenReturn(true);
+        Mockito.when(extractor.extract(any())).thenReturn(requestContext);
+        Mockito.when(mapper.toExecutionCommand(any(), any())).thenReturn(command);
+        Mockito.when(service.stream(command)).thenReturn(Flux.just(new DoneEventDto("trace-chat", Instant.EPOCH, "stop")));
+
+        WebTestClient client = client(service, featureFlagService, extractor, mapper);
+
+        client.post()
+                .uri("/api/chat")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {
+                          "conversationId": "101",
+                          "messages": [{"role":"user","content":"append"}],
+                          "model": "gpt-5-mini",
+                          "provider": { "name": "OpenAI" }
+                        }
+                        """)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+                .expectBody(String.class);
+
+        ArgumentCaptor<ChatRequestDto> requestCaptor = ArgumentCaptor.forClass(ChatRequestDto.class);
+        Mockito.verify(mapper).toExecutionCommand(requestCaptor.capture(), any());
+        assertEquals("101", requestCaptor.getValue().getConversationId());
     }
 
     /**
