@@ -19,7 +19,9 @@ import com.bolt.workbench.backend.contract.dto.stream.TokenEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.UsageEventDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.continuation.DefaultChatContinuationOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.DefaultChatProgressCoordinator;
+import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.application.usage.DefaultChatUsageAccumulator;
 import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
@@ -28,6 +30,7 @@ import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
 import com.bolt.workbench.backend.modules.context.application.ContextUsage;
+import com.bolt.workbench.backend.modules.context.application.persistence.ContextSnapshotRecorder;
 import com.bolt.workbench.backend.modules.context.contract.dto.ChatSummaryAnnotationDto;
 import com.bolt.workbench.backend.modules.context.contract.dto.CodeContextAnnotationDto;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
@@ -37,6 +40,7 @@ import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -62,9 +66,13 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatRunRecorder.class),
+                Mockito.mock(ChatRunStateGateway.class),
+                Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
-                true);
+                true,
+                Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
                 .requestContext(new RequestContext("trace-fake", "request-1", null, null, null, Map.of(), Map.of()))
                 .build();
@@ -121,9 +129,13 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatRunRecorder.class),
+                Mockito.mock(ChatRunStateGateway.class),
+                Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
-                false);
+                false,
+                Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
                 .requestContext(new RequestContext("trace-real", "request-2", null, null, null, Map.of(), Map.of()))
                 .providerName("OpenAI")
@@ -228,9 +240,13 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatRunRecorder.class),
+                Mockito.mock(ChatRunStateGateway.class),
+                Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
-                false);
+                false,
+                Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
                 .requestContext(new RequestContext("trace-context", "request-3", null, null, null, Map.of(), Map.of()))
                 .providerName("OpenAI")
@@ -299,9 +315,13 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatRunRecorder.class),
+                Mockito.mock(ChatRunStateGateway.class),
+                Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
-                false);
+                false,
+                Duration.ofMillis(300));
 
         BizException thrown = assertThrows(
                 BizException.class,
@@ -330,9 +350,13 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatRunRecorder.class),
+                Mockito.mock(ChatRunStateGateway.class),
+                Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
-                false);
+                false,
+                Duration.ofMillis(300));
 
         List<StreamEventDto> events = service.stream(ChatExecutionCommand.builder()
                         .requestContext(new RequestContext("trace-error", "request-4", null, null, null, Map.of(), Map.of()))
@@ -384,9 +408,13 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatRunRecorder.class),
+                Mockito.mock(ChatRunStateGateway.class),
+                Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
-                false);
+                false,
+                Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
                 .requestContext(new RequestContext("trace-continuation", "request-5", null, null, null, Map.of(), Map.of()))
                 .providerName("OpenAI")
@@ -451,9 +479,13 @@ class DefaultChatApplicationServiceTest {
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
                 new DefaultChatContinuationOrchestrator(),
+                Mockito.mock(ChatRunRecorder.class),
+                Mockito.mock(ChatRunStateGateway.class),
+                Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
-                false);
+                false,
+                Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
                 .requestContext(new RequestContext("trace-limit", "request-6", null, null, null, Map.of(), Map.of()))
                 .providerName("OpenAI")
@@ -473,5 +505,57 @@ class DefaultChatApplicationServiceTest {
         ErrorEventDto errorEvent = assertInstanceOf(ErrorEventDto.class, events.get(3));
         assertEquals("Cannot continue message: Maximum segments reached", errorEvent.getMessage());
         assertEquals(0L, events.stream().filter(DoneEventDto.class::isInstance).count());
+    }
+
+    /**
+     * 后置完成态落库触发异常时，流协议仍需保持 usage/done 正常输出。
+     */
+    @Test
+    void shouldNotBreakStreamWhenCompletionPersistenceTriggerFails() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        Mockito.when(llmCallApplicationService.stream(any(LlmExecutionCommand.class), nullable(Consumer.class)))
+                .thenAnswer(invocation -> {
+                    Consumer<LlmTextResult> completionConsumer = invocation.getArgument(1);
+                    completionConsumer.accept(LlmTextResult.builder()
+                            .finishReason("STOP")
+                            .usage(new LlmUsage(1, 2, 3))
+                            .build());
+                    return Flux.just("ok");
+                });
+        Mockito.doThrow(new IllegalStateException("db down")).when(chatRunRecorder).persistCompletionAsync(any(), any());
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                chatRunRecorder,
+                Mockito.mock(ChatRunStateGateway.class),
+                Mockito.mock(ContextSnapshotRecorder.class),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                false,
+                Duration.ofMillis(300));
+
+        List<StreamEventDto> events = service.stream(ChatExecutionCommand.builder()
+                        .requestContext(new RequestContext("trace-persist", "request-7", null, null, null, Map.of(), Map.of()))
+                        .providerName("OpenAI")
+                        .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                        .build())
+                .collectList()
+                .block();
+
+        assertEquals(5, events.size());
+        assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(0)).getStage());
+        assertEquals("ok", assertInstanceOf(TokenEventDto.class, events.get(1)).getToken());
+        assertEquals(3, assertInstanceOf(UsageEventDto.class, events.get(2)).getTotalTokens());
+        assertEquals("complete", assertInstanceOf(ProgressEventDto.class, events.get(3)).getStatus());
+        assertEquals("STOP", assertInstanceOf(DoneEventDto.class, events.get(4)).getFinishReason());
     }
 }

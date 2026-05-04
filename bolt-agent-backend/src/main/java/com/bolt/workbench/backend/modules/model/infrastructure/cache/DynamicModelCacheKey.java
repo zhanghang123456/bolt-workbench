@@ -15,8 +15,7 @@ public class DynamicModelCacheKey {
 
     String providerName;
     String baseUrlHash;
-    String apiKeyHash;
-    String settingHash;
+    String credentialHash;
 
     public static DynamicModelCacheKey fromContext(ProviderCredentialContext context) {
         Map<String, Object> sortedSettings = new TreeMap<>();
@@ -26,8 +25,8 @@ public class DynamicModelCacheKey {
         return DynamicModelCacheKey.builder()
                 .providerName(context.getProviderName())
                 .baseUrlHash(hash(context.getBaseUrl()))
-                .apiKeyHash(hash(context.getApiKey()))
-                .settingHash(hash(sortedSettings.toString()))
+                // 将 API Key 与 settings 合并做不可逆摘要，避免明文泄露且维持缓存隔离度。
+                .credentialHash(hash("%s|%s".formatted(context.getApiKey(), sortedSettings)))
                 .build();
     }
 

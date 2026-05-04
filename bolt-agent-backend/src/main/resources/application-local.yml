@@ -1,0 +1,27 @@
+spring:
+  config:
+    activate:
+      on-profile: local
+  datasource:
+    url: ${BOLT_DB_URL:jdbc:postgresql://localhost:5432/bolt_workbench}
+    username: ${BOLT_DB_USERNAME:bolt}
+    password: ${BOLT_DB_PASSWORD:bolt}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      pool-name: bolt-agent-local-pool
+      minimum-idle: ${BOLT_DB_MIN_IDLE:0}
+      maximum-pool-size: ${BOLT_DB_MAX_POOL_SIZE:8}
+      connection-timeout: ${BOLT_DB_CONNECTION_TIMEOUT_MS:3000}
+      validation-timeout: ${BOLT_DB_VALIDATION_TIMEOUT_MS:1000}
+      initialization-fail-timeout: ${BOLT_DB_INIT_FAIL_TIMEOUT_MS:1}
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  data:
+    redis:
+      host: ${BOLT_REDIS_HOST:localhost}
+      port: ${BOLT_REDIS_PORT:6379}
+      database: ${BOLT_REDIS_DATABASE:0}
+      timeout: ${BOLT_REDIS_TIMEOUT:3s}
+      connect-timeout: ${BOLT_REDIS_CONNECT_TIMEOUT:2s}
+

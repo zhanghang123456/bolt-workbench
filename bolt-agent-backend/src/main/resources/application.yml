@@ -1,9 +1,21 @@
 spring:
   application:
     name: bolt-agent-backend
+  flyway:
+    enabled: false
+    locations: classpath:db/migration
+    validate-on-migrate: true
+  data:
+    redis:
+      repositories:
+        enabled: false
 
 server:
   port: 8080
+
+mybatis-flex:
+  mapper-locations:
+    - classpath*:/mapper/**/*.xml
 
 bolt:
   backend:
@@ -22,6 +34,9 @@ bolt:
       # 阶段 2 切换期：先开 fake 流验证 前端→Remix proxy→Java→SSE→useChat 管道
       # 管道验证通过后改为 false 切到真实 ChatApplicationService 链路
       enabled: true
+    run-state:
+      mode: memory
+      cancellation-poll-interval: 300ms
   llm:
     max-tokens: 128000
     fallback-completion-token-cap: 16384
@@ -50,9 +65,25 @@ bolt:
     max-context-files: 5
     recent-message-window: 3
     max-file-size-chars: 120000
+  persistence:
+    startup-check:
+      enabled: true
+      data-source-timeout: 1s
+      redis-timeout: 1s
+  cache:
+    redis:
+      key-prefix: bolt
+      dynamic-model-ttl: 10m
+      run-lock-ttl: 15m
+      cancellation-ttl: 30m
+  model:
+    dynamic-cache:
+      mode: memory
 
 logging:
   level:
     root: INFO
     com.bolt.workbench.backend: INFO
     org.springframework.web: INFO
+    org.flywaydb: INFO
+    com.mybatisflex: INFO

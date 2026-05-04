@@ -1,0 +1,31 @@
+spring:
+  config:
+    activate:
+      on-profile: test
+  datasource:
+    url: ${BOLT_TEST_DB_URL:${BOLT_DB_URL:jdbc:postgresql://localhost:5432/bolt_workbench_test}}
+    username: ${BOLT_TEST_DB_USERNAME:${BOLT_DB_USERNAME:bolt}}
+    password: ${BOLT_TEST_DB_PASSWORD:${BOLT_DB_PASSWORD:bolt}}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      pool-name: bolt-agent-test-pool
+      minimum-idle: ${BOLT_TEST_DB_MIN_IDLE:0}
+      maximum-pool-size: ${BOLT_TEST_DB_MAX_POOL_SIZE:4}
+      connection-timeout: ${BOLT_TEST_DB_CONNECTION_TIMEOUT_MS:3000}
+      validation-timeout: ${BOLT_TEST_DB_VALIDATION_TIMEOUT_MS:1000}
+      initialization-fail-timeout: ${BOLT_TEST_DB_INIT_FAIL_TIMEOUT_MS:1}
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  data:
+    redis:
+      host: ${BOLT_TEST_REDIS_HOST:${BOLT_REDIS_HOST:localhost}}
+      port: ${BOLT_TEST_REDIS_PORT:${BOLT_REDIS_PORT:6379}}
+      database: ${BOLT_TEST_REDIS_DATABASE:${BOLT_REDIS_DATABASE:1}}
+      timeout: ${BOLT_TEST_REDIS_TIMEOUT:${BOLT_REDIS_TIMEOUT:3s}}
+      connect-timeout: ${BOLT_TEST_REDIS_CONNECT_TIMEOUT:${BOLT_REDIS_CONNECT_TIMEOUT:2s}}
+
+bolt:
+  persistence:
+    startup-check:
+      enabled: false

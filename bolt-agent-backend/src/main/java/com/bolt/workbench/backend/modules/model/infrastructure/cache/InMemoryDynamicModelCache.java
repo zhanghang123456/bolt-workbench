@@ -1,7 +1,6 @@
 package com.bolt.workbench.backend.modules.model.infrastructure.cache;
 
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
-import org.springframework.stereotype.Component;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -10,7 +9,6 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-@Component
 public class InMemoryDynamicModelCache implements DynamicModelCache {
 
     private final ConcurrentMap<DynamicModelCacheKey, CacheEntry> entries = new ConcurrentHashMap<>();

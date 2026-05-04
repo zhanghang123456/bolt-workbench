@@ -5,7 +5,9 @@ import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
+import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumulator;
 import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason;
@@ -16,6 +18,7 @@ import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhas
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationCommand;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
+import com.bolt.workbench.backend.modules.context.application.persistence.ContextSnapshotRecorder;
 import com.bolt.workbench.backend.modules.context.contract.dto.ChatSummaryAnnotationDto;
 import com.bolt.workbench.backend.modules.context.contract.dto.CodeContextAnnotationDto;
 import com.bolt.workbench.backend.modules.context.contract.dto.WorkspaceFileInputDto;
@@ -31,18 +34,23 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * 为 `/api/chat` 提供最小可运行的流式实现，后续阶段再替换为完整编排链路。
  */
 @Service
+@Slf4j
 public class DefaultChatApplicationService implements ChatApplicationService {
 
     private static final ChatStreamPhase RESPONSE_PHASE = new ChatStreamPhase("response");
@@ -56,9 +64,13 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ChatStreamEventMapper chatStreamEventMapper;
     private final ChatProgressCoordinator chatProgressCoordinator;
     private final ChatContinuationOrchestrator chatContinuationOrchestrator;
+    private final ChatRunRecorder chatRunRecorder;
+    private final ChatRunStateGateway chatRunStateGateway;
+    private final ContextSnapshotRecorder contextSnapshotRecorder;
     private final ChatUsageAccumulator chatUsageAccumulator;
     private final ChatExceptionMapper chatExceptionMapper;
     private final boolean fakeStreamEnabled;
+    private final Duration cancellationPollInterval;
 
     public DefaultChatApplicationService(
             FakeChatStreamFactory fakeChatStreamFactory,
@@ -67,18 +79,26 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ChatStreamEventMapper chatStreamEventMapper,
             ChatProgressCoordinator chatProgressCoordinator,
             ChatContinuationOrchestrator chatContinuationOrchestrator,
+            ChatRunRecorder chatRunRecorder,
+            ChatRunStateGateway chatRunStateGateway,
+            ContextSnapshotRecorder contextSnapshotRecorder,
             ChatUsageAccumulator chatUsageAccumulator,
             ChatExceptionMapper chatExceptionMapper,
-            @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled) {
+            @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled,
+            @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval) {
         this.fakeChatStreamFactory = fakeChatStreamFactory;
         this.contextPreparationApplicationService = contextPreparationApplicationService;
         this.llmCallApplicationService = llmCallApplicationService;
         this.chatStreamEventMapper = chatStreamEventMapper;
         this.chatProgressCoordinator = chatProgressCoordinator;
         this.chatContinuationOrchestrator = chatContinuationOrchestrator;
+        this.chatRunRecorder = chatRunRecorder;
+        this.chatRunStateGateway = chatRunStateGateway;
+        this.contextSnapshotRecorder = contextSnapshotRecorder;
         this.chatUsageAccumulator = chatUsageAccumulator;
         this.chatExceptionMapper = chatExceptionMapper;
         this.fakeStreamEnabled = fakeStreamEnabled;
+        this.cancellationPollInterval = cancellationPollInterval;
     }
 
     /**
@@ -99,12 +119,15 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         String traceId = resolveTraceId(command);
         ContextOutput contextOutput = prepareContext(command, traceId);
         ChatExecutionState executionState = createExecutionState(contextOutput.accumulatedUsage());
-        return Flux.concat(
+        chatRunRecorder.initializeOrThrow(command, executionState);
+        tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), executionState, traceId);
+        Flux<StreamEventDto> stream = Flux.concat(
                         Flux.fromIterable(contextOutput.prefixEvents()),
                         createResponseStartedEvent(traceId, executionState),
                         streamResponseSegments(traceId, command, contextOutput, executionState, contextOutput.messages()),
-                        Flux.defer(() -> Flux.fromIterable(buildSuccessTailEvents(traceId, executionState))))
-                .onErrorResume(error -> handleStreamingError(traceId, executionState, error));
+                        Flux.defer(() -> Flux.fromIterable(buildSuccessTailEvents(traceId, command, executionState))))
+                .onErrorResume(error -> handleStreamingError(traceId, command, executionState, error));
+        return withRunLock(executionState, stream);
     }
 
     /**
@@ -116,11 +139,13 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ContextOutput contextOutput,
             ChatExecutionState executionState,
             List<ChatMessage> messages) {
+        Flux<Long> cancellationSignal = createCancellationPollingSignal(executionState);
         StringBuilder assistantResponse = new StringBuilder();
         return llmCallApplicationService.stream(
                         toLlmExecutionCommand(command, messages, contextOutput.contextBuffer()),
                         result -> recordSegmentCompletion(executionState, result))
                 .map(token -> mapTokenEvent(traceId, token, executionState, assistantResponse))
+                .takeUntilOther(cancellationSignal)
                 .concatWith(Flux.defer(() -> continueIfNecessary(
                         traceId,
                         command,
@@ -128,6 +153,63 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         executionState,
                         messages,
                         assistantResponse.toString())));
+    }
+
+    /**
+     * runId 有效时在流开始前尝试加锁，并在 complete/error/cancel 三条路径尽力释放锁。
+     */
+    private Flux<StreamEventDto> withRunLock(ChatExecutionState executionState, Flux<StreamEventDto> stream) {
+        String runId = resolveRunId(executionState);
+        if (runId == null) {
+            return stream;
+        }
+        Mono<String> lockResource = Mono.fromCallable(() -> {
+                    if (chatRunStateGateway.tryAcquireLock(runId)) {
+                        return runId;
+                    }
+                    throw new BizException(ErrorCodes.INVALID_REQUEST, "Chat run is already in progress");
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+        return Flux.usingWhen(
+                lockResource,
+                ignored -> stream,
+                this::releaseRunLock,
+                (ignored, error) -> releaseRunLock(ignored),
+                this::releaseRunLock);
+    }
+
+    /**
+     * 取消态轮询在 boundedElastic 上执行，避免在 token 事件路径进行阻塞式 Redis 调用。
+     */
+    private Flux<Long> createCancellationPollingSignal(ChatExecutionState executionState) {
+        String runId = resolveRunId(executionState);
+        if (runId == null) {
+            return Flux.never();
+        }
+        return Flux.interval(cancellationPollInterval)
+                .flatMap(tick -> Mono.fromCallable(() -> chatRunStateGateway.isCancelled(runId))
+                        .subscribeOn(Schedulers.boundedElastic()))
+                .filter(Boolean.TRUE::equals)
+                .map(ignored -> 0L)
+                .next()
+                .flux();
+    }
+
+    private Mono<Void> releaseRunLock(String runId) {
+        return Mono.fromRunnable(() -> chatRunStateGateway.releaseLock(runId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .then()
+                .onErrorResume(error -> {
+                    log.warn("Failed to release chat run lock, runId={}", runId, error);
+                    return Mono.empty();
+                });
+    }
+
+    private String resolveRunId(ChatExecutionState executionState) {
+        if (executionState == null || executionState.getRunId() == null || executionState.getRunId().asLong() == null) {
+            return null;
+        }
+        return String.valueOf(executionState.getRunId().asLong());
     }
 
     /**
@@ -286,6 +368,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                     command == null ? List.of() : safeMessages(command.getMessages()),
                     null,
                     List.of(),
+                    null,
                     null);
         }
 
@@ -316,7 +399,8 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 toChatMessages(result == null ? null : result.getSanitizedMessages(), command == null ? null : command.getMessages()),
                 result == null ? null : result.getContextBuffer(),
                 prefixEvents,
-                accumulatedUsage);
+                accumulatedUsage,
+                result);
     }
 
     private boolean shouldPrepareContext(ChatExecutionCommand command) {
@@ -410,6 +494,45 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
+     * context 快照落库失败只记录日志，不允许破坏主流程；runId 缺失时显式按空 runId 降级。
+     */
+    private void tryPersistContextSnapshot(
+            ChatExecutionCommand command,
+            ContextPreparationResult contextPreparationResult,
+            ChatExecutionState executionState,
+            String traceId) {
+        if (contextPreparationResult == null) {
+            return;
+        }
+        Long runId = executionState == null || executionState.getRunId() == null
+                ? null
+                : executionState.getRunId().asLong();
+        if (runId == null) {
+            log.warn("Persisting context snapshot without runId, traceId={}", traceId);
+        }
+        try {
+            contextSnapshotRecorder.record(
+                    ContextPreparationCommand.builder()
+                            .requestContext(command == null ? null : command.getRequestContext())
+                            .messages(toContextMessages(command == null ? null : command.getMessages()))
+                            .files(toContextFiles(command))
+                            .modelSelection(command == null ? null : command.getModelSelection())
+                            .providerName(command == null ? null : command.getProviderName())
+                            .providerConfig(command == null ? null : command.getProviderConfig())
+                            .promptId(command == null ? null : command.getPromptId())
+                            .contextOptimization(command == null ? null : command.getContextOptimization())
+                            .requestBodyApiKeys(command == null ? null : command.getRequestBodyApiKeys())
+                            .options(LlmExecutionOptions.builder().streamOutput(false).build())
+                            .build(),
+                    contextPreparationResult,
+                    command == null ? null : command.getRequestContext(),
+                    runId);
+        } catch (Exception ex) {
+            log.warn("Failed to trigger context snapshot persistence, traceId={}, runId={}", traceId, runId, ex);
+        }
+    }
+
+    /**
      * 真实流默认带上占位 finishReason，并把 context usage 作为后续 completion 聚合的基线。
      */
     private ChatExecutionState createExecutionState(LlmUsage initialUsage) {
@@ -487,7 +610,8 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     /**
      * 正常完成时统一补 usage annotation、response complete 和 done，保证 fake/real 终态一致。
      */
-    private List<StreamEventDto> buildSuccessTailEvents(String traceId, ChatExecutionState executionState) {
+    private List<StreamEventDto> buildSuccessTailEvents(String traceId, ChatExecutionCommand command, ChatExecutionState executionState) {
+        tryPersistCompletion(command, executionState);
         LlmUsage usage = executionState.getUsage();
         int promptTokens = safeUsageValue(usage == null ? null : usage.getInputTokens());
         int completionTokens = safeUsageValue(usage == null ? null : usage.getOutputTokens());
@@ -515,12 +639,42 @@ public class DefaultChatApplicationService implements ChatApplicationService {
      */
     private Flux<StreamEventDto> handleStreamingError(
             String traceId,
+            ChatExecutionCommand command,
             ChatExecutionState executionState,
             Throwable error) {
         if (executionState == null || !executionState.isResponseStarted() || !executionState.markErrorEmitted()) {
             return Flux.error(error);
         }
+        tryPersistFailure(command, executionState, error);
         return Flux.just(chatExceptionMapper.toErrorEvent(traceId, error));
+    }
+
+    /**
+     * 成功尾部的后置落库失败只记录日志，不能影响已准备发出的 usage/done 事件。
+     */
+    private void tryPersistCompletion(ChatExecutionCommand command, ChatExecutionState executionState) {
+        try {
+            chatRunRecorder.persistCompletionAsync(command, executionState);
+        } catch (Exception ex) {
+            log.warn(
+                    "Failed to trigger completion persistence, runId={}",
+                    executionState == null || executionState.getRunId() == null ? null : executionState.getRunId().getValue(),
+                    ex);
+        }
+    }
+
+    /**
+     * started 后失败场景仅尽力触发 failed 落库，不允许反向污染流内 error 事件输出。
+     */
+    private void tryPersistFailure(ChatExecutionCommand command, ChatExecutionState executionState, Throwable error) {
+        try {
+            chatRunRecorder.persistFailureAsync(command, executionState, error);
+        } catch (Exception ex) {
+            log.warn(
+                    "Failed to trigger failed persistence, runId={}",
+                    executionState == null || executionState.getRunId() == null ? null : executionState.getRunId().getValue(),
+                    ex);
+        }
     }
 
     private String normalizeFinishReason(String finishReason) {
@@ -531,6 +685,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             List<ChatMessage> messages,
             String contextBuffer,
             List<StreamEventDto> prefixEvents,
-            LlmUsage accumulatedUsage) {
+            LlmUsage accumulatedUsage,
+            ContextPreparationResult contextPreparationResult) {
     }
 }

@@ -3,7 +3,6 @@ package com.bolt.workbench.backend.modules.llm.infrastructure.prompt;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
-import org.springframework.stereotype.Repository;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -12,7 +11,6 @@ import java.util.Optional;
 /**
  * 当前阶段直接以内存固化模板，后续可平滑替换为外部存储。
  */
-@Repository
 public class InMemoryPromptTemplateRepository implements PromptTemplateRepository {
 
     private final Map<String, PromptTemplate> templates;
