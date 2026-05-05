@@ -1,6 +1,7 @@
 package com.bolt.workbench.backend.config;
 
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
 import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.converter.PromptTemplatePersistenceConverter;
 import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.mapper.AgentPromptTemplateMapper;
 import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.mapper.AgentPromptTemplateVersionMapper;
@@ -10,11 +11,13 @@ import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.InMemoryProm
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 
 /**
  * Prompt 仓储装配配置，固定 DB 优先 + 内存回退策略。
  */
 @Configuration(proxyBeanMethods = false)
+@EnableConfigurationProperties(PromptProperties.class)
 public class PromptTemplateRepositoryConfig {
 
     /**
