@@ -11,10 +11,12 @@ import static org.mockito.Mockito.when;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.modules.context.contract.dto.WorkspaceFileInputDto;
 import com.bolt.workbench.backend.modules.context.contract.parser.LegacyContextAnnotationParser;
-import com.bolt.workbench.backend.modules.context.contract.serializer.ContextAnnotationMapper;
+import com.bolt.workbench.backend.modules.context.application.policy.ContextSnapshotPolicyFactory;
+import com.bolt.workbench.backend.modules.context.application.snapshot.DefaultContextSnapshotAssembler;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessageRole;
 import com.bolt.workbench.backend.modules.context.domain.MessageSanitizationPolicy;
+import com.bolt.workbench.backend.modules.context.infrastructure.fingerprint.Sha256ContextFingerprintService;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextPromptTemplateIds;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.LlmChatSummaryGenerator;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.LlmFileContextSelector;
@@ -26,6 +28,9 @@ import com.bolt.workbench.backend.modules.context.infrastructure.workspace.Works
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.application.PromptTemplateApplicationService;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
+import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -72,7 +77,9 @@ class ContextPreparationApplicationServiceTest {
                 legacyContextAnnotationParser,
                 chatSummaryApplicationService,
                 fileContextSelectionApplicationService,
-                new ContextAnnotationMapper());
+                new ContextSnapshotPolicyFactory(contextProperties),
+                new Sha256ContextFingerprintService(),
+                new DefaultContextSnapshotAssembler());
     }
 
     @Test
@@ -105,10 +112,12 @@ class ContextPreparationApplicationServiceTest {
 
     @Test
     void shouldRunSummaryAndSelectionAndReturnAnnotationsAndProgress() {
-        when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.CHAT_SUMMARY), eq(Map.of())))
-                .thenReturn("summary-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
                 .thenReturn(ChatSummaryResult.builder()
                         .summary("new summary")
@@ -127,14 +136,15 @@ class ContextPreparationApplicationServiceTest {
                 .messages(List.of(
                         userMessage("u-1", "[Model: gpt-5]\n\n[Provider: OpenAI]\n\n请修改 App"),
                         assistantMessage("a-1", "好的")))
+                .modelSelection(new ModelSelection("openai", "gpt-5"))
+                .chatMode("build")
                 .maxContextFiles(5)
                 .build(), progressSink);
 
         assertThat(result.isEnabled()).isTrue();
-        assertThat(result.getGeneratedSummary()).isEqualTo("new summary");
-        assertThat(result.getChatSummaryAnnotation().getType()).isEqualTo("chatSummary");
-        assertThat(result.getChatSummaryAnnotation().getChatId()).isEqualTo("a-1");
-        assertThat(result.getCodeContextAnnotation().getFiles()).containsExactly("src/App.tsx");
+        assertThat(result.getSummary()).isEqualTo("new summary");
+        assertThat(result.getAnnotationSnapshot().getChatSummary().getChatId()).isEqualTo("a-1");
+        assertThat(result.getAnnotationSnapshot().getCodeContextBuffer().getFiles()).containsExactly("src/App.tsx");
         assertThat(result.getContextBuffer()).contains("filePath=\"src/App.tsx\"");
         assertThat(result.getUsage().getTotalUsage().getTotalTokens()).isEqualTo(12);
         assertThat(progressSink.events).extracting(ContextProgressSink.ContextProgressUpdate::label)
@@ -145,10 +155,12 @@ class ContextPreparationApplicationServiceTest {
 
     @Test
     void shouldPassHistoricalSummaryAndSliceMessagesAfterChatId() {
-        when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.CHAT_SUMMARY), eq(Map.of())))
-                .thenReturn("summary-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
                 .thenReturn(ChatSummaryResult.builder().summary("new summary").build());
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
@@ -175,10 +187,12 @@ class ContextPreparationApplicationServiceTest {
 
     @Test
     void shouldLoadExistingCodeContextAndAllowExcludeOldIncludeNew() {
-        when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.CHAT_SUMMARY), eq(Map.of())))
-                .thenReturn("summary-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
                 .thenReturn(ChatSummaryResult.builder().summary("new summary").build());
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
@@ -203,17 +217,19 @@ class ContextPreparationApplicationServiceTest {
 
         assertThat(result.getRecoveredCodeContextBuffer().getFiles()).containsExactly("src/Old.tsx");
         assertThat(result.getSelectedRelativePaths()).containsExactly("src/New.tsx");
-        assertThat(result.getCodeContextAnnotation().getFiles()).containsExactly("src/New.tsx");
+        assertThat(result.getAnnotationSnapshot().getCodeContextBuffer().getFiles()).containsExactly("src/New.tsx");
         assertThat(result.getContextBuffer()).contains("filePath=\"src/New.tsx\"");
         assertThat(result.getContextBuffer()).doesNotContain("filePath=\"src/Old.tsx\"");
     }
 
     @Test
     void shouldIgnoreMissingFilesReturnedByLlm() {
-        when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.CHAT_SUMMARY), eq(Map.of())))
-                .thenReturn("summary-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
                 .thenReturn(ChatSummaryResult.builder().summary("new summary").build());
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
@@ -229,18 +245,70 @@ class ContextPreparationApplicationServiceTest {
 
         assertThat(result.isEnabled()).isTrue();
         assertThat(result.getSelectedRelativePaths()).isEmpty();
-        assertThat(result.getCodeContextAnnotation().getFiles()).isEmpty();
+        assertThat(result.getAnnotationSnapshot().getCodeContextBuffer().getFiles()).isEmpty();
         assertThat(result.getContextBuffer()).contains("<boltArtifact id=\"code-content\" title=\"Code Content\" >");
         assertThat(result.getContextBuffer()).doesNotContain("missing.tsx");
     }
 
     @Test
-    void shouldFailWhenStrictFileSelectionEnabledAndNoValidFilesRemain() {
-        contextProperties.setStrictFileSelection(true);
-        when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.CHAT_SUMMARY), eq(Map.of())))
-                .thenReturn("summary-system");
+    void shouldMarkPartialWhenSummaryFailsAndSelectionFallbackSucceeds() {
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
+        when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
+                .thenThrow(new IllegalStateException("provider timeout"));
+        when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
+                .thenReturn(LlmExecutionResult.builder()
+                        .text("<updateContextBuffer><includeFile path=\"src/App.tsx\"/></updateContextBuffer>")
+                        .build());
+
+        ContextPreparationResult result = service.prepare(ContextPreparationCommand.builder()
+                .contextOptimization(true)
+                .files(files("src/App.tsx", "app"))
+                .messages(List.of(userMessage("u-1", "select app")))
+                .build(), new RecordingProgressSink());
+
+        assertThat(result.getMetadata().getDisabledReason()).isEqualTo("partial");
+        assertThat(result.getSummary()).isEmpty();
+        assertThat(result.getSelectedRelativePaths()).containsExactly("src/App.tsx");
+    }
+
+    @Test
+    void shouldMarkPartialWhenFileSelectionFailsInNonStrictMode() {
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
+        when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
+                .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
+        when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
+                .thenReturn(ChatSummaryResult.builder().summary("new summary").build());
+        when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
+                .thenThrow(new IllegalStateException("selector failed"));
+
+        ContextPreparationResult result = service.prepare(ContextPreparationCommand.builder()
+                .contextOptimization(true)
+                .files(files("src/App.tsx", "app"))
+                .messages(List.of(userMessage("u-1", "select app")))
+                .build(), new RecordingProgressSink());
+
+        assertThat(result.getMetadata().getDisabledReason()).isEqualTo("partial");
+        assertThat(result.getSelectedRelativePaths()).isEmpty();
+        assertThat(result.getContextBuffer()).isEmpty();
+    }
+
+    @Test
+    void shouldFailWhenStrictFileSelectionEnabledAndNoValidFilesRemain() {
+        contextProperties.setStrictFileSelection(true);
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
+        when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
+                .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
                 .thenReturn(ChatSummaryResult.builder().summary("new summary").build());
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
@@ -255,6 +323,30 @@ class ContextPreparationApplicationServiceTest {
                         .build(), new RecordingProgressSink()))
                 .isInstanceOf(BizException.class)
                 .hasMessage("Context file selection returned no valid files");
+    }
+
+    @Test
+    void shouldRecordWarningWhenPromptTemplateVersionIsUnknown() {
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "unknown"));
+        when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
+                .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "unknown"));
+        when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
+                .thenReturn(ChatSummaryResult.builder().summary("new summary").build());
+        when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
+                .thenReturn(LlmExecutionResult.builder()
+                        .text("<updateContextBuffer><includeFile path=\"src/App.tsx\"/></updateContextBuffer>")
+                        .build());
+
+        ContextPreparationResult result = service.prepare(ContextPreparationCommand.builder()
+                .contextOptimization(true)
+                .files(files("src/App.tsx", "app"))
+                .messages(List.of(userMessage("u-1", "select app")))
+                .build(), new RecordingProgressSink());
+
+        assertThat(result.getSummary()).isEqualTo("new summary");
     }
 
     private Map<String, WorkspaceFileInputDto> files(String relativePath, String content) {

@@ -1,6 +1,7 @@
 package com.bolt.workbench.backend.modules.context.domain.repository;
 
 import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSnapshotRecord;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -11,5 +12,8 @@ public interface ContextSnapshotRepository {
     ContextSnapshotRecord create(ContextSnapshotRecord snapshotRecord);
 
     Optional<ContextSnapshotRecord> findById(Long snapshotId);
-}
 
+    List<ContextSnapshotRecord> findByRunId(Long runId);
+
+    List<ContextSnapshotRecord> findLatestByConversationId(Long conversationId, int limit);
+}

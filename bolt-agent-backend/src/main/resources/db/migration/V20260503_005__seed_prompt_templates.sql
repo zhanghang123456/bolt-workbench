@@ -5,20 +5,13 @@ WITH template_seed(template_key, name, type, status, metadata_json) AS (
         ('enhancer.user', 'Enhancer User Prompt', 'USER', 'ACTIVE', '{"source":"PromptTemplates.builtIns","chatMode":"enhancer"}'::jsonb),
         ('context.chat-summary', 'Context Chat Summary Prompt', 'SYSTEM', 'ACTIVE', '{"source":"PromptTemplates.builtIns","chatMode":"chat-summary"}'::jsonb),
         ('context.file-selection', 'Context File Selection Prompt', 'SYSTEM', 'ACTIVE', '{"source":"PromptTemplates.builtIns","chatMode":"file-selection"}'::jsonb)
-),
-upsert_template AS (
-    INSERT INTO agent_prompt_template (template_key, name, type, status, metadata_json)
-    SELECT template_key, name, type, status, metadata_json
-    FROM template_seed
-    ON CONFLICT (template_key) DO NOTHING
-    RETURNING id, template_key
-),
-all_template AS (
-    SELECT t.id, s.template_key
-    FROM agent_prompt_template t
-    JOIN template_seed s ON s.template_key = t.template_key
-),
-version_seed(template_key, version, content, model_pattern, provider_pattern, chat_mode, is_default, created_by, change_note) AS (
+)
+INSERT INTO agent_prompt_template (template_key, name, type, status, metadata_json)
+SELECT template_key, name, type, status, metadata_json
+FROM template_seed
+ON CONFLICT (template_key) DO NOTHING;
+
+WITH version_seed(template_key, version, content, model_pattern, provider_pattern, chat_mode, is_default, created_by, change_note) AS (
     VALUES
         ('enhancer.system', 1, $ENHANCER_SYSTEM$
 You are a senior software principal architect, you should help the user analyse the user query and enrich it with the necessary context and constraints to make it more specific, actionable, and effective. You should also ensure that the prompt is self-contained and uses professional language. Your response should ONLY contain the enhanced prompt text. Do not include any explanations, metadata, or wrapper tags.
@@ -166,6 +159,6 @@ SELECT
     v.is_default,
     v.created_by,
     v.change_note
-FROM all_template t
+FROM agent_prompt_template t
 JOIN version_seed v ON v.template_key = t.template_key
 ON CONFLICT (template_id, version) DO NOTHING;

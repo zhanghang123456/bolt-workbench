@@ -1,10 +1,9 @@
 package com.bolt.workbench.backend.modules.context.application;
 
-import com.bolt.workbench.backend.modules.context.contract.dto.ChatSummaryAnnotationDto;
-import com.bolt.workbench.backend.modules.context.contract.dto.CodeContextAnnotationDto;
 import com.bolt.workbench.backend.modules.context.contract.dto.ContextPreparationMetadataDto;
 import com.bolt.workbench.backend.modules.context.domain.ChatContextSummary;
 import com.bolt.workbench.backend.modules.context.domain.CodeContextBuffer;
+import com.bolt.workbench.backend.modules.context.domain.ContextAnnotationSnapshot;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFile;
 import java.util.List;
@@ -26,12 +25,12 @@ public class ContextPreparationResult {
     private List<ContextMessage> sanitizedMessages;
     private ChatContextSummary recoveredChatSummary;
     private CodeContextBuffer recoveredCodeContextBuffer;
-    private String generatedSummary;
+    private String snapshotId;
+    private String summary;
     private List<WorkspaceFile> selectedFiles;
     private List<String> selectedRelativePaths;
     private String contextBuffer;
-    private ChatSummaryAnnotationDto chatSummaryAnnotation;
-    private CodeContextAnnotationDto codeContextAnnotation;
+    private ContextAnnotationSnapshot annotationSnapshot;
     private ContextUsage usage;
     private ContextPreparationMetadataDto metadata;
 }

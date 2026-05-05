@@ -23,17 +23,35 @@ public class AgentContextSelectedFilePo {
     private Long id;
     @Column("snapshot_id")
     private Long snapshotId;
+    @Column("run_id")
+    private Long runId;
+    @Column("conversation_id")
+    private Long conversationId;
     private String path;
+    @Column("normalized_path")
+    private String normalizedPath;
     @Column("file_type")
     private String fileType;
+    @Column("mime_type")
+    private String mimeType;
+    @Column("selection_source")
+    private String selectionSource;
+    @Column("selection_rank")
+    private Integer selectionRank;
     private String reason;
+    private Boolean selected;
+    private Boolean included;
+    private Boolean truncated;
+    @Column("truncation_reason")
+    private String truncationReason;
     @Column("char_count")
     private Integer charCount;
-    @Column("token_estimate")
-    private Integer tokenEstimate;
+    @Column("estimated_tokens")
+    private Integer estimatedTokens;
     @Column("content_hash")
     private String contentHash;
+    @Column("metadata_json")
+    private String metadataJson;
     @Column("created_at")
     private OffsetDateTime createdAt;
 }
-

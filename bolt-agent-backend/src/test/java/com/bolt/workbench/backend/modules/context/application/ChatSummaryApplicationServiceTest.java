@@ -13,6 +13,8 @@ import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextProm
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.LlmChatSummaryGenerator;
 import com.bolt.workbench.backend.modules.llm.application.PromptTemplateApplicationService;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
@@ -32,8 +34,8 @@ class ChatSummaryApplicationServiceTest {
 
     @Test
     void shouldUseAllMessagesWhenNoPreviousSummaryExists() {
-        when(promptTemplateApplicationService.render(ContextPromptTemplateIds.CHAT_SUMMARY, Map.of()))
-                .thenReturn("summary-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
         when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
                 .thenReturn(ChatSummaryResult.builder().summary("summary").usage(new LlmUsage(1, 2, 3)).build());
 
@@ -51,12 +53,13 @@ class ChatSummaryApplicationServiceTest {
         assertThat(promptCaptor.getValue()).contains("[assistant] first assistant");
         assertThat(result.getSummary()).isEqualTo("summary");
         assertThat(result.getUsage().getTotalTokens()).isEqualTo(3);
+        assertThat(result.getPromptTemplateVersion()).isEqualTo("in-memory-current");
     }
 
     @Test
     void shouldUseMessagesAfterPreviousSummaryChatId() {
-        when(promptTemplateApplicationService.render(ContextPromptTemplateIds.CHAT_SUMMARY, Map.of()))
-                .thenReturn("summary-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
         when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
                 .thenReturn(ChatSummaryResult.builder().summary("summary").build());
 
@@ -84,8 +87,8 @@ class ChatSummaryApplicationServiceTest {
 
     @Test
     void shouldFallbackToLegacySliceFromSecondMessageWhenChatIdMissing() {
-        when(promptTemplateApplicationService.render(ContextPromptTemplateIds.CHAT_SUMMARY, Map.of()))
-                .thenReturn("summary-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.CHAT_SUMMARY, PromptTemplateType.SYSTEM, "summary-system", "in-memory-current"));
         when(llmChatSummaryGenerator.generate(any(), eq("summary-system"), any()))
                 .thenReturn(ChatSummaryResult.builder().summary("summary").build());
 

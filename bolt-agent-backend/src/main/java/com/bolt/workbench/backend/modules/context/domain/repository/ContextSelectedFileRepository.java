@@ -9,5 +9,6 @@ import java.util.List;
 public interface ContextSelectedFileRepository {
 
     List<ContextSelectedFileRecord> createBatch(List<ContextSelectedFileRecord> selectedFiles);
-}
 
+    List<ContextSelectedFileRecord> findBySnapshotId(Long snapshotId);
+}

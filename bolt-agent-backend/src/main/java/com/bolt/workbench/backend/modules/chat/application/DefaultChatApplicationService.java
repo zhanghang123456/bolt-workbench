@@ -17,14 +17,14 @@ import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
+import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationId;
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageId;
 import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
 import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationCommand;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
 import com.bolt.workbench.backend.modules.context.application.persistence.ContextSnapshotRecorder;
-import com.bolt.workbench.backend.modules.context.contract.dto.ChatSummaryAnnotationDto;
-import com.bolt.workbench.backend.modules.context.contract.dto.CodeContextAnnotationDto;
 import com.bolt.workbench.backend.modules.context.contract.dto.WorkspaceFileInputDto;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessageRole;
@@ -74,6 +74,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ContextSnapshotRecorder contextSnapshotRecorder;
     private final ChatUsageAccumulator chatUsageAccumulator;
     private final ChatExceptionMapper chatExceptionMapper;
+    private final com.bolt.workbench.backend.modules.context.application.ContextProperties contextProperties;
     private final boolean fakeStreamEnabled;
     private final Duration cancellationPollInterval;
 
@@ -90,6 +91,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ContextSnapshotRecorder contextSnapshotRecorder,
             ChatUsageAccumulator chatUsageAccumulator,
             ChatExceptionMapper chatExceptionMapper,
+            com.bolt.workbench.backend.modules.context.application.ContextProperties contextProperties,
             @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled,
             @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval) {
         this.fakeChatStreamFactory = fakeChatStreamFactory;
@@ -104,6 +106,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         this.contextSnapshotRecorder = contextSnapshotRecorder;
         this.chatUsageAccumulator = chatUsageAccumulator;
         this.chatExceptionMapper = chatExceptionMapper;
+        this.contextProperties = contextProperties;
         this.fakeStreamEnabled = fakeStreamEnabled;
         this.cancellationPollInterval = cancellationPollInterval;
     }
@@ -132,11 +135,18 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             executionState.setRunId(ChatRunId.fromLong(persistenceSession.getRun().getId()));
         }
         markContextPreparingIfNeeded(command, executionState, traceId);
-        ContextOutput contextOutput = prepareContext(command, traceId);
+        ContextOutput contextOutput = prepareContext(command, traceId, persistenceSession, executionState);
         executionState.recordCompletion(
                 executionState.getFinishReason(),
                 chatUsageAccumulator.accumulate(executionState.getUsage(), contextOutput.accumulatedUsage()));
-        Long contextSnapshotId = tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), executionState, traceId);
+        Long contextSnapshotId;
+        try {
+            contextSnapshotId = tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), executionState, traceId);
+        } catch (Exception ex) {
+            persistAbnormalTerminal(command, executionState, ex);
+            throw ex;
+        }
+        bindContextSnapshotToSession(persistenceSession, contextSnapshotId);
         markContextPreparedIfNeeded(command, executionState, contextSnapshotId, traceId);
         Flux<StreamEventDto> stream = Flux.concat(
                         Flux.fromIterable(contextOutput.prefixEvents()),
@@ -379,7 +389,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     /**
      * 按约定条件接入 Context 模块，并把 progress/annotation/usage 收口为流前缀与后续 prompt 输入。
      */
-    private ContextOutput prepareContext(ChatExecutionCommand command, String traceId) {
+    private ContextOutput prepareContext(
+            ChatExecutionCommand command,
+            String traceId,
+            ChatPersistenceSession persistenceSession,
+            ChatExecutionState executionState) {
         if (!shouldPrepareContext(command)) {
             return new ContextOutput(
                     command == null ? List.of() : safeMessages(command.getMessages()),
@@ -391,23 +405,16 @@ public class DefaultChatApplicationService implements ChatApplicationService {
 
         ChatContextProgressSinkAdapter progressSinkAdapter = new ChatContextProgressSinkAdapter(traceId, chatProgressCoordinator);
         ContextPreparationResult result = contextPreparationApplicationService.prepare(
-                ContextPreparationCommand.builder()
-                        .requestContext(command.getRequestContext())
-                        .messages(toContextMessages(command.getMessages()))
-                        .files(toContextFiles(command))
-                        .modelSelection(command.getModelSelection())
-                        .providerName(command.getProviderName())
-                        .providerConfig(command.getProviderConfig())
-                        .promptId(command.getPromptId())
-                        .contextOptimization(command.getContextOptimization())
-                        .requestBodyApiKeys(command.getRequestBodyApiKeys())
-                        .options(LlmExecutionOptions.builder().streamOutput(false).build())
-                        .build(),
+                buildContextPreparationCommand(command, persistenceSession, executionState),
                 progressSinkAdapter);
 
         List<StreamEventDto> prefixEvents = new ArrayList<>(progressSinkAdapter.getEmittedEvents());
-        appendAnnotationEvent(prefixEvents, traceId, result == null ? null : result.getChatSummaryAnnotation());
-        appendAnnotationEvent(prefixEvents, traceId, result == null ? null : result.getCodeContextAnnotation());
+        appendAnnotationEvent(prefixEvents, traceId, result == null || result.getAnnotationSnapshot() == null
+                ? null
+                : result.getAnnotationSnapshot().getChatSummary());
+        appendAnnotationEvent(prefixEvents, traceId, result == null || result.getAnnotationSnapshot() == null
+                ? null
+                : result.getAnnotationSnapshot().getCodeContextBuffer());
 
         LlmUsage accumulatedUsage = chatUsageAccumulator.accumulate(
                 null,
@@ -484,25 +491,25 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         return messages == null ? List.of() : messages;
     }
 
-    private void appendAnnotationEvent(List<StreamEventDto> events, String traceId, ChatSummaryAnnotationDto annotation) {
+    private void appendAnnotationEvent(List<StreamEventDto> events, String traceId, com.bolt.workbench.backend.modules.context.domain.ChatContextSummary annotation) {
         if (annotation == null) {
             return;
         }
         events.add(chatStreamEventMapper.annotation(
                 traceId,
-                annotation.getType(),
+                "chatSummary",
                 Map.of(
                         "summary", annotation.getSummary(),
                         "chatId", annotation.getChatId())));
     }
 
-    private void appendAnnotationEvent(List<StreamEventDto> events, String traceId, CodeContextAnnotationDto annotation) {
+    private void appendAnnotationEvent(List<StreamEventDto> events, String traceId, com.bolt.workbench.backend.modules.context.domain.CodeContextBuffer annotation) {
         if (annotation == null) {
             return;
         }
         events.add(chatStreamEventMapper.annotation(
                 traceId,
-                annotation.getType(),
+                "codeContext",
                 Map.of("files", annotation.getFiles() == null ? List.of() : annotation.getFiles())));
     }
 
@@ -537,6 +544,16 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         }
     }
 
+    /**
+     * begin 阶段 session 保留 run 引用，绑定后回填到内存态用于后续 metadata 透出 snapshotId。
+     */
+    private void bindContextSnapshotToSession(ChatPersistenceSession session, Long contextSnapshotId) {
+        if (session == null || session.getRun() == null || contextSnapshotId == null) {
+            return;
+        }
+        session.getRun().setContextSnapshotId(contextSnapshotId);
+    }
+
     private void markStreaming(ChatExecutionState executionState, String traceId) {
         if (resolveRunId(executionState) == null) {
             return;
@@ -567,25 +584,26 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         }
         try {
             return contextSnapshotRecorder.record(
-                    ContextPreparationCommand.builder()
-                            .requestContext(command == null ? null : command.getRequestContext())
-                            .messages(toContextMessages(command == null ? null : command.getMessages()))
-                            .files(toContextFiles(command))
-                            .modelSelection(command == null ? null : command.getModelSelection())
-                            .providerName(command == null ? null : command.getProviderName())
-                            .providerConfig(command == null ? null : command.getProviderConfig())
-                            .promptId(command == null ? null : command.getPromptId())
-                            .contextOptimization(command == null ? null : command.getContextOptimization())
-                            .requestBodyApiKeys(command == null ? null : command.getRequestBodyApiKeys())
-                            .options(LlmExecutionOptions.builder().streamOutput(false).build())
-                            .build(),
+                    buildContextPreparationCommand(command, null, executionState),
                     contextPreparationResult,
                     command == null ? null : command.getRequestContext(),
                     runId);
         } catch (Exception ex) {
+            if (isStrictSnapshotRecordMode()) {
+                throw ex;
+            }
             log.warn("Failed to trigger context snapshot persistence, traceId={}, runId={}", traceId, runId, ex);
             return null;
         }
+    }
+
+    /**
+     * strict 模式下快照失败可终止 run；best-effort 保持告警降级。
+     */
+    private boolean isStrictSnapshotRecordMode() {
+        return contextProperties != null
+                && contextProperties.getSnapshot() != null
+                && contextProperties.getSnapshot().getRecordMode() == com.bolt.workbench.backend.modules.context.application.ContextProperties.RecordMode.STRICT;
     }
 
     /**
@@ -772,6 +790,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         putIfPresent(metadata, "runId", session.getRun() == null ? null : session.getRun().getId());
         putIfPresent(metadata, "requestMessageId", session.getUserMessage() == null ? null : session.getUserMessage().getId());
         putIfPresent(metadata, "assistantMessageId", resolveAssistantMessageId(session));
+        putIfPresent(metadata, "contextSnapshotId", session.getRun() == null ? null : session.getRun().getContextSnapshotId());
         return metadata;
     }
 
@@ -814,6 +833,56 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         private ChatRunCancelledException() {
             super("Chat run cancelled");
         }
+    }
+
+    /**
+     * 组装 Context command 时补齐 run/conversation/request/trace/runtimeOptions，保证前端零改动。
+     */
+    private ContextPreparationCommand buildContextPreparationCommand(
+            ChatExecutionCommand command,
+            ChatPersistenceSession persistenceSession,
+            ChatExecutionState executionState) {
+        Long runId = executionState == null || executionState.getRunId() == null
+                ? null
+                : executionState.getRunId().asLong();
+        Long conversationId = persistenceSession == null || persistenceSession.getConversation() == null
+                ? null
+                : persistenceSession.getConversation().getId();
+        Long requestMessageId = persistenceSession == null || persistenceSession.getUserMessage() == null
+                ? null
+                : persistenceSession.getUserMessage().getId();
+        return ContextPreparationCommand.builder()
+                .runId(runId == null ? null : ChatRunId.fromLong(runId))
+                .conversationId(conversationId == null ? null : ChatConversationId.fromLong(conversationId))
+                .requestMessageId(requestMessageId == null ? null : ChatMessageId.fromLong(requestMessageId))
+                .traceContext(resolveTraceId(command))
+                .requestContext(command == null ? null : command.getRequestContext())
+                .messages(toContextMessages(command == null ? null : command.getMessages()))
+                .files(toContextFiles(command))
+                .modelSelection(command == null ? null : command.getModelSelection())
+                .providerName(command == null ? null : command.getProviderName())
+                .providerConfig(command == null ? null : command.getProviderConfig())
+                .chatMode(command == null || command.getChatMode() == null ? null : command.getChatMode().getValue())
+                .promptId(command == null ? null : command.getPromptId())
+                .contextOptimization(command == null ? null : command.getContextOptimization())
+                .requestBodyApiKeys(command == null ? null : command.getRequestBodyApiKeys())
+                .options(LlmExecutionOptions.builder().streamOutput(false).build())
+                .runtimeOptions(toContextRuntimeOptions(command))
+                .build();
+    }
+
+    /**
+     * 运行时可调选项按最小字段透传给 Context，避免重复解析原始请求体。
+     */
+    private Map<String, Object> toContextRuntimeOptions(ChatExecutionCommand command) {
+        Map<String, Object> options = new LinkedHashMap<>();
+        if (command != null) {
+            putIfPresent(options, "maxLlmSteps", command.getMaxLlmSteps());
+            putIfPresent(options, "maxResponseSegments", command.getMaxResponseSegments());
+            putIfPresent(options, "enableContinuation", command.getEnableContinuation());
+            putIfPresent(options, "enableToolCalls", command.getEnableToolCalls());
+        }
+        return options;
     }
 
     private record ContextOutput(

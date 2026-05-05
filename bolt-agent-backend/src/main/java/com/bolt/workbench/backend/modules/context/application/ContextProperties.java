@@ -34,4 +34,29 @@ public class ContextProperties {
      * 限制单个文件可进入上下文的最大字符数。
      */
     private int maxFileSizeChars = 120000;
+
+    /**
+     * 控制 ContextSnapshot 记录模式与敏感内容保存边界，默认遵循 C-SECURITY-SNAPSHOT。
+     */
+    private Snapshot snapshot = new Snapshot();
+
+    @Data
+    public static class Snapshot {
+
+        /**
+         * best-effort 下快照失败不得影响主流程，strict 预留给后续任务显式提升失败。
+         */
+        private RecordMode recordMode = RecordMode.BEST_EFFORT;
+        private boolean storeBufferText = false;
+        private boolean storeSelectedFileContent = false;
+        private boolean maskSecrets = true;
+        private int maxBufferChars = 200000;
+        private int maxSummaryChars = 20000;
+        private int maxSelectedFileReasonChars = 2000;
+    }
+
+    public enum RecordMode {
+        BEST_EFFORT,
+        STRICT
+    }
 }

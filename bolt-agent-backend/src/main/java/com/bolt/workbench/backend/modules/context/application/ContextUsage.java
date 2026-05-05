@@ -18,6 +18,25 @@ public class ContextUsage {
     private LlmUsage summaryUsage;
     private LlmUsage fileSelectionUsage;
     private LlmUsage totalUsage;
+    private Integer messageCount;
+    private Integer workspaceFileCount;
+    private Integer candidateFileCount;
+    private Integer selectedFileCount;
+    private Integer includedFileCount;
+    private Integer ignoredFileCount;
+    private Integer lockedFileCount;
+    private Integer summaryCharCount;
+    private Integer selectedFilesCharCount;
+    private Integer bufferCharCount;
+    private Integer estimatedSummaryTokens;
+    private Integer estimatedFilesTokens;
+    private Integer estimatedBufferTokens;
+    private Integer estimatedTotalInputTokens;
+    private Long summaryLatencyMs;
+    private Long fileIndexLatencyMs;
+    private Long fileSelectionLatencyMs;
+    private Long renderLatencyMs;
+    private Long totalLatencyMs;
 
     /**
      * 对两个子阶段 usage 做空值安全聚合，避免调用方重复写 token 累加逻辑。

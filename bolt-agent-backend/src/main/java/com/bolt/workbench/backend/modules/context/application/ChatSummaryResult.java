@@ -17,4 +17,6 @@ public class ChatSummaryResult {
 
     private String summary;
     private LlmUsage usage;
+    private String promptTemplateId;
+    private String promptTemplateVersion;
 }

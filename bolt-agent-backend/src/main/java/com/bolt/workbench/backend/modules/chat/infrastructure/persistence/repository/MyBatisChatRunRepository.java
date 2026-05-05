@@ -35,6 +35,7 @@ public class MyBatisChatRunRepository implements ChatRunRepository {
                     .conversationId(runRecord.getConversationId())
                     .requestMessageId(runRecord.getRequestMessageId())
                     .assistantMessageId(runRecord.getAssistantMessageId())
+                    .contextSnapshotId(runRecord.getContextSnapshotId())
                     .provider(runRecord.getProvider())
                     .model(runRecord.getModel())
                     .status(runRecord.getStatus() == null ? ChatRunStatus.CREATED.name() : runRecord.getStatus())
@@ -169,6 +170,7 @@ public class MyBatisChatRunRepository implements ChatRunRepository {
     @Override
     public void bindContextSnapshot(Long runId, Long contextSnapshotId) {
         updateNonTerminal(runId, po -> {
+            po.setContextSnapshotId(contextSnapshotId);
             ChatRunRecord record = converter.toRecord(po);
             Map<String, Object> extra = new LinkedHashMap<>(record.getExtra() == null ? Map.of() : record.getExtra());
             extra.put("contextSnapshotId", contextSnapshotId);

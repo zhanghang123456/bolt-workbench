@@ -34,11 +34,14 @@ import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
+import com.bolt.workbench.backend.modules.context.application.ContextPreparationCommand;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
+import com.bolt.workbench.backend.modules.context.application.ContextProperties;
 import com.bolt.workbench.backend.modules.context.application.ContextUsage;
 import com.bolt.workbench.backend.modules.context.application.persistence.ContextSnapshotRecorder;
-import com.bolt.workbench.backend.modules.context.contract.dto.ChatSummaryAnnotationDto;
-import com.bolt.workbench.backend.modules.context.contract.dto.CodeContextAnnotationDto;
+import com.bolt.workbench.backend.modules.context.domain.ChatContextSummary;
+import com.bolt.workbench.backend.modules.context.domain.CodeContextBuffer;
+import com.bolt.workbench.backend.modules.context.domain.ContextAnnotationSnapshot;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessageRole;
 import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
@@ -78,6 +81,7 @@ class DefaultChatApplicationServiceTest {
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 true,
                 Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
@@ -157,6 +161,7 @@ class DefaultChatApplicationServiceTest {
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 false,
                 Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
@@ -279,8 +284,9 @@ class DefaultChatApplicationServiceTest {
                             .enabled(true)
                             .sanitizedMessages(List.of(new ContextMessage("user", ContextMessageRole.USER, "sanitized prompt", List.of())))
                             .contextBuffer("<boltArtifact id=\"code-content\" title=\"Code Content\" >...</boltArtifact>")
-                            .chatSummaryAnnotation(new ChatSummaryAnnotationDto("chatSummary", "summary text", "user"))
-                            .codeContextAnnotation(new CodeContextAnnotationDto("codeContext", List.of("src/App.tsx")))
+                            .annotationSnapshot(new ContextAnnotationSnapshot(
+                                    new ChatContextSummary("summary text", "user"),
+                                    new CodeContextBuffer(List.of("src/App.tsx"))))
                             .usage(ContextUsage.of(new LlmUsage(1, 2, 3), new LlmUsage(4, 5, 9)))
                             .build();
                 });
@@ -298,6 +304,7 @@ class DefaultChatApplicationServiceTest {
                 contextSnapshotRecorder,
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 false,
                 Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
@@ -338,6 +345,7 @@ class DefaultChatApplicationServiceTest {
         assertEquals("chatRun", beginMetadata.getAnnotationType());
         assertEquals("3001", beginMetadata.getPayload().get("conversationId"));
         assertEquals("3003", beginMetadata.getPayload().get("runId"));
+        assertEquals("4004", beginMetadata.getPayload().get("contextSnapshotId"));
         assertEquals("response", assertInstanceOf(ProgressEventDto.class, events.get(7)).getStage());
         assertEquals("reply", assertInstanceOf(TokenEventDto.class, events.get(8)).getToken());
         AnnotationEventDto completionMetadata = assertInstanceOf(AnnotationEventDto.class, events.get(9));
@@ -350,15 +358,107 @@ class DefaultChatApplicationServiceTest {
         assertEquals(27, done.getTotalTokens());
 
         ArgumentCaptor<LlmExecutionCommand> commandCaptor = ArgumentCaptor.forClass(LlmExecutionCommand.class);
+        ArgumentCaptor<ContextPreparationCommand> contextCommandCaptor = ArgumentCaptor.forClass(ContextPreparationCommand.class);
         Mockito.verify(llmCallApplicationService).stream(commandCaptor.capture(), nullable(Consumer.class));
+        Mockito.verify(contextPreparationApplicationService).prepare(contextCommandCaptor.capture(), any());
         assertEquals("<boltArtifact id=\"code-content\" title=\"Code Content\" >...</boltArtifact>",
                 commandCaptor.getValue().getPrompt().getSystem());
         assertEquals("sanitized prompt", commandCaptor.getValue().getPrompt().getMessages().get(0).getContent());
+        assertEquals(3003L, contextCommandCaptor.getValue().getRunId().asLong());
+        assertEquals(3001L, contextCommandCaptor.getValue().getConversationId().asLong());
+        assertEquals("3002", contextCommandCaptor.getValue().getRequestMessageId().getValue());
+        assertEquals("trace-context", contextCommandCaptor.getValue().getTraceContext());
+        assertEquals(0, contextCommandCaptor.getValue().getRuntimeOptions().size());
         var order = Mockito.inOrder(chatRunRecorder, contextSnapshotRecorder);
         order.verify(chatRunRecorder).markContextPreparing(any());
         order.verify(contextSnapshotRecorder).record(any(), any(), any(), any());
         order.verify(chatRunRecorder).markContextPrepared(any(), org.mockito.ArgumentMatchers.eq(4004L));
         order.verify(chatRunRecorder).markStreaming(any());
+    }
+
+    /**
+     * strict 记录模式下 snapshot 持久化失败应转为流内失败，且不能继续输出 done。
+     */
+    @Test
+    void shouldFailRunWhenSnapshotPersistenceFailsInStrictMode() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator());
+        ContextPreparationApplicationService contextPreparationApplicationService = Mockito.mock(ContextPreparationApplicationService.class);
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        ContextSnapshotRecorder contextSnapshotRecorder = Mockito.mock(ContextSnapshotRecorder.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(5001L).build())
+                .userMessage(ChatMessageRecord.builder().id(5002L).build())
+                .run(ChatRunRecord.builder().id(5003L).build())
+                .build());
+        Mockito.when(contextPreparationApplicationService.prepare(any(), any()))
+                .thenReturn(ContextPreparationResult.builder()
+                        .enabled(true)
+                        .sanitizedMessages(List.of(new ContextMessage("user", ContextMessageRole.USER, "hello", List.of())))
+                        .contextBuffer("ctx")
+                        .annotationSnapshot(new ContextAnnotationSnapshot(null, null))
+                        .usage(ContextUsage.of(new LlmUsage(1, 1, 2), null))
+                        .build());
+        Mockito.when(contextSnapshotRecorder.record(any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("snapshot down"));
+        Mockito.when(persistenceOrchestrator.fail(any(), any(), any(), any()))
+                .thenReturn(ChatPersistenceSession.builder()
+                        .run(ChatRunRecord.builder().id(5003L).status(ChatRunStatus.FAILED.name()).build())
+                        .build());
+
+        ContextProperties contextProperties = new ContextProperties();
+        contextProperties.getSnapshot().setRecordMode(ContextProperties.RecordMode.STRICT);
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                contextPreparationApplicationService,
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                persistenceOrchestrator,
+                chatRunRecorder,
+                chatRunStateGateway,
+                contextSnapshotRecorder,
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                contextProperties,
+                false,
+                Duration.ofMillis(300));
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-strict", "request-strict", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .contextOptimization(true)
+                .workspaceFiles(new com.bolt.workbench.backend.modules.context.domain.WorkspaceFileMap(
+                        Map.of("/home/project/src/App.tsx",
+                                new com.bolt.workbench.backend.modules.context.domain.WorkspaceFile(
+                                        new com.bolt.workbench.backend.modules.context.domain.WorkspaceFilePath("/home/project/src/App.tsx", "src/App.tsx"),
+                                        com.bolt.workbench.backend.modules.context.domain.WorkspaceFileType.FILE,
+                                        "console.log('hi')",
+                                        false,
+                                        null,
+                                        null)),
+                        Map.of("src/App.tsx",
+                                new com.bolt.workbench.backend.modules.context.domain.WorkspaceFile(
+                                        new com.bolt.workbench.backend.modules.context.domain.WorkspaceFilePath("/home/project/src/App.tsx", "src/App.tsx"),
+                                        com.bolt.workbench.backend.modules.context.domain.WorkspaceFileType.FILE,
+                                        "console.log('hi')",
+                                        false,
+                                        null,
+                                        null))))
+                .build();
+
+        IllegalStateException thrown = assertThrows(
+                IllegalStateException.class,
+                () -> service.stream(command).collectList().block());
+        assertEquals("snapshot down", thrown.getMessage());
+        Mockito.verify(persistenceOrchestrator).fail(any(), any(), any(), any());
+        Mockito.verifyNoInteractions(llmCallApplicationService);
     }
 
     /**
@@ -387,6 +487,7 @@ class DefaultChatApplicationServiceTest {
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 false,
                 Duration.ofMillis(300));
 
@@ -424,6 +525,7 @@ class DefaultChatApplicationServiceTest {
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 false,
                 Duration.ofMillis(300));
 
@@ -486,6 +588,7 @@ class DefaultChatApplicationServiceTest {
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 false,
                 Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
@@ -561,6 +664,7 @@ class DefaultChatApplicationServiceTest {
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 false,
                 Duration.ofMillis(300));
         ChatExecutionCommand command = ChatExecutionCommand.builder()
@@ -631,6 +735,7 @@ class DefaultChatApplicationServiceTest {
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 false,
                 Duration.ofMillis(1));
 
@@ -694,6 +799,7 @@ class DefaultChatApplicationServiceTest {
                 Mockito.mock(ContextSnapshotRecorder.class),
                 new DefaultChatUsageAccumulator(),
                 new ChatExceptionMapper(),
+                new ContextProperties(),
                 false,
                 Duration.ofMillis(300));
 

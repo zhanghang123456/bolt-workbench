@@ -2,7 +2,7 @@
 
 ## Purpose
 
-固定 `/api/chat` legacy stream 兼容、ChatRun/Conversation/Message/Usage 事实链路、异常终态与 continuation 的跨阶段稳定契约。
+固定 `/api/chat` legacy stream 兼容、ChatRun/Conversation/Message/Usage/primary ContextSnapshot 事实链路、异常终态与 continuation 的跨阶段稳定契约。
 
 这份 spec 只沉淀 2.2 后续任务会反复依赖、且做错代价高的规则；不复述 2.2 任务拆解中的一次性验收清单，也不替代数据库字段级 migration 文档。
 
@@ -14,7 +14,7 @@
 - `/api/chat` request / response / stream event 兼容行为
 - ChatRun / Conversation / ChatMessage / ChatRunUsage 事实链路
 - Chat persistence orchestration begin / complete / fail / cancel / timeout
-- Chat 主链路接入 context、usage、run state、continuation 的任务
+- Chat 主链路接入 context snapshot、usage、run state、continuation 的任务
 
 不适用于：
 
@@ -60,13 +60,18 @@ Text-Encoding: chunked
   "conversationId": "...",
   "runId": "...",
   "requestMessageId": "...",
-  "assistantMessageId": "optional"
+  "assistantMessageId": "optional",
+  "contextSnapshotId": "optional"
 }
 ```
+
+- `contextSnapshotId` 是 additive metadata，旧前端可忽略；不得要求旧前端必须消费它。
 
 ### ChatRun lifecycle
 
 - 一个 `/api/chat` 请求默认对应一个 ChatRun；continuation segment 不单独创建新的 Conversation 或 ChatRun。
+- 一个 ChatRun 最多关联一个 primary ContextSnapshot；ChatRun 应能通过 `contextSnapshotId` 快速定位该 primary snapshot。
+- Context 模块可以引用 `ChatRunId` / `ChatConversationId` / `ChatMessageId` 值对象，但不得调用 Chat 应用服务，也不得直接变更 ChatRun 状态。
 - ChatRun 状态集合固定为：
   - `CREATED`
   - `CONTEXT_PREPARING`
@@ -98,6 +103,7 @@ Text-Encoding: chunked
   2. mark run failed/cancelled/timeout
   3. touch conversation
 - Context snapshot 可以独立事务；默认不应因为 snapshot 保存失败中断主模型调用。
+- best-effort snapshot 保存失败不得阻断模型流式生成；strict 模式若被显式启用，可在流启动前把 snapshot 保存失败提升为本次 run 失败。
 - MyBatis/JDBC 阻塞调用不得落在 token event loop；遵守 `08-persistence-repository-boundary.md` 的 offload 规则。
 
 ### Message and usage facts
@@ -135,6 +141,8 @@ Text-Encoding: chunked
 - 新请求传 `conversationId` 时追加 user message、新建 run，不新建 conversation。
 - `/api/chat` SSE headers、response progress、legacy annotation、usage、`chatRun` metadata 保持兼容。
 - `contextOptimization=false` 不触发 summary/file-selection；`contextOptimization=true` 且 files 有效时输出 context progress/annotation，并关联 run snapshot。
+- `chatRun` metadata 中新增 `contextSnapshotId` 时旧前端仍可忽略，wire shape 不要求前端新增必填字段。
+- 可通过 ChatRun 定位 primary ContextSnapshot；snapshot best-effort 失败不丢 done event。
 - 正常完成保存 assistant message、usage，并把 run 标记为 `COMPLETED`。
 - provider/credential 错误进入失败路径，错误结构兼容，partial message 策略正确。
 - cancellation flag 可把 run 标记为 `CANCELLED`，释放 runtime state，并输出取消 metadata/error。
@@ -145,6 +153,7 @@ Text-Encoding: chunked
 
 - 为了通过测试修改 legacy `/api/chat` 协议。
 - 要求旧前端必须传 `conversationId` 或必须消费 `chatRun` annotation。
+- 要求旧前端必须消费 `contextSnapshotId`。
 - 每个 token 写库。
 - 把 Redis lock/cancel 状态当作长期事实。
 - 把完整 Cookie、明文 API key、完整 workspace 文件内容写入 chat persistence metadata。
@@ -155,3 +164,4 @@ Text-Encoding: chunked
 
 - 本 spec 固定的是 Chat 主链路事实与兼容契约，不定义生产数据库初始化方式；真实运行仍需要 migration/schema 准备实际表结构。
 - `chatRun` annotation 是向后兼容的新增 metadata，当前只保证旧前端可忽略，不承诺前端展示形态。
+- 本 spec 只固定“一次 ChatRun 一个 primary ContextSnapshot”；多 snapshot continuation 关系表不在当前稳定契约内。

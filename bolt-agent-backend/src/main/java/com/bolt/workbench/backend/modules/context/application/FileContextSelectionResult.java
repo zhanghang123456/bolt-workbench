@@ -21,4 +21,6 @@ public class FileContextSelectionResult {
     private List<String> selectedRelativePaths;
     private String renderedContextBuffer;
     private LlmUsage usage;
+    private String promptTemplateId;
+    private String promptTemplateVersion;
 }

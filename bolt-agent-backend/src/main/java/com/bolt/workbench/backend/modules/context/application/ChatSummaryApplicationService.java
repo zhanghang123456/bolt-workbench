@@ -6,6 +6,7 @@ import com.bolt.workbench.backend.modules.context.domain.ContextAnnotationSnapsh
 import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextPromptTemplateIds;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.LlmChatSummaryGenerator;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.application.PromptTemplateApplicationService;
 import java.util.List;
 import java.util.Map;
@@ -39,10 +40,24 @@ public class ChatSummaryApplicationService {
         ChatContextSummary existingSummary = snapshot.getChatSummary();
         List<ContextMessage> slicedMessages = sliceMessages(sanitizedMessages, existingSummary);
 
-        String systemPrompt = promptTemplateApplicationService.render(ContextPromptTemplateIds.CHAT_SUMMARY, Map.of());
+        PromptTemplate promptTemplate = promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY);
+        String systemPrompt = promptTemplate.getContent();
         String userPrompt = buildUserPrompt(existingSummary, slicedMessages);
 
-        return llmChatSummaryGenerator.generate(command, systemPrompt, userPrompt);
+        ChatSummaryResult summaryResult = llmChatSummaryGenerator.generate(command, systemPrompt, userPrompt);
+        summaryResult.setPromptTemplateId(ContextPromptTemplateIds.CHAT_SUMMARY.value());
+        summaryResult.setPromptTemplateVersion(resolveTemplateVersion(promptTemplate));
+        return summaryResult;
+    }
+
+    /**
+     * 模板缺失版本时统一返回 unknown，供上游 trace 打 warning 且不中断主流程。
+     */
+    private String resolveTemplateVersion(PromptTemplate promptTemplate) {
+        if (promptTemplate == null || promptTemplate.getVersion() == null || promptTemplate.getVersion().isBlank()) {
+            return "unknown";
+        }
+        return promptTemplate.getVersion();
     }
 
     private List<ContextMessage> sliceMessages(List<ContextMessage> messages, ChatContextSummary existingSummary) {

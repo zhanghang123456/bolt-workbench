@@ -14,6 +14,7 @@ public final class PromptTemplates {
 
     public static final PromptTemplateId ENHANCER_SYSTEM_ID = PromptTemplateId.of("enhancer.system");
     public static final PromptTemplateId ENHANCER_USER_ID = PromptTemplateId.of("enhancer.user");
+    public static final String IN_MEMORY_TEMPLATE_VERSION = "in-memory-current";
 
     private PromptTemplates() {
     }
@@ -27,7 +28,8 @@ public final class PromptTemplates {
                                 + "and enrich it with the necessary context and constraints to make it more specific, "
                                 + "actionable, and effective. You should also ensure that the prompt is self-contained "
                                 + "and uses professional language. Your response should ONLY contain the enhanced prompt "
-                                + "text. Do not include any explanations, metadata, or wrapper tags."),
+                                + "text. Do not include any explanations, metadata, or wrapper tags.",
+                        IN_MEMORY_TEMPLATE_VERSION),
                 new PromptTemplate(
                         ENHANCER_USER_ID,
                         PromptTemplateType.USER,
@@ -62,7 +64,8 @@ public final class PromptTemplates {
                                 <original_prompt>
                                 {{message}}
                                 </original_prompt>
-                                """),
+                                """,
+                        IN_MEMORY_TEMPLATE_VERSION),
                 new PromptTemplate(
                         ContextPromptTemplateIds.CHAT_SUMMARY,
                         PromptTemplateType.SYSTEM,
@@ -122,7 +125,8 @@ public final class PromptTemplates {
                                 * Do not provide any new information.
                                 * DO not need to think too much just start writing imidiately
                                 * do not write any thing other that the summary with with the provided structure
-                                """),
+                                """,
+                        IN_MEMORY_TEMPLATE_VERSION),
                 new PromptTemplate(
                         ContextPromptTemplateIds.FILE_SELECTION,
                         PromptTemplateType.SYSTEM,
@@ -157,6 +161,7 @@ public final class PromptTemplates {
                                 * You should not include any file that is not in the list of files above.
                                 * You should not include any file that is already in the context buffer.
                                 * If no changes are needed, you can leave the response empty updateContextBuffer tag.
-                                """));
+                                """,
+                        IN_MEMORY_TEMPLATE_VERSION));
     }
 }

@@ -23,11 +23,11 @@ public class PromptTemplatePersistenceConverter {
         return new PromptTemplate(
                 PromptTemplateId.of(templatePo.getTemplateKey()),
                 PromptTemplateType.valueOf(templatePo.getType()),
-                versionPo.getContent());
+                versionPo.getContent(),
+                versionPo.getVersion() == null ? "unknown" : String.valueOf(versionPo.getVersion()));
     }
 
     public String metadataJson(Map<String, Object> metadata) {
         return jsonColumnMapper.toJson(metadata);
     }
 }
-

@@ -23,6 +23,8 @@ import com.bolt.workbench.backend.modules.context.infrastructure.workspace.Works
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.application.PromptTemplateApplicationService;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +50,8 @@ class FileContextSelectionApplicationServiceTest {
     void shouldSelectRelativeAndAbsolutePathsAndRenderLegacyBuffer() {
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
                 .thenReturn(LlmExecutionResult.builder()
                         .text("""
@@ -75,6 +79,7 @@ class FileContextSelectionApplicationServiceTest {
         assertThat(result.getRenderedContextBuffer()).contains("filePath=\"src/App.tsx\"");
         assertThat(result.getRenderedContextBuffer()).doesNotContain("/home/project/src/App.tsx");
         assertThat(result.getUsage().getTotalTokens()).isEqualTo(3);
+        assertThat(result.getPromptTemplateVersion()).isEqualTo("in-memory-current");
     }
 
     @Test
@@ -82,6 +87,8 @@ class FileContextSelectionApplicationServiceTest {
         contextProperties.setStrictFileSelection(false);
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
                 .thenReturn(LlmExecutionResult.builder()
                         .text("<updateContextBuffer><includeFile path=\"missing.tsx\"/></updateContextBuffer>")
@@ -102,6 +109,8 @@ class FileContextSelectionApplicationServiceTest {
         contextProperties.setStrictFileSelection(true);
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
                 .thenReturn(LlmExecutionResult.builder()
                         .text("<updateContextBuffer><includeFile path=\"missing.tsx\"/></updateContextBuffer>")
@@ -121,6 +130,8 @@ class FileContextSelectionApplicationServiceTest {
         contextProperties.setMaxContextFiles(1);
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
                 .thenReturn(LlmExecutionResult.builder()
                         .text("""
@@ -144,6 +155,8 @@ class FileContextSelectionApplicationServiceTest {
     void shouldRenderPromptWithAvailableAbsolutePathsAndCurrentBuffer() {
         when(promptTemplateApplicationService.render(eq(ContextPromptTemplateIds.FILE_SELECTION), any()))
                 .thenReturn("selection-system");
+        when(promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION))
+                .thenReturn(new PromptTemplate(ContextPromptTemplateIds.FILE_SELECTION, PromptTemplateType.SYSTEM, "selection-system", "in-memory-current"));
         when(llmFileContextSelector.select(any(), eq("selection-system"), any()))
                 .thenReturn(LlmExecutionResult.builder()
                         .text("<updateContextBuffer><includeFile path=\"src/App.tsx\"/></updateContextBuffer>")

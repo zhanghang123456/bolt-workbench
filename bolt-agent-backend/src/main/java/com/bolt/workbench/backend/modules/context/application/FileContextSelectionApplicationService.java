@@ -14,6 +14,7 @@ import com.bolt.workbench.backend.modules.context.infrastructure.render.ContextB
 import com.bolt.workbench.backend.modules.context.infrastructure.workspace.WorkspacePathNormalizer;
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.application.PromptTemplateApplicationService;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -56,7 +57,8 @@ public class FileContextSelectionApplicationService {
     public FileContextSelectionResult select(FileContextSelectionCommand command) {
         WorkspaceFileIndex workspaceFileIndex = command.getWorkspaceFileIndex();
         List<String> currentRelativePaths = resolveCurrentRelativePaths(command.getCurrentCodeContextBuffer(), workspaceFileIndex);
-        String currentContextBuffer = contextBufferRenderer.render(resolveFiles(workspaceFileIndex, currentRelativePaths));
+        String currentContextBuffer = renderContextBuffer(resolveFiles(workspaceFileIndex, currentRelativePaths));
+        PromptTemplate promptTemplate = promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION);
         String systemPrompt = promptTemplateApplicationService.render(ContextPromptTemplateIds.FILE_SELECTION, Map.of(
                 "availableFilePaths", renderAvailableFilePaths(workspaceFileIndex),
                 "currentContextBuffer", currentContextBuffer));
@@ -72,7 +74,20 @@ public class FileContextSelectionApplicationService {
                 parsedResponse.excludePaths(),
                 command.getMaxContextFiles());
 
-        return buildResult(workspaceFileIndex, selectedRelativePaths, llmExecutionResult);
+        FileContextSelectionResult result = buildResult(workspaceFileIndex, selectedRelativePaths, llmExecutionResult);
+        result.setPromptTemplateId(ContextPromptTemplateIds.FILE_SELECTION.value());
+        result.setPromptTemplateVersion(resolveTemplateVersion(promptTemplate));
+        return result;
+    }
+
+    /**
+     * 模板版本缺失时返回 unknown，由上层负责 warning 记录与降级处理。
+     */
+    private String resolveTemplateVersion(PromptTemplate promptTemplate) {
+        if (promptTemplate == null || promptTemplate.getVersion() == null || promptTemplate.getVersion().isBlank()) {
+            return "unknown";
+        }
+        return promptTemplate.getVersion();
     }
 
     /**
@@ -133,7 +148,7 @@ public class FileContextSelectionApplicationService {
             return FileContextSelectionResult.builder()
                     .selectedFiles(List.of())
                     .selectedRelativePaths(List.of())
-                    .renderedContextBuffer(contextBufferRenderer.render(List.of()))
+                    .renderedContextBuffer(renderContextBuffer(List.of()))
                     .usage(llmExecutionResult.getUsage())
                     .build();
         }
@@ -141,9 +156,20 @@ public class FileContextSelectionApplicationService {
         return FileContextSelectionResult.builder()
                 .selectedFiles(selectedFiles)
                 .selectedRelativePaths(selectedRelativePaths)
-                .renderedContextBuffer(contextBufferRenderer.render(selectedFiles))
+                .renderedContextBuffer(renderContextBuffer(selectedFiles))
                 .usage(llmExecutionResult.getUsage())
                 .build();
+    }
+
+    /**
+     * 统一包装 buffer 渲染异常，避免上层把渲染失败误判为选择失败。
+     */
+    private String renderContextBuffer(List<WorkspaceFile> selectedFiles) {
+        try {
+            return contextBufferRenderer.render(selectedFiles);
+        } catch (RuntimeException exception) {
+            throw new ContextBufferRenderException("Context buffer render failed", exception);
+        }
     }
 
     /**

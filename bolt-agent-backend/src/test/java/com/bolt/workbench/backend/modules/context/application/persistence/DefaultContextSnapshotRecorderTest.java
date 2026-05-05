@@ -16,6 +16,12 @@ import com.bolt.workbench.backend.modules.context.domain.WorkspaceFile;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFilePath;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFileType;
 import com.bolt.workbench.backend.modules.context.domain.repository.ContextSelectedFileRepository;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextRenderSnapshot;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSelectedFile;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSelectionSource;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSnapshot;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSnapshotMetadata;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSnapshotStatus;
 import com.bolt.workbench.backend.modules.context.domain.repository.ContextSnapshotRepository;
 import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSelectedFileRecord;
 import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSnapshotRecord;
@@ -49,44 +55,41 @@ class DefaultContextSnapshotRecorderTest {
             return input;
         });
 
-        ContextPreparationCommand command = ContextPreparationCommand.builder()
-                .files(Map.of(
-                        "src/App.tsx",
-                        new WorkspaceFileInputDto("file", "const a = 1;", false, false, null),
-                        "src/locked.tsx",
-                        new WorkspaceFileInputDto("file", "secret", false, true, null)))
-                .build();
-        ContextPreparationResult result = ContextPreparationResult.builder()
-                .enabled(true)
-                .generatedSummary("summary")
-                .contextBuffer("<boltArtifact id=\"code-content\" title=\"Code Content\" >x</boltArtifact>")
-                .selectedRelativePaths(List.of("src/App.tsx"))
-                .selectedFiles(List.of(new WorkspaceFile(
-                        new WorkspaceFilePath("/home/project/src/App.tsx", "src/App.tsx"),
-                        WorkspaceFileType.FILE,
-                        "const a = 1;",
-                        false,
-                        false,
-                        null)))
-                .usage(ContextUsage.of(new LlmUsage(1, 2, 3), new LlmUsage(4, 5, 9)))
-                .metadata(new ContextPreparationMetadataDto(true, null))
+        ContextSnapshot snapshotInput = ContextSnapshot.builder()
+                .summary("summary")
+                .status(ContextSnapshotStatus.COMPLETED)
+                .renderSnapshot(ContextRenderSnapshot.builder().bufferText("ctx").bufferTextStored(true).build())
+                .selectedFiles(List.of(ContextSelectedFile.builder()
+                        .path("src/App.tsx")
+                        .fileType(WorkspaceFileType.FILE)
+                        .selectionSource(ContextSelectionSource.LLM_SELECTOR)
+                        .reason("selected")
+                        .selected(true)
+                        .included(true)
+                        .charCount(12)
+                        .estimatedTokens(3)
+                        .contentHash("hash")
+                        .build()))
+                .metadata(ContextSnapshotMetadata.builder()
+                        .totalFileCount(2)
+                        .lockedFileCount(1)
+                        .ignoredFileCount(0)
+                        .summaryPromptTemplateVersion("in-memory-current")
+                        .contextPolicyVersion("context-policy-v1")
+                        .build())
                 .build();
 
-        recorder.record(
-                command,
-                result,
-                new RequestContext("trace-1", "req-1", null, null, "123", Map.of(), Map.of()),
-                88L);
+        recorder.record(snapshotInput);
 
         ArgumentCaptor<ContextSnapshotRecord> snapshotCaptor = ArgumentCaptor.forClass(ContextSnapshotRecord.class);
         Mockito.verify(snapshotRepository).create(snapshotCaptor.capture());
         ContextSnapshotRecord snapshot = snapshotCaptor.getValue();
-        assertEquals(88L, snapshot.getRunId());
-        assertEquals(123L, snapshot.getConversationId());
         assertEquals(1, snapshot.getSelectedFileCount());
         assertEquals(2, snapshot.getTotalFileCount());
         assertEquals(1, snapshot.getLockedFileCount());
         assertFalse((Boolean) snapshot.getSnapshot().get("storesFullFileContent"));
+        assertEquals("in-memory-current", snapshot.getSnapshot().get("summaryPromptTemplateVersion"));
+        assertEquals("context-policy-v1", snapshot.getSnapshot().get("contextPolicyVersion"));
 
         ArgumentCaptor<List<ContextSelectedFileRecord>> selectedCaptor = ArgumentCaptor.forClass(List.class);
         Mockito.verify(selectedFileRepository).createBatch(selectedCaptor.capture());
@@ -111,11 +114,10 @@ class DefaultContextSnapshotRecorderTest {
         Mockito.when(dbTimeProvider.now()).thenReturn(OffsetDateTime.parse("2026-05-04T10:00:00+08:00"));
         Mockito.when(snapshotRepository.create(any())).thenThrow(new IllegalStateException("db down"));
 
-        recorder.record(
-                ContextPreparationCommand.builder().files(Map.of()).build(),
-                ContextPreparationResult.builder().enabled(false).metadata(new ContextPreparationMetadataDto(false, "disabled")).build(),
-                new RequestContext("trace-2", "req-2", null, null, null, Map.of(), Map.of()),
-                null);
+        recorder.record(ContextSnapshot.builder()
+                .status(ContextSnapshotStatus.SKIPPED)
+                .metadata(ContextSnapshotMetadata.builder().totalFileCount(0).build())
+                .build());
 
         Mockito.verify(snapshotRepository).create(any());
         Mockito.verifyNoInteractions(selectedFileRepository);
