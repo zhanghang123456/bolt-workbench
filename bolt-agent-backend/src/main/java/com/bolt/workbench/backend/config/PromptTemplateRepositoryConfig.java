@@ -1,17 +1,33 @@
 package com.bolt.workbench.backend.config;
 
+import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptResolutionService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptBindingMatcher;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptResolutionService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptRolloutPolicy;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSpecificityScorer;
+import com.bolt.workbench.backend.modules.llm.domain.PromptBindingRepository;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateVersionRepository;
+import com.bolt.workbench.backend.modules.llm.infrastructure.cache.CompositePromptCache;
+import com.bolt.workbench.backend.modules.llm.infrastructure.cache.LocalPromptCache;
+import com.bolt.workbench.backend.modules.llm.infrastructure.cache.PromptCache;
+import com.bolt.workbench.backend.modules.llm.infrastructure.cache.PromptCacheKeyPolicy;
+import com.bolt.workbench.backend.modules.llm.infrastructure.cache.RedisPromptCache;
 import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.prompt.repository.MyBatisPromptTemplateRepository;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.CompositePromptTemplateRepository;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.DatabasePromptTemplateBootstrapSeeder;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.InMemoryPromptTemplateRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
  * Prompt 仓储装配配置，固定 DB 优先 + 内存回退策略。
@@ -38,6 +54,73 @@ public class PromptTemplateRepositoryConfig {
             InMemoryPromptTemplateRepository inMemoryRepository
     ) {
         return new CompositePromptTemplateRepository(dbRepository, inMemoryRepository);
+    }
+
+    @Bean
+    public PromptBindingMatcher promptBindingMatcher() {
+        return new PromptBindingMatcher();
+    }
+
+    @Bean
+    public PromptRolloutPolicy promptRolloutPolicy() {
+        return new PromptRolloutPolicy();
+    }
+
+    @Bean
+    public PromptSpecificityScorer promptSpecificityScorer() {
+        return new PromptSpecificityScorer();
+    }
+
+    @Bean
+    public PromptCacheKeyPolicy promptCacheKeyPolicy() {
+        return new PromptCacheKeyPolicy();
+    }
+
+    @Bean
+    public LocalPromptCache localPromptCache() {
+        return new LocalPromptCache();
+    }
+
+    @Bean
+    @ConditionalOnBean(StringRedisTemplate.class)
+    public RedisPromptCache redisPromptCache(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
+        return new RedisPromptCache(redisTemplate, objectMapper);
+    }
+
+    @Bean
+    @Primary
+    public PromptCache promptCache(
+            LocalPromptCache localPromptCache,
+            ObjectProvider<RedisPromptCache> redisPromptCacheProvider
+    ) {
+        RedisPromptCache redisPromptCache = redisPromptCacheProvider.getIfAvailable();
+        return redisPromptCache == null ? localPromptCache : new CompositePromptCache(redisPromptCache, localPromptCache);
+    }
+
+    @Bean
+    public PromptResolutionService promptResolutionService(
+            PromptProperties promptProperties,
+            MyBatisPromptTemplateRepository databaseTemplateRepository,
+            InMemoryPromptTemplateRepository inMemoryTemplateRepository,
+            PromptBindingRepository bindingRepository,
+            PromptTemplateVersionRepository versionRepository,
+            PromptCache promptCache,
+            PromptCacheKeyPolicy cacheKeyPolicy,
+            PromptBindingMatcher bindingMatcher,
+            PromptRolloutPolicy rolloutPolicy,
+            PromptSpecificityScorer specificityScorer
+    ) {
+        return new DefaultPromptResolutionService(
+                promptProperties,
+                databaseTemplateRepository,
+                inMemoryTemplateRepository,
+                bindingRepository,
+                versionRepository,
+                promptCache,
+                cacheKeyPolicy,
+                bindingMatcher,
+                rolloutPolicy,
+                specificityScorer);
     }
 
     /**

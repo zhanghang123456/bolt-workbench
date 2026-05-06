@@ -46,6 +46,11 @@ public class MyBatisPromptTemplateRepository implements PromptTemplateRepository
         }
     }
 
+    @Override
+    public Optional<PromptTemplateId> findStorageIdByTemplateKey(PromptTemplateId id) {
+        return findDatabaseIdByTemplateKey(id).map(databaseId -> PromptTemplateId.of(String.valueOf(databaseId)));
+    }
+
     public PromptTemplate save(PromptTemplate template) {
         try {
             PromptTemplatePo existing = templateMapper.selectOneByMap(Map.of("template_key", template.getId().value()));
