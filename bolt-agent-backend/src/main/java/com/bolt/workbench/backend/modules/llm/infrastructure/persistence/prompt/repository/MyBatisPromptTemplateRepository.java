@@ -29,6 +29,23 @@ public class MyBatisPromptTemplateRepository implements PromptTemplateRepository
     private final PromptTemplatePersistenceConverter converter;
     private final IdGenerator idGenerator;
 
+    public boolean existsByTemplateKey(PromptTemplateId id) {
+        try {
+            return templateMapper.selectOneByMap(Map.of("template_key", id.value())) != null;
+        } catch (Exception ex) {
+            throw new PersistenceInfrastructureException("Failed to check prompt template existence", ex);
+        }
+    }
+
+    public Optional<Long> findDatabaseIdByTemplateKey(PromptTemplateId id) {
+        try {
+            PromptTemplatePo templatePo = templateMapper.selectOneByMap(Map.of("template_key", id.value()));
+            return Optional.ofNullable(templatePo).map(PromptTemplatePo::getId);
+        } catch (Exception ex) {
+            throw new PersistenceInfrastructureException("Failed to load prompt template identity", ex);
+        }
+    }
+
     public PromptTemplate save(PromptTemplate template) {
         try {
             PromptTemplatePo existing = templateMapper.selectOneByMap(Map.of("template_key", template.getId().value()));

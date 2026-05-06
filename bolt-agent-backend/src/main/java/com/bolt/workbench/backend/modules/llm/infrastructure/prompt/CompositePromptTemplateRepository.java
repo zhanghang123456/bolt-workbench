@@ -3,19 +3,36 @@ package com.bolt.workbench.backend.modules.llm.infrastructure.prompt;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import java.util.Optional;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
 /**
  * 组合 Prompt 仓储，优先走数据库，缺失或异常时回退到内存模板。
  */
 @Slf4j
-@RequiredArgsConstructor
 public class CompositePromptTemplateRepository implements PromptTemplateRepository {
 
     private final PromptTemplateRepository dbRepository;
     private final PromptTemplateRepository inMemoryRepository;
+    private final PromptTemplateRepository emergencyRepository;
+
+    public CompositePromptTemplateRepository(
+            PromptTemplateRepository dbRepository,
+            PromptTemplateRepository inMemoryRepository
+    ) {
+        this(dbRepository, inMemoryRepository, CompositePromptTemplateRepository::emergencyDefault);
+    }
+
+    public CompositePromptTemplateRepository(
+            PromptTemplateRepository dbRepository,
+            PromptTemplateRepository inMemoryRepository,
+            PromptTemplateRepository emergencyRepository
+    ) {
+        this.dbRepository = dbRepository;
+        this.inMemoryRepository = inMemoryRepository;
+        this.emergencyRepository = emergencyRepository;
+    }
 
     /**
      * 读取模板时先查 DB，保证可演进；DB 不可用或不存在时兜底内存模板。
@@ -27,10 +44,27 @@ public class CompositePromptTemplateRepository implements PromptTemplateReposito
             if (fromDb.isPresent()) {
                 return fromDb;
             }
-            return inMemoryRepository.findById(id);
+            return fallbackToMemoryThenEmergency(id);
         } catch (RuntimeException ex) {
             log.warn("Prompt template lookup falls back to in-memory for id={}: {}", id.value(), ex.getMessage());
-            return inMemoryRepository.findById(id);
+            return fallbackToMemoryThenEmergency(id);
         }
+    }
+
+    private Optional<PromptTemplate> fallbackToMemoryThenEmergency(PromptTemplateId id) {
+        Optional<PromptTemplate> fromMemory = inMemoryRepository.findById(id);
+        if (fromMemory.isPresent()) {
+            return fromMemory;
+        }
+        log.warn("Prompt template lookup falls back to emergency default for id={}", id.value());
+        return emergencyRepository.findById(id);
+    }
+
+    private static Optional<PromptTemplate> emergencyDefault(PromptTemplateId id) {
+        return Optional.of(new PromptTemplate(
+                id,
+                PromptTemplateType.SYSTEM,
+                "You are a helpful AI assistant. Respond to the user request as accurately as possible.",
+                "emergency-default"));
     }
 }

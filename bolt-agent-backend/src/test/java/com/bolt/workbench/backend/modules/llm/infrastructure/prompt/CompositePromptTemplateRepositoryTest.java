@@ -1,14 +1,14 @@
 package com.bolt.workbench.backend.modules.llm.infrastructure.prompt;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CompositePromptTemplateRepositoryTest {
 
@@ -50,6 +50,18 @@ class CompositePromptTemplateRepositoryTest {
 
         assertTrue(resolved.isPresent());
         assertEquals("memory-content", resolved.get().getContent());
+    }
+
+    @Test
+    void shouldFallbackToEmergencyDefaultWhenDbAndMemoryMiss() {
+        CompositePromptTemplateRepository repository = new CompositePromptTemplateRepository(
+                missing(),
+                missing());
+
+        PromptTemplate resolved = repository.getRequired(TEMPLATE_ID);
+
+        assertEquals("emergency-default", resolved.getVersion());
+        assertTrue(resolved.getContent().contains("helpful AI assistant"));
     }
 
     /**

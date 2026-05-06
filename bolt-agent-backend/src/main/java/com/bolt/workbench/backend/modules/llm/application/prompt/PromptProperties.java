@@ -68,6 +68,7 @@ public class PromptProperties {
     public static class Bootstrap {
         private boolean enabled = true;
         private boolean seedOnEmpty = true;
+        private boolean strict = false;
     }
 
     @Data

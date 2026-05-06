@@ -27,6 +27,7 @@ class PromptPropertiesTest {
             assertThat(properties.getResolution().isAllowDraft()).isFalse();
             assertThat(properties.getBootstrap().isEnabled()).isTrue();
             assertThat(properties.getBootstrap().isSeedOnEmpty()).isTrue();
+            assertThat(properties.getBootstrap().isStrict()).isFalse();
             assertThat(properties.getChatMain().getSource()).isEqualTo(PromptProperties.ChatMainSource.IN_MEMORY);
         });
     }
@@ -42,6 +43,7 @@ class PromptPropertiesTest {
                         "bolt.prompt.resolution.environment=prod",
                         "bolt.prompt.resolution.allow-draft=true",
                         "bolt.prompt.bootstrap.seed-on-empty=false",
+                        "bolt.prompt.bootstrap.strict=true",
                         "bolt.prompt.chat-main.source=composite")
                 .run(context -> {
                     PromptProperties properties = context.getBean(PromptProperties.class);
@@ -53,6 +55,7 @@ class PromptPropertiesTest {
                     assertThat(properties.getResolution().getEnvironment()).isEqualTo("prod");
                     assertThat(properties.getResolution().isAllowDraft()).isTrue();
                     assertThat(properties.getBootstrap().isSeedOnEmpty()).isFalse();
+                    assertThat(properties.getBootstrap().isStrict()).isTrue();
                     assertThat(properties.getChatMain().getSource()).isEqualTo(PromptProperties.ChatMainSource.COMPOSITE);
                 });
     }
