@@ -1,14 +1,21 @@
 package com.bolt.workbench.backend.config;
 
+import com.bolt.workbench.backend.infrastructure.persistence.support.ReactivePersistenceExecutor;
 import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptRenderService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptSnapshotApplicationService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptVariableRedactor;
 import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptResolutionService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptBindingMatcher;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptRenderService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSnapshotApplicationService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSnapshotMetadataBuilder;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptVariableRedactor;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptResolutionService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptRolloutPolicy;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSpecificityScorer;
 import com.bolt.workbench.backend.modules.llm.domain.PromptBindingRepository;
+import com.bolt.workbench.backend.modules.llm.domain.PromptRenderSnapshotRepository;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateVersionRepository;
 import com.bolt.workbench.backend.modules.llm.infrastructure.cache.CompositePromptCache;
@@ -145,6 +152,32 @@ public class PromptTemplateRepositoryConfig {
             PromptChecksumCalculator checksumCalculator
     ) {
         return new DefaultPromptRenderService(variableValidator, schemaParser, checksumCalculator);
+    }
+
+    @Bean
+    public PromptVariableRedactor promptVariableRedactor(PromptProperties promptProperties) {
+        return new DefaultPromptVariableRedactor(promptProperties);
+    }
+
+    @Bean
+    public PromptSnapshotMetadataBuilder promptSnapshotMetadataBuilder() {
+        return new PromptSnapshotMetadataBuilder();
+    }
+
+    @Bean
+    public PromptSnapshotApplicationService promptSnapshotApplicationService(
+            PromptProperties promptProperties,
+            PromptRenderSnapshotRepository snapshotRepository,
+            PromptVariableRedactor variableRedactor,
+            PromptSnapshotMetadataBuilder metadataBuilder,
+            ReactivePersistenceExecutor persistenceExecutor
+    ) {
+        return new DefaultPromptSnapshotApplicationService(
+                promptProperties,
+                snapshotRepository,
+                variableRedactor,
+                metadataBuilder,
+                persistenceExecutor);
     }
 
     /**
