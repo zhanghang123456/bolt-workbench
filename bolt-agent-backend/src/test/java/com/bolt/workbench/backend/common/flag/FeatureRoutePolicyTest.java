@@ -15,6 +15,7 @@ class FeatureRoutePolicyTest {
         config.getRoutePolicy().setLlmcall("legacy");
         config.getRoutePolicy().setEnhancer("invalid-value");
         config.getRoutePolicy().setChat("SPRING");
+        config.getRoutePolicy().setPromptAdmin("spring");
         FeatureRoutePolicy policy = new FeatureRoutePolicy(config);
         FeatureFlagService service = new FeatureFlagService(policy);
 
@@ -22,6 +23,7 @@ class FeatureRoutePolicyTest {
         assertFalse(service.useSpringForLlmCall());
         assertFalse(service.useSpringForEnhancer());
         assertTrue(service.useSpringForChat());
+        assertTrue(service.usePromptAdmin());
     }
 
     /**
@@ -37,5 +39,17 @@ class FeatureRoutePolicyTest {
 
         config.getRoutePolicy().setChat("unknown");
         assertFalse(service.useSpringForChat());
+    }
+
+    @Test
+    void shouldDisablePromptAdminByDefault() {
+        FeatureFlagConfig config = new FeatureFlagConfig();
+        FeatureRoutePolicy policy = new FeatureRoutePolicy(config);
+        FeatureFlagService service = new FeatureFlagService(policy);
+
+        assertFalse(service.usePromptAdmin());
+
+        config.getRoutePolicy().setPromptAdmin("unknown");
+        assertFalse(service.usePromptAdmin());
     }
 }

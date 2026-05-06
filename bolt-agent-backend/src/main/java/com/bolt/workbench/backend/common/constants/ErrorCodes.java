@@ -19,5 +19,6 @@ public class ErrorCodes {
     public static final String PROMPT_RENDER_FAILED = "PROMPT_RENDER_FAILED";
     public static final String PROMPT_SNAPSHOT_FAILED = "PROMPT_SNAPSHOT_FAILED";
     public static final String PROMPT_PUBLICATION_CONFLICT = "PROMPT_PUBLICATION_CONFLICT";
+    public static final String PROMPT_ADMIN_DISABLED = "PROMPT_ADMIN_DISABLED";
     public static final String INTERNAL_ERROR = "INTERNAL_ERROR";
 }

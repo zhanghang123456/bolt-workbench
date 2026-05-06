@@ -4,6 +4,7 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
+import java.util.List;
 import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 
@@ -49,6 +50,32 @@ public class CompositePromptTemplateRepository implements PromptTemplateReposito
             log.warn("Prompt template lookup falls back to in-memory for id={}: {}", id.value(), ex.getMessage());
             return fallbackToMemoryThenEmergency(id);
         }
+    }
+
+    @Override
+    public List<PromptTemplate> findAll() {
+        try {
+            List<PromptTemplate> fromDb = dbRepository.findAll();
+            return fromDb.isEmpty() ? inMemoryRepository.findAll() : fromDb;
+        } catch (RuntimeException ex) {
+            log.warn("Prompt template list falls back to in-memory: {}", ex.getMessage());
+            return inMemoryRepository.findAll();
+        }
+    }
+
+    @Override
+    public PromptTemplate save(PromptTemplate template) {
+        return dbRepository.save(template);
+    }
+
+    @Override
+    public Optional<PromptTemplateId> findStorageIdByTemplateKey(PromptTemplateId id) {
+        return dbRepository.findStorageIdByTemplateKey(id);
+    }
+
+    @Override
+    public Optional<PromptTemplateId> findTemplateKeyByStorageId(PromptTemplateId storageId) {
+        return dbRepository.findTemplateKeyByStorageId(storageId);
     }
 
     private Optional<PromptTemplate> fallbackToMemoryThenEmergency(PromptTemplateId id) {

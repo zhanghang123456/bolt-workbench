@@ -24,6 +24,7 @@ public class FeatureFlagConfig {
         private String llmcall = "legacy";
         private String enhancer = "legacy";
         private String chat = "legacy";
+        private String promptAdmin = "legacy";
 
         public String getModels() {
             return models;
@@ -55,6 +56,14 @@ public class FeatureFlagConfig {
 
         public void setChat(String chat) {
             this.chat = chat;
+        }
+
+        public String getPromptAdmin() {
+            return promptAdmin;
+        }
+
+        public void setPromptAdmin(String promptAdmin) {
+            this.promptAdmin = promptAdmin;
         }
     }
 

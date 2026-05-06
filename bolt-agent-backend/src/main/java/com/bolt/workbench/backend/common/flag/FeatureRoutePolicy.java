@@ -27,4 +27,8 @@ public class FeatureRoutePolicy {
     public String getChat() {
         return featureFlagConfig.getRoutePolicy().getChat();
     }
+
+    public String getPromptAdmin() {
+        return featureFlagConfig.getRoutePolicy().getPromptAdmin();
+    }
 }

@@ -12,6 +12,7 @@ import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.prompt.
 import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.prompt.mapper.PromptTemplateVersionMapper;
 import com.mybatisflex.core.query.QueryWrapper;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -51,6 +52,31 @@ public class MyBatisPromptTemplateRepository implements PromptTemplateRepository
         return findDatabaseIdByTemplateKey(id).map(databaseId -> PromptTemplateId.of(String.valueOf(databaseId)));
     }
 
+    @Override
+    public Optional<PromptTemplateId> findTemplateKeyByStorageId(PromptTemplateId storageId) {
+        try {
+            PromptTemplatePo templatePo = templateMapper.selectOneById(Long.parseLong(storageId.value()));
+            return Optional.ofNullable(templatePo).map(PromptTemplatePo::getTemplateKey).map(PromptTemplateId::of);
+        } catch (Exception ex) {
+            throw new PersistenceInfrastructureException("Failed to load prompt template key", ex);
+        }
+    }
+
+    @Override
+    public List<PromptTemplate> findAll() {
+        try {
+            QueryWrapper query = QueryWrapper.create()
+                    .where("status = ?", "ACTIVE")
+                    .orderBy("template_key ASC");
+            return templateMapper.selectListByQuery(query).stream()
+                    .map(templatePo -> converter.toDomain(templatePo, null))
+                    .toList();
+        } catch (Exception ex) {
+            throw new PersistenceInfrastructureException("Failed to list prompt templates", ex);
+        }
+    }
+
+    @Override
     public PromptTemplate save(PromptTemplate template) {
         try {
             PromptTemplatePo existing = templateMapper.selectOneByMap(Map.of("template_key", template.getId().value()));

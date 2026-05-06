@@ -5,6 +5,7 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -30,5 +31,10 @@ public class InMemoryPromptTemplateRepository implements PromptTemplateRepositor
     @Override
     public Optional<PromptTemplate> findById(PromptTemplateId id) {
         return Optional.ofNullable(templates.get(id.value()));
+    }
+
+    @Override
+    public List<PromptTemplate> findAll() {
+        return List.copyOf(templates.values());
     }
 }

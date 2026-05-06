@@ -1,19 +1,22 @@
 package com.bolt.workbench.backend.config;
 
 import com.bolt.workbench.backend.infrastructure.persistence.support.ReactivePersistenceExecutor;
+import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptPublicationApplicationService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptRenderService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptResolutionService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptSnapshotApplicationService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptVariableRedactor;
-import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptResolutionService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptBindingMatcher;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptCacheInvalidator;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptPublicationApplicationService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptRenderService;
-import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSnapshotApplicationService;
-import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSnapshotMetadataBuilder;
-import com.bolt.workbench.backend.modules.llm.application.prompt.PromptVariableRedactor;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptResolutionService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptRolloutPolicy;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSnapshotApplicationService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSnapshotMetadataBuilder;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSpecificityScorer;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptVariableRedactor;
 import com.bolt.workbench.backend.modules.llm.domain.PromptBindingRepository;
 import com.bolt.workbench.backend.modules.llm.domain.PromptRenderSnapshotRepository;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateRepository;
@@ -23,6 +26,7 @@ import com.bolt.workbench.backend.modules.llm.infrastructure.cache.LocalPromptCa
 import com.bolt.workbench.backend.modules.llm.infrastructure.cache.PromptCache;
 import com.bolt.workbench.backend.modules.llm.infrastructure.cache.PromptCacheKeyPolicy;
 import com.bolt.workbench.backend.modules.llm.infrastructure.cache.RedisPromptCache;
+import com.bolt.workbench.backend.modules.llm.infrastructure.cache.RedisPromptCacheInvalidator;
 import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.prompt.repository.MyBatisPromptTemplateRepository;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.CompositePromptTemplateRepository;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.DatabasePromptTemplateBootstrapSeeder;
@@ -110,6 +114,11 @@ public class PromptTemplateRepositoryConfig {
     }
 
     @Bean
+    public PromptCacheInvalidator promptCacheInvalidator(PromptCache promptCache) {
+        return new RedisPromptCacheInvalidator(promptCache);
+    }
+
+    @Bean
     public PromptResolutionService promptResolutionService(
             PromptProperties promptProperties,
             MyBatisPromptTemplateRepository databaseTemplateRepository,
@@ -178,6 +187,24 @@ public class PromptTemplateRepositoryConfig {
                 variableRedactor,
                 metadataBuilder,
                 persistenceExecutor);
+    }
+
+    @Bean
+    public PromptPublicationApplicationService promptPublicationApplicationService(
+            PromptTemplateRepository promptTemplateRepository,
+            PromptTemplateVersionRepository versionRepository,
+            PromptBindingRepository bindingRepository,
+            PromptRenderSnapshotRepository snapshotRepository,
+            PromptCacheInvalidator cacheInvalidator,
+            PromptChecksumCalculator checksumCalculator
+    ) {
+        return new DefaultPromptPublicationApplicationService(
+                promptTemplateRepository,
+                versionRepository,
+                bindingRepository,
+                snapshotRepository,
+                cacheInvalidator,
+                checksumCalculator);
     }
 
     /**

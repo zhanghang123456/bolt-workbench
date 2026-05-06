@@ -28,6 +28,10 @@ public class FeatureFlagService {
         return SPRING.equals(resolvePolicy(featureRoutePolicy.getChat()));
     }
 
+    public boolean usePromptAdmin() {
+        return SPRING.equals(resolvePolicy(featureRoutePolicy.getPromptAdmin()));
+    }
+
     private String resolvePolicy(String policy) {
         if (SPRING.equalsIgnoreCase(policy)) {
             return SPRING;
