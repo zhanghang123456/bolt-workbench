@@ -14,6 +14,7 @@ public final class PromptTemplates {
 
     public static final PromptTemplateId ENHANCER_SYSTEM_ID = PromptTemplateId.of("enhancer.system");
     public static final PromptTemplateId ENHANCER_USER_ID = PromptTemplateId.of("enhancer.user");
+    public static final PromptTemplateId CHAT_MAIN_SYSTEM_ID = PromptTemplateId.of("chat.main.system");
     public static final PromptTemplateId PROMPT_ENHANCER_ID = PromptTemplateId.of("llm.prompt-enhancer");
     public static final PromptTemplateId LLM_DIRECT_CALL_ID = PromptTemplateId.of("llm.direct-call");
     public static final String IN_MEMORY_TEMPLATE_VERSION = "in-memory-current";
@@ -46,6 +47,11 @@ public final class PromptTemplates {
                         LLM_DIRECT_CALL_ID,
                         PromptTemplateType.LLM_DIRECT_CALL,
                         ph("message"),
+                        IN_MEMORY_TEMPLATE_VERSION),
+                new PromptTemplate(
+                        CHAT_MAIN_SYSTEM_ID,
+                        PromptTemplateType.CHAT_SYSTEM,
+                        ph("system"),
                         IN_MEMORY_TEMPLATE_VERSION),
                 new PromptTemplate(
                         ContextPromptTemplateIds.CHAT_SUMMARY,

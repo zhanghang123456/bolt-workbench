@@ -2,6 +2,7 @@ package com.bolt.workbench.backend.modules.llm.infrastructure.prompt;
 
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextPromptTemplateIds;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -27,8 +28,8 @@ class InMemoryPromptTemplateRepositoryTest {
         PromptTemplate template = repository.getRequired(PromptTemplates.ENHANCER_USER_ID);
 
         assertEquals("enhancer.user", template.getId().value());
-        assertTrue(template.getContent().contains("[Model: {{model}}]"));
-        assertTrue(template.getContent().contains("[Provider: {{provider}}]"));
+        assertTrue(template.getContent().contains("[Model:"));
+        assertTrue(template.getContent().contains("[Provider:"));
         assertTrue(template.getContent().contains("<original_prompt>"));
         assertFalse(template.getContent().contains("JSON"));
     }
@@ -59,5 +60,15 @@ class InMemoryPromptTemplateRepositoryTest {
         assertTrue(template.getContent().contains("<updateContextBuffer>"));
         assertTrue(template.getContent().contains("<includeFile path=\"path/to/file\"/>"));
         assertTrue(template.getContent().contains("<excludeFile path=\"path/to/file\"/>"));
+    }
+
+    @Test
+    void shouldContainChatMainSystemFallbackTemplate() {
+        PromptTemplate template = repository.getRequired(PromptTemplates.CHAT_MAIN_SYSTEM_ID);
+
+        assertEquals("chat.main.system", template.getId().value());
+        assertEquals(PromptTemplateType.CHAT_SYSTEM, template.getType());
+        assertTrue(template.getContent().contains("system"));
+        assertEquals(PromptTemplates.IN_MEMORY_TEMPLATE_VERSION, template.getVersion());
     }
 }

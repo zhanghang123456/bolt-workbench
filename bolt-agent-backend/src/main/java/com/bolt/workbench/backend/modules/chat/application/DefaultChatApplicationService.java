@@ -7,6 +7,7 @@ import com.bolt.workbench.backend.modules.chat.application.command.ChatExecution
 import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
+import com.bolt.workbench.backend.modules.chat.application.prompt.ChatMainPromptAdapter;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
@@ -44,7 +45,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -75,6 +78,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ChatUsageAccumulator chatUsageAccumulator;
     private final ChatExceptionMapper chatExceptionMapper;
     private final com.bolt.workbench.backend.modules.context.application.ContextProperties contextProperties;
+    private final ChatMainPromptAdapter chatMainPromptAdapter;
     private final boolean fakeStreamEnabled;
     private final Duration cancellationPollInterval;
 
@@ -94,6 +98,43 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             com.bolt.workbench.backend.modules.context.application.ContextProperties contextProperties,
             @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled,
             @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval) {
+        this(
+                fakeChatStreamFactory,
+                contextPreparationApplicationService,
+                llmCallApplicationService,
+                chatStreamEventMapper,
+                chatProgressCoordinator,
+                chatContinuationOrchestrator,
+                chatPersistenceOrchestrator,
+                chatRunRecorder,
+                chatRunStateGateway,
+                contextSnapshotRecorder,
+                chatUsageAccumulator,
+                chatExceptionMapper,
+                contextProperties,
+                fakeStreamEnabled,
+                cancellationPollInterval,
+                null);
+    }
+
+    @Autowired
+    public DefaultChatApplicationService(
+            FakeChatStreamFactory fakeChatStreamFactory,
+            ContextPreparationApplicationService contextPreparationApplicationService,
+            LlmCallApplicationService llmCallApplicationService,
+            ChatStreamEventMapper chatStreamEventMapper,
+            ChatProgressCoordinator chatProgressCoordinator,
+            ChatContinuationOrchestrator chatContinuationOrchestrator,
+            ChatPersistenceOrchestrator chatPersistenceOrchestrator,
+            ChatRunRecorder chatRunRecorder,
+            ChatRunStateGateway chatRunStateGateway,
+            ContextSnapshotRecorder contextSnapshotRecorder,
+            ChatUsageAccumulator chatUsageAccumulator,
+            ChatExceptionMapper chatExceptionMapper,
+            com.bolt.workbench.backend.modules.context.application.ContextProperties contextProperties,
+            @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled,
+            @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval,
+            ObjectProvider<ChatMainPromptAdapter> chatMainPromptAdapterProvider) {
         this.fakeChatStreamFactory = fakeChatStreamFactory;
         this.contextPreparationApplicationService = contextPreparationApplicationService;
         this.llmCallApplicationService = llmCallApplicationService;
@@ -107,6 +148,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         this.chatUsageAccumulator = chatUsageAccumulator;
         this.chatExceptionMapper = chatExceptionMapper;
         this.contextProperties = contextProperties;
+        this.chatMainPromptAdapter = chatMainPromptAdapterProvider == null ? null : chatMainPromptAdapterProvider.getIfAvailable();
         this.fakeStreamEnabled = fakeStreamEnabled;
         this.cancellationPollInterval = cancellationPollInterval;
     }
@@ -152,7 +194,12 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         Flux.fromIterable(contextOutput.prefixEvents()),
                         Flux.fromIterable(buildBeginMetadataEvents(traceId, persistenceSession)),
                         createResponseStartedEvent(traceId, executionState),
-                        streamResponseSegments(traceId, command, contextOutput, executionState, contextOutput.messages()),
+                        streamResponseSegments(
+                                traceId,
+                                command,
+                                contextOutput.withContextSnapshotId(contextSnapshotId),
+                                executionState,
+                                contextOutput.messages()),
                         Flux.defer(() -> Flux.fromIterable(buildSuccessTailEvents(traceId, command, executionState))))
                 .onErrorResume(error -> handleStreamingError(traceId, command, executionState, error));
         return withRunLock(executionState, stream);
@@ -170,7 +217,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         Flux<Long> cancellationSignal = createCancellationPollingSignal(executionState);
         StringBuilder assistantResponse = new StringBuilder();
         return llmCallApplicationService.stream(
-                        toLlmExecutionCommand(command, messages, contextOutput.contextBuffer()),
+                        toLlmExecutionCommand(command, messages, contextOutput.contextBuffer(), contextOutput.contextSnapshotId(), executionState),
                         result -> recordSegmentCompletion(executionState, result))
                 .map(token -> mapTokenEvent(traceId, token, executionState, assistantResponse))
                 .takeUntilOther(cancellationSignal)
@@ -245,12 +292,14 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private LlmExecutionCommand toLlmExecutionCommand(
             ChatExecutionCommand command,
             List<ChatMessage> messages,
-            String contextBuffer) {
+            String contextBuffer,
+            Long contextSnapshotId,
+            ChatExecutionState executionState) {
         return LlmExecutionCommand.builder()
                 .requestContext(command == null ? null : command.getRequestContext())
                 .modelSelection(command == null ? null : command.getModelSelection())
                 .providerName(command == null ? null : command.getProviderName())
-                .prompt(toPrompt(messages, contextBuffer))
+                .prompt(toPrompt(command, messages, contextBuffer, contextSnapshotId, executionState))
                 .options(LlmExecutionOptions.builder()
                         .streamOutput(true)
                         .build())
@@ -273,7 +322,12 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     /**
      * contextBuffer 会先注入到系统提示，再把消息压缩为文本 prompt，保持上下文先于正文进入模型。
      */
-    private LlmPrompt toPrompt(List<ChatMessage> messages, String contextBuffer) {
+    private LlmPrompt toPrompt(
+            ChatExecutionCommand command,
+            List<ChatMessage> messages,
+            String contextBuffer,
+            Long contextSnapshotId,
+            ChatExecutionState executionState) {
         StringBuilder systemBuilder = new StringBuilder();
         appendLine(systemBuilder, contextBuffer);
         List<LlmPromptMessage> promptMessages = new ArrayList<>();
@@ -282,7 +336,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 appendPromptMessage(systemBuilder, promptMessages, message);
             }
         }
-        return new LlmPrompt(blankToNull(systemBuilder.toString()), promptMessages);
+        String legacySystemPrompt = blankToNull(systemBuilder.toString());
+        String systemPrompt = chatMainPromptAdapter == null
+                ? legacySystemPrompt
+                : chatMainPromptAdapter.renderSystemPrompt(command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId);
+        return new LlmPrompt(blankToNull(systemPrompt), promptMessages);
     }
 
     /**
@@ -890,6 +948,20 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             String contextBuffer,
             List<StreamEventDto> prefixEvents,
             LlmUsage accumulatedUsage,
-            ContextPreparationResult contextPreparationResult) {
+            ContextPreparationResult contextPreparationResult,
+            Long contextSnapshotId) {
+
+        private ContextOutput(
+                List<ChatMessage> messages,
+                String contextBuffer,
+                List<StreamEventDto> prefixEvents,
+                LlmUsage accumulatedUsage,
+                ContextPreparationResult contextPreparationResult) {
+            this(messages, contextBuffer, prefixEvents, accumulatedUsage, contextPreparationResult, null);
+        }
+
+        private ContextOutput withContextSnapshotId(Long contextSnapshotId) {
+            return new ContextOutput(messages, contextBuffer, prefixEvents, accumulatedUsage, contextPreparationResult, contextSnapshotId);
+        }
     }
 }

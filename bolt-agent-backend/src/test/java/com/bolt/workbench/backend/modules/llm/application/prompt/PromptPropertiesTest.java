@@ -60,6 +60,17 @@ class PromptPropertiesTest {
                 });
     }
 
+    @Test
+    void shouldBindDatabasePrimaryChatMainSource() {
+        contextRunner
+                .withPropertyValues("bolt.prompt.chat-main.source=database-primary")
+                .run(context -> {
+                    PromptProperties properties = context.getBean(PromptProperties.class);
+
+                    assertThat(properties.getChatMain().getSource()).isEqualTo(PromptProperties.ChatMainSource.DATABASE_PRIMARY);
+                });
+    }
+
     @Configuration(proxyBeanMethods = false)
     @EnableConfigurationProperties(PromptProperties.class)
     static class TestPromptPropertiesConfig {
