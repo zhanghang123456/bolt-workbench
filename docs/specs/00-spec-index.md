@@ -27,6 +27,7 @@
 | [08-persistence-repository-boundary.md](./08-persistence-repository-boundary.md) | MyBatis-Flex 持久化边界、业务 JSON 转换边界、共享持久化支撑与 reactive offload 规则 | 改 `infrastructure/persistence`、新增 DB-backed repository、把持久化接入 chat/context/llm/model | application 不直依赖 mapper；domain 无持久化注解；repository 不拼业务 JSON；阻塞 repo 调用不落在事件循环 |
 | [09-runtime-cache-and-run-state.md](./09-runtime-cache-and-run-state.md) | Redis 动态模型缓存、ChatRun lock/cancellation 与降级约束 | 改 `modules/model/infrastructure/cache`、`modules/chat/**/state`、`infrastructure/cache` | key 形态稳定；无明文 credential；Redis 故障可降级 |
 | [10-chat-api-persistence-contract.md](./10-chat-api-persistence-contract.md) | `/api/chat` legacy SSE 兼容、ChatRun/Conversation/Message/Usage/primary ContextSnapshot 事实链路与终态事务 | 改 `modules/chat`、`/api/chat`、chat persistence orchestration、chat run lifecycle、context snapshot 关联、continuation/cancellation | 旧请求不传 conversationId；SSE/progress/annotation/usage/chatRun metadata；run/message/usage/snapshot 无孤儿事实；终态不可逆 |
+| [11-prompt-versioning-contract.md](./11-prompt-versioning-contract.md) | Prompt 版本化的 resolution、render、snapshot、cache、publication、低风险链路与 Chat 主 Prompt 灰度契约 | 改 `modules/llm/**/prompt`、Prompt 管理 API、Prompt cache、低风险链路 Prompt 接入、Chat 主 Prompt 灰度 | 默认非 DB-only；resolution fallback；snapshot 脱敏；cache invalidation；admin API feature gate；rollback 不删历史 version |
 
 ## What Belongs In Specs
 
