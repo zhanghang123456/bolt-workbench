@@ -14,7 +14,10 @@ import com.bolt.workbench.backend.modules.context.infrastructure.render.ContextB
 import com.bolt.workbench.backend.modules.context.infrastructure.workspace.WorkspacePathNormalizer;
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.application.PromptTemplateApplicationService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
+import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -35,6 +38,24 @@ public class FileContextSelectionApplicationService {
     private final UpdateContextBufferResponseParser updateContextBufferResponseParser;
     private final ContextBufferRenderer contextBufferRenderer;
     private final WorkspacePathNormalizer workspacePathNormalizer;
+    private final LowRiskPromptAdapter lowRiskPromptAdapter;
+
+    public FileContextSelectionApplicationService(
+            ContextProperties contextProperties,
+            PromptTemplateApplicationService promptTemplateApplicationService,
+            LlmFileContextSelector llmFileContextSelector,
+            UpdateContextBufferResponseParser updateContextBufferResponseParser,
+            ContextBufferRenderer contextBufferRenderer,
+            WorkspacePathNormalizer workspacePathNormalizer,
+            LowRiskPromptAdapter lowRiskPromptAdapter) {
+        this.contextProperties = contextProperties;
+        this.promptTemplateApplicationService = promptTemplateApplicationService;
+        this.llmFileContextSelector = llmFileContextSelector;
+        this.updateContextBufferResponseParser = updateContextBufferResponseParser;
+        this.contextBufferRenderer = contextBufferRenderer;
+        this.workspacePathNormalizer = workspacePathNormalizer;
+        this.lowRiskPromptAdapter = lowRiskPromptAdapter;
+    }
 
     public FileContextSelectionApplicationService(
             ContextProperties contextProperties,
@@ -43,12 +64,7 @@ public class FileContextSelectionApplicationService {
             UpdateContextBufferResponseParser updateContextBufferResponseParser,
             ContextBufferRenderer contextBufferRenderer,
             WorkspacePathNormalizer workspacePathNormalizer) {
-        this.contextProperties = contextProperties;
-        this.promptTemplateApplicationService = promptTemplateApplicationService;
-        this.llmFileContextSelector = llmFileContextSelector;
-        this.updateContextBufferResponseParser = updateContextBufferResponseParser;
-        this.contextBufferRenderer = contextBufferRenderer;
-        this.workspacePathNormalizer = workspacePathNormalizer;
+        this(contextProperties, promptTemplateApplicationService, llmFileContextSelector, updateContextBufferResponseParser, contextBufferRenderer, workspacePathNormalizer, null);
     }
 
     /**
@@ -59,9 +75,10 @@ public class FileContextSelectionApplicationService {
         List<String> currentRelativePaths = resolveCurrentRelativePaths(command.getCurrentCodeContextBuffer(), workspaceFileIndex);
         String currentContextBuffer = renderContextBuffer(resolveFiles(workspaceFileIndex, currentRelativePaths));
         PromptTemplate promptTemplate = promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.FILE_SELECTION);
-        String systemPrompt = promptTemplateApplicationService.render(ContextPromptTemplateIds.FILE_SELECTION, Map.of(
+        Map<String, Object> promptVariables = Map.of(
                 "availableFilePaths", renderAvailableFilePaths(workspaceFileIndex),
-                "currentContextBuffer", currentContextBuffer));
+                "currentContextBuffer", currentContextBuffer);
+        String systemPrompt = renderSystemPrompt(command, promptVariables);
         String userPrompt = buildUserPrompt(command);
 
         LlmExecutionResult llmExecutionResult = llmFileContextSelector.select(command, systemPrompt, userPrompt);
@@ -78,6 +95,27 @@ public class FileContextSelectionApplicationService {
         result.setPromptTemplateId(ContextPromptTemplateIds.FILE_SELECTION.value());
         result.setPromptTemplateVersion(resolveTemplateVersion(promptTemplate));
         return result;
+    }
+
+    private String renderSystemPrompt(FileContextSelectionCommand command, Map<String, Object> promptVariables) {
+        if (lowRiskPromptAdapter == null) {
+            return promptTemplateApplicationService.render(ContextPromptTemplateIds.FILE_SELECTION, promptVariables);
+        }
+        PromptRenderContext context = PromptRenderContext.builder()
+                .traceId(command.getRequestContext() == null ? null : command.getRequestContext().getTraceId())
+                .runId(command.getRequestContext() == null ? null : command.getRequestContext().getRequestId())
+                .conversationId(command.getRequestContext() == null ? null : command.getRequestContext().getConversationId())
+                .provider(command.getProviderName())
+                .model(command.getModelSelection() == null ? null : command.getModelSelection().getModel())
+                .chatMode("file-selection")
+                .environment("default")
+                .build();
+        return lowRiskPromptAdapter.render(
+                ContextPromptTemplateIds.FILE_SELECTION,
+                PromptTemplateType.CONTEXT_FILE_SELECTION,
+                context,
+                promptVariables,
+                () -> promptTemplateApplicationService.render(ContextPromptTemplateIds.FILE_SELECTION, promptVariables)).getContent();
     }
 
     /**

@@ -6,8 +6,11 @@ import com.bolt.workbench.backend.modules.context.domain.ContextAnnotationSnapsh
 import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextPromptTemplateIds;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.LlmChatSummaryGenerator;
-import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.application.PromptTemplateApplicationService;
+import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
+import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import java.util.List;
 import java.util.Map;
 import org.springframework.stereotype.Service;
@@ -21,14 +24,24 @@ public class ChatSummaryApplicationService {
     private final LegacyContextAnnotationParser legacyContextAnnotationParser;
     private final PromptTemplateApplicationService promptTemplateApplicationService;
     private final LlmChatSummaryGenerator llmChatSummaryGenerator;
+    private final LowRiskPromptAdapter lowRiskPromptAdapter;
+
+    public ChatSummaryApplicationService(
+            LegacyContextAnnotationParser legacyContextAnnotationParser,
+            PromptTemplateApplicationService promptTemplateApplicationService,
+            LlmChatSummaryGenerator llmChatSummaryGenerator,
+            LowRiskPromptAdapter lowRiskPromptAdapter) {
+        this.legacyContextAnnotationParser = legacyContextAnnotationParser;
+        this.promptTemplateApplicationService = promptTemplateApplicationService;
+        this.llmChatSummaryGenerator = llmChatSummaryGenerator;
+        this.lowRiskPromptAdapter = lowRiskPromptAdapter;
+    }
 
     public ChatSummaryApplicationService(
             LegacyContextAnnotationParser legacyContextAnnotationParser,
             PromptTemplateApplicationService promptTemplateApplicationService,
             LlmChatSummaryGenerator llmChatSummaryGenerator) {
-        this.legacyContextAnnotationParser = legacyContextAnnotationParser;
-        this.promptTemplateApplicationService = promptTemplateApplicationService;
-        this.llmChatSummaryGenerator = llmChatSummaryGenerator;
+        this(legacyContextAnnotationParser, promptTemplateApplicationService, llmChatSummaryGenerator, null);
     }
 
     /**
@@ -41,13 +54,34 @@ public class ChatSummaryApplicationService {
         List<ContextMessage> slicedMessages = sliceMessages(sanitizedMessages, existingSummary);
 
         PromptTemplate promptTemplate = promptTemplateApplicationService.getRequired(ContextPromptTemplateIds.CHAT_SUMMARY);
-        String systemPrompt = promptTemplate.getContent();
+        String systemPrompt = renderSystemPrompt(command, promptTemplate);
         String userPrompt = buildUserPrompt(existingSummary, slicedMessages);
 
         ChatSummaryResult summaryResult = llmChatSummaryGenerator.generate(command, systemPrompt, userPrompt);
         summaryResult.setPromptTemplateId(ContextPromptTemplateIds.CHAT_SUMMARY.value());
         summaryResult.setPromptTemplateVersion(resolveTemplateVersion(promptTemplate));
         return summaryResult;
+    }
+
+    private String renderSystemPrompt(ChatSummaryCommand command, PromptTemplate promptTemplate) {
+        if (lowRiskPromptAdapter == null) {
+            return promptTemplate.getContent();
+        }
+        PromptRenderContext context = PromptRenderContext.builder()
+                .traceId(command.getRequestContext() == null ? null : command.getRequestContext().getTraceId())
+                .runId(command.getRequestContext() == null ? null : command.getRequestContext().getRequestId())
+                .conversationId(command.getRequestContext() == null ? null : command.getRequestContext().getConversationId())
+                .provider(command.getProviderName())
+                .model(command.getModelSelection() == null ? null : command.getModelSelection().getModel())
+                .chatMode("summary")
+                .environment("default")
+                .build();
+        return lowRiskPromptAdapter.render(
+                ContextPromptTemplateIds.CHAT_SUMMARY,
+                PromptTemplateType.CONTEXT_SUMMARY,
+                context,
+                Map.of(),
+                promptTemplate::getContent).getContent();
     }
 
     /**

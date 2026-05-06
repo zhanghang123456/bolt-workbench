@@ -1,0 +1,80 @@
+package com.bolt.workbench.backend.modules.llm.application.prompt;
+
+import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
+import com.bolt.workbench.backend.modules.llm.domain.PromptResolutionSource;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Supplier;
+import lombok.RequiredArgsConstructor;
+import lombok.Value;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+/**
+ * T09 低风险链路 Prompt 适配器：优先走 resolution/render/snapshot，失败时回退旧模板输出。
+ */
+@Slf4j
+@Component
+@RequiredArgsConstructor
+public class LowRiskPromptAdapter {
+
+    private final PromptResolutionService resolutionService;
+    private final PromptRenderService renderService;
+    private final PromptSnapshotApplicationService snapshotApplicationService;
+
+    public RenderedPrompt render(
+            PromptTemplateId templateId,
+            PromptTemplateType templateType,
+            PromptRenderContext context,
+            Map<String, Object> variables,
+            Supplier<String> fallbackSupplier
+    ) {
+        try {
+            PromptResolutionResult resolution = resolutionService.resolve(PromptResolutionCommand.builder()
+                    .templateId(templateId)
+                    .templateType(templateType)
+                    .chatMode(context == null ? null : context.getChatMode())
+                    .provider(context == null ? null : context.getProvider())
+                    .model(context == null ? null : context.getModel())
+                    .locale(context == null ? null : context.getLocale())
+                    .environment(context == null ? null : context.getEnvironment())
+                    .featureFlags(context == null || context.getFeatureFlags() == null ? Set.of() : context.getFeatureFlags())
+                    .runId(context == null ? null : context.getRunId())
+                    .conversationId(context == null ? null : context.getConversationId())
+                    .build());
+            if (resolution.source() == PromptResolutionSource.EMERGENCY_DEFAULT) {
+                return fallback(fallbackSupplier, resolution.source());
+            }
+            PromptRenderResult renderResult = renderService.render(PromptRenderCommand.builder()
+                    .resolution(resolution)
+                    .variables(variables == null ? Map.of() : variables)
+                    .build());
+            snapshotApplicationService.recordSnapshot(renderResult, enrichContext(context, variables));
+            return new RenderedPrompt(renderResult.renderedContent(), resolution.source(), renderResult.renderedContentHash());
+        } catch (RuntimeException exception) {
+            log.warn("Low-risk prompt adapter fallback templateId={}: {}", templateId.value(), exception.getMessage());
+            return fallback(fallbackSupplier, PromptResolutionSource.IN_MEMORY_FALLBACK);
+        }
+    }
+
+    private RenderedPrompt fallback(Supplier<String> fallbackSupplier, PromptResolutionSource source) {
+        return new RenderedPrompt(fallbackSupplier.get(), source, null);
+    }
+
+    private PromptRenderContext enrichContext(PromptRenderContext context, Map<String, Object> variables) {
+        if (context == null) {
+            return PromptRenderContext.builder().variables(variables).build();
+        }
+        context.setVariables(variables);
+        return context;
+    }
+
+    @Value
+    public static class RenderedPrompt {
+        String content;
+        PromptResolutionSource source;
+        String renderedContentHash;
+    }
+}

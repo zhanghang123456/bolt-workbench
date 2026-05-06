@@ -9,6 +9,7 @@ public final class ContextPromptTemplateIds {
 
     public static final PromptTemplateId CHAT_SUMMARY = PromptTemplateId.of("context.chat-summary");
     public static final PromptTemplateId FILE_SELECTION = PromptTemplateId.of("context.file-selection");
+    public static final PromptTemplateId BUFFER_UPDATE = PromptTemplateId.of("context.buffer-update");
 
     private ContextPromptTemplateIds() {
     }

@@ -2,28 +2,47 @@ package com.bolt.workbench.backend.modules.llm.application;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
+import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptTemplates;
+import java.util.Map;
 import lombok.Builder;
-import lombok.RequiredArgsConstructor;
 import lombok.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
-
-import java.util.Map;
 
 /**
  * 负责把 enhancer 模板、桥接结果与流式 executor 串联成 raw token 流。
  */
 @Service
-@RequiredArgsConstructor
 public class EnhancePromptApplicationService {
 
     private final LlmCallApplicationService llmCallApplicationService;
     private final PromptTemplateApplicationService promptTemplateApplicationService;
     private final LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor;
+    private final LowRiskPromptAdapter lowRiskPromptAdapter;
+
+    public EnhancePromptApplicationService(
+            LlmCallApplicationService llmCallApplicationService,
+            PromptTemplateApplicationService promptTemplateApplicationService,
+            LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor,
+            LowRiskPromptAdapter lowRiskPromptAdapter) {
+        this.llmCallApplicationService = llmCallApplicationService;
+        this.promptTemplateApplicationService = promptTemplateApplicationService;
+        this.langChain4jStreamingLlmExecutor = langChain4jStreamingLlmExecutor;
+        this.lowRiskPromptAdapter = lowRiskPromptAdapter;
+    }
+
+    public EnhancePromptApplicationService(
+            LlmCallApplicationService llmCallApplicationService,
+            PromptTemplateApplicationService promptTemplateApplicationService,
+            LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor) {
+        this(llmCallApplicationService, promptTemplateApplicationService, langChain4jStreamingLlmExecutor, null);
+    }
 
     /**
      * 增强接口固定走流式执行，输出直接透传 executor 的原始 token。
@@ -33,7 +52,7 @@ public class EnhancePromptApplicationService {
     }
 
     /**
-     * 先复用共享 bridge，再按 T04 模板渲染 enhancer system/user prompt。
+     * 先复用共享 bridge，再按 Prompt 模板渲染 enhancer system/user prompt。
      */
     public PreparedPromptEnhancement prepareEnhancement(PromptEnhancementCommand command) {
         PromptEnhancementCommand safeCommand = requireCommand(command);
@@ -49,10 +68,11 @@ public class EnhancePromptApplicationService {
                 true);
         LlmExecutionOptions options = llmCallApplicationService.resolveFinalOptions(bridge.getModelInfo(), safeCommand.getOptions(), true);
         String systemPrompt = promptTemplateApplicationService.render(PromptTemplates.ENHANCER_SYSTEM_ID, Map.of());
-        String userPrompt = promptTemplateApplicationService.render(PromptTemplates.ENHANCER_USER_ID, Map.of(
+        Map<String, Object> variables = Map.of(
                 "model", bridge.getModelSelection().getModel(),
                 "provider", bridge.getModelSelection().getProvider(),
-                "message", safeCommand.getOriginalPrompt()));
+                "message", safeCommand.getOriginalPrompt());
+        String userPrompt = renderEnhancerPrompt(safeCommand, bridge, variables);
         LlmCallApplicationService.PreparedExecution preparedExecution = LlmCallApplicationService.PreparedExecution.builder()
                 .prompt(LlmPrompt.singleUserMessage(systemPrompt, userPrompt))
                 .options(options)
@@ -67,6 +87,34 @@ public class EnhancePromptApplicationService {
                 .bridge(bridge)
                 .preparedExecution(preparedExecution)
                 .build();
+    }
+
+    private String renderEnhancerPrompt(
+            PromptEnhancementCommand command,
+            LlmCallApplicationService.ResolvedModelBridge bridge,
+            Map<String, Object> variables) {
+        if (lowRiskPromptAdapter == null) {
+            return legacyEnhancerUserPrompt(variables);
+        }
+        PromptRenderContext context = PromptRenderContext.builder()
+                .traceId(command.getRequestContext() == null ? null : command.getRequestContext().getTraceId())
+                .runId(command.getRequestContext() == null ? null : command.getRequestContext().getRequestId())
+                .conversationId(command.getRequestContext() == null ? null : command.getRequestContext().getConversationId())
+                .provider(bridge.getModelSelection().getProvider())
+                .model(bridge.getModelSelection().getModel())
+                .chatMode("enhancer")
+                .environment("default")
+                .build();
+        return lowRiskPromptAdapter.render(
+                PromptTemplates.PROMPT_ENHANCER_ID,
+                PromptTemplateType.PROMPT_ENHANCER,
+                context,
+                variables,
+                () -> legacyEnhancerUserPrompt(variables)).getContent();
+    }
+
+    private String legacyEnhancerUserPrompt(Map<String, Object> variables) {
+        return promptTemplateApplicationService.render(PromptTemplates.ENHANCER_USER_ID, variables);
     }
 
     /**
