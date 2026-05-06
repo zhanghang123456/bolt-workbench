@@ -1,8 +1,10 @@
 package com.bolt.workbench.backend.config;
 
+import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptRenderService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.DefaultPromptResolutionService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptBindingMatcher;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
+import com.bolt.workbench.backend.modules.llm.application.prompt.PromptRenderService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptResolutionService;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptRolloutPolicy;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptSpecificityScorer;
@@ -18,6 +20,9 @@ import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.prompt.
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.CompositePromptTemplateRepository;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.DatabasePromptTemplateBootstrapSeeder;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.InMemoryPromptTemplateRepository;
+import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptChecksumCalculator;
+import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptVariableSchemaParser;
+import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptVariableValidator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -121,6 +126,25 @@ public class PromptTemplateRepositoryConfig {
                 bindingMatcher,
                 rolloutPolicy,
                 specificityScorer);
+    }
+
+    @Bean
+    public PromptVariableSchemaParser promptVariableSchemaParser() {
+        return new PromptVariableSchemaParser();
+    }
+
+    @Bean
+    public PromptVariableValidator promptVariableValidator(PromptVariableSchemaParser schemaParser) {
+        return new PromptVariableValidator(schemaParser);
+    }
+
+    @Bean
+    public PromptRenderService promptRenderService(
+            PromptVariableValidator variableValidator,
+            PromptVariableSchemaParser schemaParser,
+            PromptChecksumCalculator checksumCalculator
+    ) {
+        return new DefaultPromptRenderService(variableValidator, schemaParser, checksumCalculator);
     }
 
     /**
