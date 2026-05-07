@@ -13,7 +13,7 @@ const getAcknowledgedIssue = (): string | null => {
   }
 };
 
-export const useConnectionStatus = () => {
+export const useConnectionStatus = (enabled = true) => {
   const [hasConnectionIssues, setHasConnectionIssues] = useState(false);
   const [currentIssue, setCurrentIssue] = useState<ConnectionIssueType>(null);
   const [acknowledgedIssue, setAcknowledgedIssue] = useState<string | null>(() => getAcknowledgedIssue());
@@ -37,13 +37,20 @@ export const useConnectionStatus = () => {
   };
 
   useEffect(() => {
-    // Check immediately and then every 10 seconds
+    if (!enabled) {
+      setCurrentIssue(null);
+      setHasConnectionIssues(false);
+
+      return;
+    }
+
+    // Check immediately and then every 10 seconds while the settings panel is open.
     checkStatus();
 
     const interval = setInterval(checkStatus, 10 * 1000);
 
     return () => clearInterval(interval);
-  }, [acknowledgedIssue]);
+  }, [acknowledgedIssue, enabled]);
 
   const acknowledgeIssue = () => {
     setAcknowledgedIssue(currentIssue);

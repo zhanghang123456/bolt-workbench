@@ -57,7 +57,7 @@ export const ControlPanel = ({ open, onClose }: ControlPanelProps) => {
   // Status hooks
   const { hasNewFeatures, unviewedFeatures, acknowledgeAllFeatures } = useFeatures();
   const { hasUnreadNotifications, unreadNotifications, markAllAsRead } = useNotifications();
-  const { hasConnectionIssues, currentIssue, acknowledgeIssue } = useConnectionStatus();
+  const { hasConnectionIssues, currentIssue, acknowledgeIssue } = useConnectionStatus(open);
 
   // Memoize the base tab configurations to avoid recalculation
   const baseTabConfig = useMemo(() => {
