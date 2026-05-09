@@ -80,8 +80,11 @@ public class LangChain4jMessageMapper {
     }
 
     private ChatMessage toMessage(LlmPromptMessage message) {
-        if (message == null || !hasText(message.getContent())) {
+        if (message == null) {
             return null;
+        }
+        if (!hasText(message.getContent())) {
+            throw new IllegalArgumentException("LLM prompt message content must not be empty");
         }
         LlmPromptRole role = message.getRole() == null ? LlmPromptRole.USER : message.getRole();
         return switch (role) {

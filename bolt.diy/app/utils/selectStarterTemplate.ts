@@ -82,16 +82,35 @@ const parseSelectedTemplate = (llmOutput: string): { template: string; title: st
   }
 };
 
-export const selectStarterTemplate = async (options: { message: string; model: string; provider: ProviderInfo }) => {
-  const { message, model, provider } = options;
-  const requestBody = {
+export const selectStarterTemplate = async (options: {
+  message: string;
+  model: string;
+  provider: ProviderInfo;
+  apiKeys?: Record<string, string>;
+}) => {
+  const { message, model, provider, apiKeys } = options;
+  const requestBody: {
+    message: string;
+    model: string;
+    provider: ProviderInfo;
+    system: string;
+    apiKeys?: Record<string, string>;
+  } = {
     message,
     model,
     provider,
     system: starterTemplateSelectionPrompt(templates),
   };
+
+  if (apiKeys && Object.keys(apiKeys).length > 0) {
+    requestBody.apiKeys = apiKeys;
+  }
+
   const response = await fetch('/api/llmcall', {
     method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
     body: JSON.stringify(requestBody),
   });
   const respJson: { text: string } = await response.json();

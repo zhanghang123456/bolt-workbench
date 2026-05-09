@@ -30,12 +30,7 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
                 case TokenEventDto tokenEventDto ->
                         protocolLine("0", tokenEventDto.getToken());
                 case ProgressEventDto progressEventDto ->
-                        protocolLine("2", java.util.List.of(Map.of(
-                                "type", "progress",
-                                "label", progressEventDto.getStage(),
-                                "status", defaultProgressStatus(progressEventDto.getStatus()),
-                                "order", defaultNumber(progressEventDto.getOrder()),
-                                "message", progressEventDto.getMessage())));
+                        protocolLine("2", java.util.List.of(buildProgressPayload(progressEventDto)));
                 case AnnotationEventDto annotationEventDto ->
                         protocolLine("8", java.util.List.of(buildAnnotationPayload(annotationEventDto)));
                 case UsageEventDto usageEventDto ->
@@ -68,6 +63,16 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
                     java.util.Map.of("eventType", event.getEventType()),
                     exception);
         }
+    }
+
+    private Map<String, Object> buildProgressPayload(ProgressEventDto event) {
+        Map<String, Object> progress = new LinkedHashMap<>();
+        progress.put("type", "progress");
+        progress.put("label", event.getStage());
+        progress.put("status", defaultProgressStatus(event.getStatus()));
+        progress.put("order", defaultNumber(event.getOrder()));
+        progress.put("message", event.getMessage());
+        return progress;
     }
 
     private Map<String, Object> buildAnnotationPayload(AnnotationEventDto event) {

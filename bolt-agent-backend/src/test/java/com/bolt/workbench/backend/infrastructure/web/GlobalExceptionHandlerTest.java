@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.web.server.UnsupportedMediaTypeStatusException;
 
 class GlobalExceptionHandlerTest {
 
@@ -44,6 +45,26 @@ class GlobalExceptionHandlerTest {
         assertEquals(false, response.getBody().getIsRetryable());
         assertEquals("unknown", response.getBody().getProvider());
         assertEquals(true, response.getBody().isError());
+    }
+
+    @Test
+    void shouldMapUnsupportedMediaTypeTo415() {
+        GlobalExceptionHandler handler = new GlobalExceptionHandler();
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.post("/api/llmcall").build());
+        new TraceContext("trace-media", "request-media").writeTo(exchange);
+
+        var response = handler.handleUnsupportedMediaType(
+                new UnsupportedMediaTypeStatusException("Content type is not supported"),
+                exchange);
+
+        assertEquals(HttpStatus.UNSUPPORTED_MEDIA_TYPE, response.getStatusCode());
+        assertEquals(ErrorCodes.UNSUPPORTED_MEDIA_TYPE, response.getBody().getCode());
+        assertEquals("Unsupported media type. Please use Content-Type: application/json.", response.getBody().getMessage());
+        assertEquals(415, response.getBody().getStatusCode());
+        assertEquals(false, response.getBody().getIsRetryable());
+        assertEquals("UnsupportedMediaTypeStatusException", response.getBody().getDetails().get("exception"));
+        assertEquals("application/json", response.getBody().getDetails().get("expectedContentType"));
+        assertEquals("trace-media", response.getBody().getTraceId());
     }
 
     @Test

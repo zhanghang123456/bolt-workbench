@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class LangChain4jMessageMapperTest {
 
@@ -87,4 +88,15 @@ class LangChain4jMessageMapperTest {
         assertEquals(0D, request.temperature());
         assertEquals(512, request.parameters().maxOutputTokens());
     }
+    @Test
+    void shouldThrowBeforeLangChain4jWhenMessageContentIsBlank() {
+        LlmPrompt prompt = new LlmPrompt(null, List.of(new LlmPromptMessage(LlmPromptRole.USER, " ")));
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> mapper.toRequest(prompt, null, new ModelSelection("OpenAI", "gpt-4o")));
+
+        assertEquals("LLM prompt message content must not be empty", exception.getMessage());
+    }
+
 }

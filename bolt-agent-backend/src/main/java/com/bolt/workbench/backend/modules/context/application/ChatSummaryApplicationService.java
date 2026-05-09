@@ -13,6 +13,7 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -26,6 +27,7 @@ public class ChatSummaryApplicationService {
     private final LlmChatSummaryGenerator llmChatSummaryGenerator;
     private final LowRiskPromptAdapter lowRiskPromptAdapter;
 
+    @Autowired
     public ChatSummaryApplicationService(
             LegacyContextAnnotationParser legacyContextAnnotationParser,
             PromptTemplateApplicationService promptTemplateApplicationService,

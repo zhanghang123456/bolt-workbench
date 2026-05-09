@@ -64,7 +64,7 @@ class LlmExceptionMapperTest {
                 null);
 
         assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, mapping.getStatus());
-        assertEquals("An unexpected error occurred", mapping.getMessage());
+        assertEquals("boom", mapping.getMessage());
         assertTrue(mapping.getBody().isRetryable());
         assertEquals("unknown", mapping.getBody().getProvider());
     }

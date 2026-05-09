@@ -19,6 +19,9 @@ public class LlmPrompt {
      * 为当前阶段同步调用提供最小 prompt 结构，统一封装单条用户消息。
      */
     public static LlmPrompt singleUserMessage(String system, String message) {
+        if (message == null || message.isBlank()) {
+            throw new IllegalArgumentException("LLM prompt message content must not be empty");
+        }
         List<LlmPromptMessage> promptMessages = new ArrayList<>();
         promptMessages.add(new LlmPromptMessage(LlmPromptRole.USER, message));
         return new LlmPrompt(system, promptMessages);

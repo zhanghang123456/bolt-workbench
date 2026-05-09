@@ -1,5 +1,7 @@
 package com.bolt.workbench.backend.modules.model.infrastructure.langchain4j;
 
+import com.bolt.workbench.backend.common.constants.ErrorCodes;
+import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderCredentialContext;
 import com.bolt.workbench.backend.modules.model.infrastructure.provider.LocalRuntimeUrlResolver;
@@ -17,6 +19,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProviderModelFactoryRouterTest {
@@ -76,6 +79,28 @@ class ProviderModelFactoryRouterTest {
         assertEquals("http://host.docker.internal:11434", readNestedString(ollamaModel, "client", "baseUrl"));
         assertEquals("http://host.docker.internal:1234/v1", readNestedString(lmStudioModel, "client", "baseUrl"));
         assertEquals("https://compatible.example.com/v1", readNestedString(streamingModel, "client", "baseUrl"));
+    }
+
+    @Test
+    void shouldRejectNullSelectionWithBizException() {
+        ProviderModelFactoryRouter router = new ProviderModelFactoryRouter(new LocalRuntimeUrlResolver(new MockEnvironment()));
+
+        BizException exception = assertThrows(BizException.class, () -> router.createChatModel(null, null));
+
+        assertEquals(ErrorCodes.INVALID_REQUEST, exception.getCode());
+        assertEquals("model selection is required", exception.getMessage());
+    }
+
+    @Test
+    void shouldRejectMissingApiKeyWithoutMapOfNpe() {
+        ProviderModelFactoryRouter router = new ProviderModelFactoryRouter(new LocalRuntimeUrlResolver(new MockEnvironment()));
+
+        BizException exception = assertThrows(BizException.class,
+                () -> router.createChatModel(new ModelSelection("OpenAI", "gpt-4o"), null));
+
+        assertEquals(ErrorCodes.CREDENTIAL_NOT_FOUND, exception.getCode());
+        assertEquals("Missing api key", exception.getMessage());
+        assertEquals("OpenAI", exception.getDetails().get("provider"));
     }
 
     private String readNestedString(Object target, String firstField, String secondField) throws Exception {

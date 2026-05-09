@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.model.infrastructure.persistence.entity;
 
+import com.bolt.workbench.backend.infrastructure.persistence.json.PostgresJsonbStringTypeHandler;
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Id;
 import com.mybatisflex.annotation.KeyType;
@@ -19,7 +20,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Table("agent_provider_config")
 public class AgentProviderConfigPo {
-    @Id(keyType = KeyType.Auto)
+    @Id(keyType = KeyType.None)
     private Long id;
     private String provider;
     @Column("base_url")
@@ -30,7 +31,7 @@ public class AgentProviderConfigPo {
     private OffsetDateTime createdAt;
     @Column("updated_at")
     private OffsetDateTime updatedAt;
-    @Column("metadata_json")
+    @Column(value = "metadata_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String metadataJson;
 }
 

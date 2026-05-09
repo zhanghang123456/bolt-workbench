@@ -30,6 +30,7 @@ public class ProviderModelFactoryRouter {
     }
 
     public ChatModel createChatModel(ModelSelection selection, ProviderCredentialContext context) {
+        requireSelection(selection);
         String providerName = canonicalProvider(selection, context);
         return switch (providerName) {
             case "OpenAI" -> buildOpenAiChat(selection, context);
@@ -44,6 +45,7 @@ public class ProviderModelFactoryRouter {
     }
 
     public StreamingChatModel createStreamingChatModel(ModelSelection selection, ProviderCredentialContext context) {
+        requireSelection(selection);
         String providerName = canonicalProvider(selection, context);
         return switch (providerName) {
             case "OpenAI" -> buildOpenAiStreaming(selection, context);
@@ -61,7 +63,7 @@ public class ProviderModelFactoryRouter {
         OpenAiChatModel.OpenAiChatModelBuilder builder = OpenAiChatModel.builder()
                 .modelName(selection.getModel())
                 .apiKey(requireApiKey(context, selection.getProvider()));
-        String baseUrl = normalizeBaseUrl(context.getBaseUrl());
+        String baseUrl = normalizeBaseUrl(context == null ? null : context.getBaseUrl());
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
         }
@@ -72,7 +74,7 @@ public class ProviderModelFactoryRouter {
         OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder builder = OpenAiStreamingChatModel.builder()
                 .modelName(selection.getModel())
                 .apiKey(requireApiKey(context, selection.getProvider()));
-        String baseUrl = normalizeBaseUrl(context.getBaseUrl());
+        String baseUrl = normalizeBaseUrl(context == null ? null : context.getBaseUrl());
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
         }
@@ -85,7 +87,7 @@ public class ProviderModelFactoryRouter {
                 .apiKey(requireApiKey(context, selection.getProvider()))
                 .version("2023-06-01")
                 .beta("output-128k-2025-02-19");
-        String baseUrl = normalizeBaseUrl(context.getBaseUrl());
+        String baseUrl = normalizeBaseUrl(context == null ? null : context.getBaseUrl());
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
         }
@@ -98,7 +100,7 @@ public class ProviderModelFactoryRouter {
                 .apiKey(requireApiKey(context, selection.getProvider()))
                 .version("2023-06-01")
                 .beta("output-128k-2025-02-19");
-        String baseUrl = normalizeBaseUrl(context.getBaseUrl());
+        String baseUrl = normalizeBaseUrl(context == null ? null : context.getBaseUrl());
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
         }
@@ -109,7 +111,7 @@ public class ProviderModelFactoryRouter {
         GoogleAiGeminiChatModel.GoogleAiGeminiChatModelBuilder builder = GoogleAiGeminiChatModel.builder()
                 .modelName(selection.getModel())
                 .apiKey(requireApiKey(context, selection.getProvider()));
-        String baseUrl = normalizeBaseUrl(context.getBaseUrl());
+        String baseUrl = normalizeBaseUrl(context == null ? null : context.getBaseUrl());
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
         }
@@ -121,7 +123,7 @@ public class ProviderModelFactoryRouter {
                 .builder()
                 .modelName(selection.getModel())
                 .apiKey(requireApiKey(context, selection.getProvider()));
-        String baseUrl = normalizeBaseUrl(context.getBaseUrl());
+        String baseUrl = normalizeBaseUrl(context == null ? null : context.getBaseUrl());
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
         }
@@ -206,7 +208,7 @@ public class ProviderModelFactoryRouter {
 
     private String requireApiKey(ProviderCredentialContext context, String provider) {
         if (context == null || context.getApiKey() == null || context.getApiKey().isBlank()) {
-            throw new BizException(ErrorCodes.CREDENTIAL_NOT_FOUND, "Missing api key", Map.of("provider", provider));
+            throw new BizException(ErrorCodes.CREDENTIAL_NOT_FOUND, "Missing api key", details("provider", provider));
         }
         return context.getApiKey();
     }
@@ -217,7 +219,7 @@ public class ProviderModelFactoryRouter {
             baseUrl = fallback;
         }
         if (baseUrl == null || baseUrl.isBlank()) {
-            throw new BizException(ErrorCodes.CREDENTIAL_NOT_FOUND, "Missing baseUrl", Map.of("provider", context == null ? null : context.getProviderName()));
+            throw new BizException(ErrorCodes.CREDENTIAL_NOT_FOUND, "Missing baseUrl", details("provider", context == null ? null : context.getProviderName()));
         }
         return localRuntime ? localRuntimeUrlResolver.resolve(baseUrl) : baseUrl;
     }
@@ -230,9 +232,25 @@ public class ProviderModelFactoryRouter {
     }
 
     private String appendSuffix(String baseUrl, String suffix) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            throw new BizException(ErrorCodes.CREDENTIAL_NOT_FOUND, "Missing baseUrl");
+        }
         if (baseUrl.endsWith(suffix)) {
             return baseUrl;
         }
         return baseUrl + suffix;
+    }
+
+    private void requireSelection(ModelSelection selection) {
+        if (selection == null) {
+            throw new BizException(ErrorCodes.INVALID_REQUEST, "model selection is required");
+        }
+        if (selection.getModel() == null || selection.getModel().isBlank()) {
+            throw new BizException(ErrorCodes.INVALID_REQUEST, "model is required");
+        }
+    }
+
+    private Map<String, Object> details(String key, Object value) {
+        return value == null ? Map.of() : Map.of(key, value);
     }
 }

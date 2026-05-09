@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.context.infrastructure.persistence.entity;
 
+import com.bolt.workbench.backend.infrastructure.persistence.json.PostgresJsonbStringTypeHandler;
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Id;
 import com.mybatisflex.annotation.KeyType;
@@ -19,7 +20,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Table("agent_context_selected_file")
 public class AgentContextSelectedFilePo {
-    @Id(keyType = KeyType.Auto)
+    @Id(keyType = KeyType.None)
     private Long id;
     @Column("snapshot_id")
     private Long snapshotId;
@@ -50,7 +51,7 @@ public class AgentContextSelectedFilePo {
     private Integer estimatedTokens;
     @Column("content_hash")
     private String contentHash;
-    @Column("metadata_json")
+    @Column(value = "metadata_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String metadataJson;
     @Column("created_at")
     private OffsetDateTime createdAt;

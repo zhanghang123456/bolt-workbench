@@ -19,7 +19,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Table("agent_prompt_binding")
 public class PromptBindingPo {
-    @Id(keyType = KeyType.Auto)
+    @Id(keyType = KeyType.None)
     private Long id;
     @Column("template_id")
     private Long templateId;

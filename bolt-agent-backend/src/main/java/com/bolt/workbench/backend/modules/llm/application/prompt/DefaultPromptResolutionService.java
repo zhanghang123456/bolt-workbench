@@ -87,6 +87,7 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
                         || (promptProperties.getResolution().isAllowDraft()
                         && version.getStatus() == PromptVersionStatus.DRAFT
                         && !"prod".equalsIgnoreCase(promptProperties.getResolution().getEnvironment())))
+                .filter(version -> StringUtils.hasText(version.getContent()))
                 .toList();
         Map<String, PromptTemplateVersion> versionsById = versions.stream()
                 .filter(version -> StringUtils.hasText(version.getId()))

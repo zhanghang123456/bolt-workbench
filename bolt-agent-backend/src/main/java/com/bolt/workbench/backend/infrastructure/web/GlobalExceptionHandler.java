@@ -9,14 +9,16 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpMediaTypeNotSupportedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
-import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.bind.support.WebExchangeBindException;
+import org.springframework.web.server.ServerWebExchange;
+import org.springframework.web.server.UnsupportedMediaTypeStatusException;
 
 @Order(-1)
 @RestControllerAdvice
@@ -80,6 +82,24 @@ public class GlobalExceptionHandler {
                         "Request validation failed",
                         resolveTraceId(exchange),
                         details));
+    }
+
+    @ExceptionHandler({UnsupportedMediaTypeStatusException.class, HttpMediaTypeNotSupportedException.class})
+    public ResponseEntity<ApiErrorDto> handleUnsupportedMediaType(Exception exception, ServerWebExchange exchange) {
+        // 请求媒体类型不匹配属于客户端契约错误，明确返回 415，避免被兜底异常误包装成 500。
+        HttpStatus status = HttpStatus.UNSUPPORTED_MEDIA_TYPE;
+        return ResponseEntity.status(status)
+                .body(new ApiErrorDto(
+                        ErrorCodes.UNSUPPORTED_MEDIA_TYPE,
+                        "Unsupported media type. Please use Content-Type: application/json.",
+                        resolveTraceId(exchange),
+                        Map.of(
+                                "exception", exception.getClass().getSimpleName(),
+                                "expectedContentType", "application/json"),
+                        true,
+                        status.value(),
+                        false,
+                        "unknown"));
     }
 
     @ExceptionHandler(Exception.class)

@@ -1,7 +1,19 @@
 package com.bolt.workbench.backend.modules.llm.api;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.springframework.core.io.buffer.DataBuffer;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.server.reactive.ServerHttpResponse;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ServerWebExchange;
+
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.infrastructure.web.RequestContextExtractor;
 import com.bolt.workbench.backend.modules.llm.api.dto.EnhancePromptRequestDto;
@@ -14,23 +26,13 @@ import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationServ
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
 import com.bolt.workbench.backend.modules.llm.application.PromptEnhancementCommand;
 import com.bolt.workbench.backend.modules.llm.infrastructure.stream.PlainTextTokenStreamWriter;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.core.io.buffer.DataBuffer;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.server.reactive.ServerHttpResponse;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
-
-import java.nio.charset.StandardCharsets;
-import java.util.LinkedHashMap;
-import java.util.Map;
 
 /**
  * 兼容 legacy /api/llmcall 与 /api/enhancer，分别保留 JSON 与 raw text stream 契约。
@@ -123,8 +125,6 @@ public class LlmUtilityController {
                 request == null || request.getProvider() == null ? null : request.getProvider().getName());
         if (errorMapping.getStatus().is5xxServerError()) {
             log.error("Enhancer preflight failed", throwable);
-            return writeEnhancerEmptyResponse(response, errorMapping.getStatus());
-        }
         return writeTextResponse(response, errorMapping.getStatus(), errorMapping.getMessage());
     }
 

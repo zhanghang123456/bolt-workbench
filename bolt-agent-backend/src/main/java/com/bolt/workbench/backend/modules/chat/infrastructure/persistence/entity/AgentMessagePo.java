@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.infrastructure.persistence.entity;
 
+import com.bolt.workbench.backend.infrastructure.persistence.json.PostgresJsonbStringTypeHandler;
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Id;
 import com.mybatisflex.annotation.KeyType;
@@ -19,7 +20,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Table("agent_message")
 public class AgentMessagePo {
-    @Id(keyType = KeyType.Auto)
+    @Id(keyType = KeyType.None)
     private Long id;
     @Column("conversation_id")
     private Long conversationId;
@@ -28,7 +29,7 @@ public class AgentMessagePo {
     private String role;
     @Column("content_text")
     private String contentText;
-    @Column("content_json")
+    @Column(value = "content_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String contentJson;
     private String provider;
     private String model;
@@ -36,7 +37,7 @@ public class AgentMessagePo {
     private Long sequenceNo;
     @Column("created_at")
     private OffsetDateTime createdAt;
-    @Column("metadata_json")
+    @Column(value = "metadata_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String metadataJson;
 }
 

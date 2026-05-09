@@ -12,8 +12,12 @@ import org.apache.ibatis.type.BaseTypeHandler;
 import org.apache.ibatis.type.JdbcType;
 
 /**
- * 提供通用 JSONB 映射能力，供 MyBatis 场景按需复用。
+ * 面向 Map/JsonNode 等 Java 对象字段的 Jackson JSON 映射器。
+ * <p>当前持久化对象中的 JSONB 字段采用“预序列化 String + {@link PostgresJsonbStringTypeHandler}”模式，
+ * 不应把该处理器挂到 String 类型 JSON 字段上，否则会把 JSON 字符串再次序列化成 JSON string。
+ * 仅当 PO 字段重构为 Map、JsonNode 或其他 Java 对象时再启用。
  */
+@Deprecated(forRemoval = false)
 @RequiredArgsConstructor
 public class JacksonJsonTypeHandler extends BaseTypeHandler<Object> {
 

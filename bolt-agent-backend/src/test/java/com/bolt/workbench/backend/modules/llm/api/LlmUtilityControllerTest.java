@@ -292,6 +292,40 @@ class LlmUtilityControllerTest {
     }
 
     /**
+     * 验证流开始前的 5xx enhancer 错误也返回可读文本，避免前端只能看到空 body。
+     */
+    @Test
+    void shouldReturnPlainTextWhenEnhancerPreflightFailsWithInternalError() {
+        LlmCallApplicationService service = Mockito.mock(LlmCallApplicationService.class);
+        EnhancePromptApplicationService enhanceService = Mockito.mock(EnhancePromptApplicationService.class);
+        Mockito.when(enhanceService.enhance(any()))
+                .thenThrow(new IllegalStateException("provider returned no stream"));
+
+        WebTestClient client = client(service, enhanceService, passthroughExtractor());
+
+        String body = client.post()
+                .uri("/api/enhancer")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {
+                          "message": "build a todo app",
+                          "model": "gpt-4o",
+                          "provider": { "name": "OpenAI" }
+                        }
+                        """)
+                .exchange()
+                .expectStatus().is5xxServerError()
+                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_PLAIN)
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertEquals("provider returned no stream", body);
+        assertFalse(body.contains("data:"));
+        assertFalse(body.contains("{\"error\":"));
+    }
+
+    /**
      * 验证流开始后的异常只截断输出，不会把错误包装写入 body。
      */
     @Test

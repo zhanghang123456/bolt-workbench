@@ -60,7 +60,14 @@ public class LowRiskPromptAdapter {
     }
 
     private RenderedPrompt fallback(Supplier<String> fallbackSupplier, PromptResolutionSource source) {
-        return new RenderedPrompt(fallbackSupplier.get(), source, null);
+        if (fallbackSupplier == null) {
+            throw new IllegalStateException("Prompt fallback supplier must not be null");
+        }
+        String fallbackContent = fallbackSupplier.get();
+        if (fallbackContent == null || fallbackContent.isBlank()) {
+            throw new IllegalStateException("Prompt fallback content must not be empty");
+        }
+        return new RenderedPrompt(fallbackContent, source, null);
     }
 
     private PromptRenderContext enrichContext(PromptRenderContext context, Map<String, Object> variables) {

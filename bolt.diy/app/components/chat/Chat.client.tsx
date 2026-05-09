@@ -413,10 +413,14 @@ export const ChatImpl = memo(
         setFakeLoading(true);
 
         if (autoSelectTemplate) {
+          const storedApiKeys = Cookies.get('apiKeys');
+          const latestApiKeys = storedApiKeys ? { ...apiKeys, ...JSON.parse(storedApiKeys) } : apiKeys;
+
           const { template, title } = await selectStarterTemplate({
             message: finalMessageContent,
             model,
             provider,
+            apiKeys: latestApiKeys,
           });
 
           if (template !== 'blank') {
@@ -646,7 +650,10 @@ export const ChatImpl = memo(
           };
         })}
         enhancePrompt={() => {
-          enhancePrompt(
+          const storedApiKeys = Cookies.get('apiKeys');
+          const latestApiKeys = storedApiKeys ? { ...apiKeys, ...JSON.parse(storedApiKeys) } : apiKeys;
+
+          return enhancePrompt(
             input,
             (input) => {
               setInput(input);
@@ -654,7 +661,7 @@ export const ChatImpl = memo(
             },
             model,
             provider,
-            apiKeys,
+            latestApiKeys,
           );
         }}
         uploadedFiles={uploadedFiles}

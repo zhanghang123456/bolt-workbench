@@ -22,6 +22,9 @@ public class PromptTemplateRenderer {
         if (template == null) {
             throw new IllegalArgumentException("Prompt template must not be null");
         }
+        if (template.getContent() == null || template.getContent().isBlank()) {
+            throw new IllegalArgumentException("Prompt template content must not be empty");
+        }
         if (variables == null) {
             throw new IllegalArgumentException("Prompt template variables must not be null");
         }

@@ -58,6 +58,17 @@ class PromptTemplateRendererTest {
     }
 
     @Test
+    void shouldThrowWhenTemplateContentIsEmpty() {
+        PromptTemplate template = new PromptTemplate(PromptTemplates.ENHANCER_USER_ID, null, " ");
+
+        IllegalArgumentException exception = assertThrows(
+                IllegalArgumentException.class,
+                () -> renderer.render(template, Map.of()));
+
+        assertEquals("Prompt template content must not be empty", exception.getMessage());
+    }
+
+    @Test
     void shouldRenderContextFileSelectionTemplateWithRequiredVariables() {
         PromptTemplate template = PromptTemplates.builtIns().stream()
                 .filter(item -> item.getId().equals(ContextPromptTemplateIds.FILE_SELECTION))

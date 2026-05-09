@@ -9,9 +9,11 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptTemplates;
+import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import java.util.Map;
 import lombok.Builder;
 import lombok.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 
@@ -26,6 +28,7 @@ public class EnhancePromptApplicationService {
     private final LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor;
     private final LowRiskPromptAdapter lowRiskPromptAdapter;
 
+    @Autowired
     public EnhancePromptApplicationService(
             LlmCallApplicationService llmCallApplicationService,
             PromptTemplateApplicationService promptTemplateApplicationService,
@@ -68,11 +71,18 @@ public class EnhancePromptApplicationService {
                 true);
         LlmExecutionOptions options = llmCallApplicationService.resolveFinalOptions(bridge.getModelInfo(), safeCommand.getOptions(), true);
         String systemPrompt = promptTemplateApplicationService.render(PromptTemplates.ENHANCER_SYSTEM_ID, Map.of());
+        requirePromptText(systemPrompt, "systemPrompt");
+        ModelSelection bridgeSelection = bridge.getModelSelection();
+        if (bridgeSelection == null || bridgeSelection.getModel() == null || bridgeSelection.getModel().isBlank()
+                || bridgeSelection.getProvider() == null || bridgeSelection.getProvider().isBlank()) {
+            throw new BizException(ErrorCodes.INVALID_REQUEST, "resolved model selection is required");
+        }
         Map<String, Object> variables = Map.of(
-                "model", bridge.getModelSelection().getModel(),
-                "provider", bridge.getModelSelection().getProvider(),
+                "model", bridgeSelection.getModel(),
+                "provider", bridgeSelection.getProvider(),
                 "message", safeCommand.getOriginalPrompt());
         String userPrompt = renderEnhancerPrompt(safeCommand, bridge, variables);
+        requirePromptText(userPrompt, "userPrompt");
         LlmCallApplicationService.PreparedExecution preparedExecution = LlmCallApplicationService.PreparedExecution.builder()
                 .prompt(LlmPrompt.singleUserMessage(systemPrompt, userPrompt))
                 .options(options)
@@ -125,6 +135,12 @@ public class EnhancePromptApplicationService {
             throw new BizException(ErrorCodes.INVALID_REQUEST, "command is required");
         }
         return command;
+    }
+
+    private void requirePromptText(String prompt, String fieldName) {
+        if (prompt == null || prompt.isBlank()) {
+            throw new BizException(ErrorCodes.INVALID_REQUEST, fieldName + " must not be empty");
+        }
     }
 
     @Value

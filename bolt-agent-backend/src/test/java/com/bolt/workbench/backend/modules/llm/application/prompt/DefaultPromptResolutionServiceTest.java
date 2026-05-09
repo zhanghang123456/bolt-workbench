@@ -166,6 +166,19 @@ class DefaultPromptResolutionServiceTest {
     }
 
     @Test
+    void shouldFallbackToInMemoryWhenDatabaseVersionContentIsNull() {
+        seedVersion("v1", 1, null);
+        bindings.items.add(binding("v1").build());
+        memoryTemplates.present = true;
+        memoryTemplates.template = new PromptTemplate(TEMPLATE_KEY, PromptTemplateType.PROMPT_ENHANCER, "memory-content", "in-memory-current");
+
+        PromptResolutionResult result = service.resolve(command().build());
+
+        assertThat(result.source()).isEqualTo(PromptResolutionSource.IN_MEMORY_FALLBACK);
+        assertThat(result.template().getContent()).isEqualTo("memory-content");
+    }
+
+    @Test
     void shouldFallbackToEmergencyDefaultWhenDatabaseAndMemoryMiss() {
         dbTemplates.present = false;
         memoryTemplates.present = false;

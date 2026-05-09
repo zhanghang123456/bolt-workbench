@@ -42,8 +42,11 @@ public class CompositePromptTemplateRepository implements PromptTemplateReposito
     public Optional<PromptTemplate> findById(PromptTemplateId id) {
         try {
             Optional<PromptTemplate> fromDb = dbRepository.findById(id);
-            if (fromDb.isPresent()) {
+            if (fromDb.isPresent() && hasContent(fromDb.get())) {
                 return fromDb;
+            }
+            if (fromDb.isPresent()) {
+                log.warn("Prompt template id={} from database has empty content; falling back to in-memory", id.value());
             }
             return fallbackToMemoryThenEmergency(id);
         } catch (RuntimeException ex) {
@@ -85,6 +88,10 @@ public class CompositePromptTemplateRepository implements PromptTemplateReposito
         }
         log.warn("Prompt template lookup falls back to emergency default for id={}", id.value());
         return emergencyRepository.findById(id);
+    }
+
+    private boolean hasContent(PromptTemplate template) {
+        return template != null && template.getContent() != null && !template.getContent().isBlank();
     }
 
     private static Optional<PromptTemplate> emergencyDefault(PromptTemplateId id) {

@@ -5,6 +5,7 @@ import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.contract.serializer.StreamEventSerializer;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import java.nio.charset.StandardCharsets;
 import org.reactivestreams.Publisher;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
@@ -17,6 +18,7 @@ import reactor.core.publisher.Mono;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class SseResponseWriter {
 
     public static final String DATA_STREAM_HEADER = "x-vercel-ai-data-stream";
@@ -36,6 +38,7 @@ public class SseResponseWriter {
                     if (exception instanceof BizException) {
                         return exception;
                     }
+                    log.warn("SSE response stream failed before write completion: {}", exception.toString(), exception);
                     return new BizException(ErrorCodes.STREAM_WRITE_ERROR, "Failed to write SSE response", exception);
                 });
 

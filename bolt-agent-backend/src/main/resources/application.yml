@@ -1,4 +1,6 @@
 spring:
+  profiles:
+    active: local
   application:
     name: bolt-agent-backend
   flyway:
@@ -33,7 +35,7 @@ bolt:
     fake-stream:
       # 阶段 2 切换期：先开 fake 流验证 前端→Remix proxy→Java→SSE→useChat 管道
       # 管道验证通过后改为 false 切到真实 ChatApplicationService 链路
-      enabled: true
+      enabled: false
     run-state:
       mode: memory
       cancellation-poll-interval: 300ms

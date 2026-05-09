@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.llm.infrastructure.persistence.prompt.entity;
 
+import com.bolt.workbench.backend.infrastructure.persistence.json.PostgresJsonbStringTypeHandler;
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Id;
 import com.mybatisflex.annotation.KeyType;
@@ -19,7 +20,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Table("agent_prompt_render_snapshot")
 public class PromptRenderSnapshotPo {
-    @Id(keyType = KeyType.Auto)
+    @Id(keyType = KeyType.None)
     private Long id;
     @Column("run_id")
     private String runId;
@@ -45,9 +46,9 @@ public class PromptRenderSnapshotPo {
     private String contentHash;
     @Column("rendered_content_hash")
     private String renderedContentHash;
-    @Column("variables_json")
+    @Column(value = "variables_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String variablesJson;
-    @Column("metadata_json")
+    @Column(value = "metadata_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String metadataJson;
     @Column("rendered_content")
     private String renderedContent;

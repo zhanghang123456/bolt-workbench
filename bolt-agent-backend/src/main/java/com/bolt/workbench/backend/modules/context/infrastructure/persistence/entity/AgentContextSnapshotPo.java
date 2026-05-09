@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.context.infrastructure.persistence.entity;
 
+import com.bolt.workbench.backend.infrastructure.persistence.json.PostgresJsonbStringTypeHandler;
 import com.mybatisflex.annotation.Column;
 import com.mybatisflex.annotation.Id;
 import com.mybatisflex.annotation.KeyType;
@@ -19,7 +20,7 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 @Table("agent_context_snapshot")
 public class AgentContextSnapshotPo {
-    @Id(keyType = KeyType.Auto)
+    @Id(keyType = KeyType.None)
     private Long id;
     @Column("run_id")
     private Long runId;
@@ -94,11 +95,11 @@ public class AgentContextSnapshotPo {
     private Long renderLatencyMs;
     @Column("total_latency_ms")
     private Long totalLatencyMs;
-    @Column("trace_json")
+    @Column(value = "trace_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String traceJson;
-    @Column("usage_json")
+    @Column(value = "usage_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String usageJson;
-    @Column("metadata_json")
+    @Column(value = "metadata_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String metadataJson;
     @Column("created_at")
     private OffsetDateTime createdAt;

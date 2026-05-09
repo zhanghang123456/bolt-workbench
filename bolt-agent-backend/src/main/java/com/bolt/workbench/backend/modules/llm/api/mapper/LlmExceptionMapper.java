@@ -79,7 +79,7 @@ public class LlmExceptionMapper {
         if (isUnavailableError(rawMessage, throwable)) {
             return new ErrorDescriptor(HttpStatus.BAD_GATEWAY, defaultMessage(rawMessage), true, provider);
         }
-        return new ErrorDescriptor(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected error occurred", true, provider);
+        return new ErrorDescriptor(HttpStatus.INTERNAL_SERVER_ERROR, defaultMessage(rawMessage), true, provider);
     }
 
     private ErrorDescriptor describeBizException(BizException exception, String provider) {

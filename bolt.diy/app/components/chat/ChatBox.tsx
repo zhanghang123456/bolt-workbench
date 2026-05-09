@@ -55,7 +55,7 @@ interface ChatBoxProps {
   handleInputChange?: ((event: React.ChangeEvent<HTMLTextAreaElement>) => void) | undefined;
   handleStop?: (() => void) | undefined;
   enhancingPrompt?: boolean | undefined;
-  enhancePrompt?: (() => void) | undefined;
+  enhancePrompt?: (() => void | Promise<void>) | undefined;
   onWebSearchResult?: (result: string) => void;
   chatMode?: 'discuss' | 'build';
   setChatMode?: (mode: 'discuss' | 'build') => void;
@@ -272,9 +272,17 @@ export const ChatBox: React.FC<ChatBoxProps> = (props) => {
               title="Enhance prompt"
               disabled={props.input.length === 0 || props.enhancingPrompt}
               className={classNames('transition-all', props.enhancingPrompt ? 'opacity-100' : '')}
-              onClick={() => {
-                props.enhancePrompt?.();
-                toast.success('Prompt enhanced!');
+              onClick={async (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+
+                try {
+                  await props.enhancePrompt?.();
+                  toast.success('Prompt enhanced!');
+                } catch (error) {
+                  console.error('Prompt enhancement failed', error);
+                  toast.error('Prompt enhancement failed');
+                }
               }}
             >
               {props.enhancingPrompt ? (

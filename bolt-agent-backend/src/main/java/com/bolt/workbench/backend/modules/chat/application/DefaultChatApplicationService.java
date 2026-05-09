@@ -162,6 +162,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             return fakeChatStreamFactory.create(command);
         }
         return Mono.fromCallable(() -> chatPersistenceOrchestrator.begin(command))
+                .doOnError(error -> log.warn("Chat persistence begin failed before stream events: {}", error.toString(), error))
                 .defaultIfEmpty(ChatPersistenceSession.builder().build())
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(session -> createRealStream(command, session));

@@ -40,6 +40,19 @@ class CompositePromptTemplateRepositoryTest {
     }
 
     @Test
+    void shouldFallbackToMemoryWhenDbTemplateContentIsNull() {
+        PromptTemplate dbTemplate = new PromptTemplate(TEMPLATE_ID, PromptTemplateType.SYSTEM, null);
+        PromptTemplate memoryTemplate = new PromptTemplate(TEMPLATE_ID, PromptTemplateType.SYSTEM, "memory-content");
+        CompositePromptTemplateRepository repository = new CompositePromptTemplateRepository(
+                fixed(dbTemplate),
+                fixed(memoryTemplate));
+
+        PromptTemplate resolved = repository.getRequired(TEMPLATE_ID);
+
+        assertEquals("memory-content", resolved.getContent());
+    }
+
+    @Test
     void shouldFallbackToMemoryWhenDbLookupThrows() {
         PromptTemplate memoryTemplate = new PromptTemplate(TEMPLATE_ID, PromptTemplateType.SYSTEM, "memory-content");
         CompositePromptTemplateRepository repository = new CompositePromptTemplateRepository(
