@@ -53,6 +53,8 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
+import static com.bolt.workbench.backend.common.exception.BizGuards.details;
+
 /**
  * 为 `/api/chat` 提供最小可运行的流式实现，后续阶段再替换为完整编排链路。
  */
@@ -557,7 +559,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         events.add(chatStreamEventMapper.annotation(
                 traceId,
                 "chatSummary",
-                Map.of(
+                details(
                         "summary", annotation.getSummary(),
                         "chatId", annotation.getChatId())));
     }

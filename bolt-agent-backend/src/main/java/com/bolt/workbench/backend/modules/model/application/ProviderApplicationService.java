@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.Map;
 
+import static com.bolt.workbench.backend.common.exception.BizGuards.details;
+
 @Service
 @RequiredArgsConstructor
 public class ProviderApplicationService {
@@ -48,7 +50,7 @@ public class ProviderApplicationService {
                 .orElseThrow(() -> new BizException(
                         ErrorCodes.INVALID_PROVIDER,
                         "Provider not found",
-                        Map.of("provider", name)));
+                        details("provider", name)));
     }
 
     public ProviderCredentialContext resolveCredentialContext(

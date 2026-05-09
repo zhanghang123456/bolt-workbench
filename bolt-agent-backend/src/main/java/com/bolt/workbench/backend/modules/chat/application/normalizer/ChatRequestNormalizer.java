@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.normalizer;
 
+import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.ProviderConfigRefDto;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
@@ -66,7 +67,7 @@ public class ChatRequestNormalizer {
      */
     public ChatExecutionCommand normalize(LegacyChatRequestCompatibilityMapper.ChatRequestCompatibilityInput input) {
         if (input == null) {
-            throw new BizException("INVALID_REQUEST", "chat request is required");
+            throw new BizException(ErrorCodes.INVALID_REQUEST, "chat request is required");
         }
 
         WorkspaceFileMap workspaceFiles = workspaceFileMapMapper.map(input.request().getFiles());

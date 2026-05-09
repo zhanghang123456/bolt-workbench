@@ -1,7 +1,6 @@
 package com.bolt.workbench.backend.modules.context.infrastructure.llm;
 
-import com.bolt.workbench.backend.common.constants.ErrorCodes;
-import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.common.exception.InvalidRequestException;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -22,12 +21,12 @@ public class UpdateContextBufferResponseParser {
      */
     public ParsedUpdateContextBuffer parse(String responseText) {
         if (responseText == null || responseText.isBlank()) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "Invalid updateContextBuffer response");
+            throw new InvalidRequestException("Invalid updateContextBuffer response");
         }
 
         Matcher rootMatcher = ROOT_PATTERN.matcher(responseText);
         if (!rootMatcher.find()) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "Invalid updateContextBuffer response");
+            throw new InvalidRequestException("Invalid updateContextBuffer response");
         }
 
         String body = rootMatcher.group(1);

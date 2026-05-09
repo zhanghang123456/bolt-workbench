@@ -125,6 +125,7 @@ public class LlmUtilityController {
                 request == null || request.getProvider() == null ? null : request.getProvider().getName());
         if (errorMapping.getStatus().is5xxServerError()) {
             log.error("Enhancer preflight failed", throwable);
+        }
         return writeTextResponse(response, errorMapping.getStatus(), errorMapping.getMessage());
     }
 

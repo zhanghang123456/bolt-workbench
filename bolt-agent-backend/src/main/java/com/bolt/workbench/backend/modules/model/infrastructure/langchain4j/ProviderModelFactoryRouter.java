@@ -18,7 +18,9 @@ import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import org.springframework.stereotype.Component;
 
-import java.util.Map;
+import static com.bolt.workbench.backend.common.exception.BizGuards.details;
+import static com.bolt.workbench.backend.common.exception.BizGuards.requireNonNull;
+import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
 
 @Component
 public class ProviderModelFactoryRouter {
@@ -40,7 +42,7 @@ public class ProviderModelFactoryRouter {
             case "Ollama" -> buildOllamaChat(selection, context);
             case "LMStudio" -> buildLmStudioChat(selection, context);
             case "OpenAILike" -> buildOpenAiCompatibleChat(selection, context);
-            default -> throw new BizException(ErrorCodes.INVALID_PROVIDER, "Unsupported provider", Map.of("provider", providerName));
+            default -> throw new BizException(ErrorCodes.INVALID_PROVIDER, "Unsupported provider", details("provider", providerName));
         };
     }
 
@@ -55,7 +57,7 @@ public class ProviderModelFactoryRouter {
             case "Ollama" -> buildOllamaStreaming(selection, context);
             case "LMStudio" -> buildLmStudioStreaming(selection, context);
             case "OpenAILike" -> buildOpenAiCompatibleStreaming(selection, context);
-            default -> throw new BizException(ErrorCodes.INVALID_PROVIDER, "Unsupported provider", Map.of("provider", providerName));
+            default -> throw new BizException(ErrorCodes.INVALID_PROVIDER, "Unsupported provider", details("provider", providerName));
         };
     }
 
@@ -242,15 +244,7 @@ public class ProviderModelFactoryRouter {
     }
 
     private void requireSelection(ModelSelection selection) {
-        if (selection == null) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "model selection is required");
-        }
-        if (selection.getModel() == null || selection.getModel().isBlank()) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "model is required");
-        }
-    }
-
-    private Map<String, Object> details(String key, Object value) {
-        return value == null ? Map.of() : Map.of(key, value);
+        ModelSelection safeSelection = requireNonNull(selection, "model selection is required");
+        requireText(safeSelection.getModel(), "model is required");
     }
 }

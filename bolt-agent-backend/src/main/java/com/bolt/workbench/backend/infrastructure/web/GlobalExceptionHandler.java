@@ -9,7 +9,6 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 import org.springframework.core.annotation.Order;
-import org.springframework.http.HttpMediaTypeNotSupportedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.FieldError;
@@ -19,6 +18,8 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.bind.support.WebExchangeBindException;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.web.server.UnsupportedMediaTypeStatusException;
+
+import static com.bolt.workbench.backend.common.exception.BizGuards.details;
 
 @Order(-1)
 @RestControllerAdvice
@@ -71,7 +72,7 @@ public class GlobalExceptionHandler {
         Map<String, Object> details = Map.of(
                 "violations",
                 exception.getConstraintViolations().stream()
-                        .map(violation -> Map.of(
+                        .map(violation -> details(
                                 "path", violation.getPropertyPath().toString(),
                                 "message", violation.getMessage()))
                         .toList());
@@ -84,7 +85,7 @@ public class GlobalExceptionHandler {
                         details));
     }
 
-    @ExceptionHandler({UnsupportedMediaTypeStatusException.class, HttpMediaTypeNotSupportedException.class})
+    @ExceptionHandler(UnsupportedMediaTypeStatusException.class)
     public ResponseEntity<ApiErrorDto> handleUnsupportedMediaType(Exception exception, ServerWebExchange exchange) {
         // 请求媒体类型不匹配属于客户端契约错误，明确返回 415，避免被兜底异常误包装成 500。
         HttpStatus status = HttpStatus.UNSUPPORTED_MEDIA_TYPE;
@@ -93,7 +94,7 @@ public class GlobalExceptionHandler {
                         ErrorCodes.UNSUPPORTED_MEDIA_TYPE,
                         "Unsupported media type. Please use Content-Type: application/json.",
                         resolveTraceId(exchange),
-                        Map.of(
+                        details(
                                 "exception", exception.getClass().getSimpleName(),
                                 "expectedContentType", "application/json"),
                         true,
@@ -109,7 +110,7 @@ public class GlobalExceptionHandler {
                         ErrorCodes.INTERNAL_ERROR,
                         "Internal server error",
                         resolveTraceId(exchange),
-                        Map.of("exception", exception.getClass().getSimpleName())));
+                        details("exception", exception.getClass().getSimpleName())));
     }
 
     private boolean isCredentialError(BizException exception) {
@@ -124,7 +125,7 @@ public class GlobalExceptionHandler {
                 "fieldErrors",
                 ((fieldErrors instanceof java.util.Collection<FieldError> collection) ? collection : toList(fieldErrors))
                         .stream()
-                        .map(fieldError -> Map.of(
+                        .map(fieldError -> details(
                                 "field", fieldError.getField(),
                                 "message", fieldError.getDefaultMessage()))
                         .collect(Collectors.toList()));

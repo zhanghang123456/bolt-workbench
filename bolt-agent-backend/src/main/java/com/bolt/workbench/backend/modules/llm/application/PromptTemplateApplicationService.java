@@ -10,6 +10,9 @@ import org.springframework.stereotype.Service;
 
 import java.util.Map;
 
+import static com.bolt.workbench.backend.common.exception.BizGuards.details;
+import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
+
 /**
  * 统一提供 Prompt 模板查询与渲染，避免调用方散落拼接逻辑。
  */
@@ -36,9 +39,9 @@ public class PromptTemplateApplicationService {
     }
 
     public String renderEnhancerUserPrompt(String model, String provider, String message) {
-        return render(PromptTemplates.ENHANCER_USER_ID, Map.of(
-                "model", model,
-                "provider", provider,
-                "message", message));
+        return render(PromptTemplates.ENHANCER_USER_ID, details(
+                "model", requireText(model, "model is required"),
+                "provider", requireText(provider, "provider is required"),
+                "message", requireText(message, "message is required")));
     }
 }

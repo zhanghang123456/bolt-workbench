@@ -25,6 +25,8 @@ import org.springframework.stereotype.Component;
 
 import java.util.Map;
 
+import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
+
 @Component
 @RequiredArgsConstructor
 public class LlmApiMapper {
@@ -161,12 +163,7 @@ public class LlmApiMapper {
     }
 
     private String requireMessage(String message, String fieldName) {
-        if (!hasText(message)) {
-            throw new BizException(
-                    ErrorCodes.INVALID_REQUEST,
-                    fieldName + " is required");
-        }
-        return message;
+        return requireText(message, fieldName + " is required");
     }
 
     private LlmExecutionOptions toExecutionOptions(LlmRuntimeOptionsDto options, Boolean streamOutput) {

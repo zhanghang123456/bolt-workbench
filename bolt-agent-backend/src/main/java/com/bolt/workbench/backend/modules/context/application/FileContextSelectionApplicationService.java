@@ -2,6 +2,7 @@ package com.bolt.workbench.backend.modules.context.application;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.common.exception.InvalidRequestException;
 import com.bolt.workbench.backend.modules.context.domain.CodeContextBuffer;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessageRole;
@@ -183,7 +184,7 @@ public class FileContextSelectionApplicationService {
         List<WorkspaceFile> selectedFiles = resolveFiles(workspaceFileIndex, selectedRelativePaths);
         if (selectedFiles.isEmpty()) {
             if (contextProperties.isStrictFileSelection()) {
-                throw new BizException(ErrorCodes.INVALID_REQUEST, "Context file selection returned no valid files");
+                throw new InvalidRequestException("Context file selection returned no valid files");
             }
             return FileContextSelectionResult.builder()
                     .selectedFiles(List.of())
@@ -303,7 +304,7 @@ public class FileContextSelectionApplicationService {
      */
     private String extractLastUserMessage(List<ContextMessage> messages) {
         if (messages == null || messages.isEmpty()) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "No user message found");
+            throw new InvalidRequestException("No user message found");
         }
 
         for (int index = messages.size() - 1; index >= 0; index--) {
@@ -323,7 +324,7 @@ public class FileContextSelectionApplicationService {
                 return String.valueOf(content);
             }
         }
-        throw new BizException(ErrorCodes.INVALID_REQUEST, "No user message found");
+        throw new InvalidRequestException("No user message found");
     }
 
     private List<WorkspaceFile> resolveFiles(WorkspaceFileIndex workspaceFileIndex, List<String> relativePaths) {

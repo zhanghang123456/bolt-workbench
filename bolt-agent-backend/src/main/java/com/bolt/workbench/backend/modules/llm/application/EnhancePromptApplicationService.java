@@ -1,7 +1,5 @@
 package com.bolt.workbench.backend.modules.llm.application;
 
-import com.bolt.workbench.backend.common.constants.ErrorCodes;
-import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
@@ -16,6 +14,10 @@ import lombok.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+
+import static com.bolt.workbench.backend.common.exception.BizGuards.details;
+import static com.bolt.workbench.backend.common.exception.BizGuards.requireNonNull;
+import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
 
 /**
  * 负责把 enhancer 模板、桥接结果与流式 executor 串联成 raw token 流。
@@ -58,10 +60,8 @@ public class EnhancePromptApplicationService {
      * 先复用共享 bridge，再按 Prompt 模板渲染 enhancer system/user prompt。
      */
     public PreparedPromptEnhancement prepareEnhancement(PromptEnhancementCommand command) {
-        PromptEnhancementCommand safeCommand = requireCommand(command);
-        if (safeCommand.getOriginalPrompt() == null || safeCommand.getOriginalPrompt().isBlank()) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "originalPrompt is required");
-        }
+        PromptEnhancementCommand safeCommand = requireNonNull(command, "command is required");
+        String originalPrompt = requireText(safeCommand.getOriginalPrompt(), "originalPrompt is required");
         LlmCallApplicationService.ResolvedModelBridge bridge = llmCallApplicationService.resolveBridge(
                 safeCommand.getRequestContext(),
                 safeCommand.getModelSelection(),
@@ -70,19 +70,18 @@ public class EnhancePromptApplicationService {
                 safeCommand.getProviderConfig(),
                 true);
         LlmExecutionOptions options = llmCallApplicationService.resolveFinalOptions(bridge.getModelInfo(), safeCommand.getOptions(), true);
-        String systemPrompt = promptTemplateApplicationService.render(PromptTemplates.ENHANCER_SYSTEM_ID, Map.of());
-        requirePromptText(systemPrompt, "systemPrompt");
-        ModelSelection bridgeSelection = bridge.getModelSelection();
-        if (bridgeSelection == null || bridgeSelection.getModel() == null || bridgeSelection.getModel().isBlank()
-                || bridgeSelection.getProvider() == null || bridgeSelection.getProvider().isBlank()) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "resolved model selection is required");
-        }
-        Map<String, Object> variables = Map.of(
-                "model", bridgeSelection.getModel(),
-                "provider", bridgeSelection.getProvider(),
-                "message", safeCommand.getOriginalPrompt());
+        String systemPrompt = requireText(
+                promptTemplateApplicationService.render(PromptTemplates.ENHANCER_SYSTEM_ID, Map.of()),
+                "systemPrompt must not be empty");
+        ModelSelection bridgeSelection = requireNonNull(bridge.getModelSelection(), "resolved model selection is required");
+        String model = requireText(bridgeSelection.getModel(), "model is required");
+        String provider = requireText(bridgeSelection.getProvider(), "provider is required");
+        Map<String, Object> variables = details(
+                "model", model,
+                "provider", provider,
+                "message", originalPrompt);
         String userPrompt = renderEnhancerPrompt(safeCommand, bridge, variables);
-        requirePromptText(userPrompt, "userPrompt");
+        requireText(userPrompt, "userPrompt must not be empty");
         LlmCallApplicationService.PreparedExecution preparedExecution = LlmCallApplicationService.PreparedExecution.builder()
                 .prompt(LlmPrompt.singleUserMessage(systemPrompt, userPrompt))
                 .options(options)
@@ -90,7 +89,7 @@ public class EnhancePromptApplicationService {
                 .build();
 
         return PreparedPromptEnhancement.builder()
-                .originalPrompt(safeCommand.getOriginalPrompt())
+                .originalPrompt(originalPrompt)
                 .systemPrompt(systemPrompt)
                 .userPrompt(userPrompt)
                 .options(options)
@@ -125,22 +124,6 @@ public class EnhancePromptApplicationService {
 
     private String legacyEnhancerUserPrompt(Map<String, Object> variables) {
         return promptTemplateApplicationService.render(PromptTemplates.ENHANCER_USER_ID, variables);
-    }
-
-    /**
-     * 统一对外部输入做空值保护，避免下游出现难定位的 NPE。
-     */
-    private PromptEnhancementCommand requireCommand(PromptEnhancementCommand command) {
-        if (command == null) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "command is required");
-        }
-        return command;
-    }
-
-    private void requirePromptText(String prompt, String fieldName) {
-        if (prompt == null || prompt.isBlank()) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, fieldName + " must not be empty");
-        }
     }
 
     @Value

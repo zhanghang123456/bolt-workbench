@@ -36,6 +36,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
+import static com.bolt.workbench.backend.common.exception.BizGuards.details;
+import static com.bolt.workbench.backend.common.exception.BizGuards.requireNonNull;
+
 /**
  * 统一负责 llm -> model 模块桥接，避免在 llm 内重复 provider/model/credential 解析逻辑。
  */
@@ -175,10 +178,7 @@ public class LlmCallApplicationService {
     }
 
     private LlmExecutionCommand requireCommand(LlmExecutionCommand command) {
-        if (command == null) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "command is required");
-        }
-        return command;
+        return requireNonNull(command, "command is required");
     }
 
     private ModelSelection requireSelection(ModelSelection selection) {
@@ -200,7 +200,7 @@ public class LlmCallApplicationService {
             throw new BizException(
                     ErrorCodes.INVALID_MODEL,
                     "Model not found",
-                    Map.of("provider", provider.name(), "model", selection.getModel()));
+                    details("provider", provider.name(), "model", selection.getModel()));
         }
         return matchedModel != null
                 ? matchedModel
@@ -212,7 +212,7 @@ public class LlmCallApplicationService {
             throw new BizException(
                     ErrorCodes.INVALID_PROVIDER,
                     "Provider does not support streaming chat model",
-                    Map.of("provider", provider.name()));
+                    details("provider", provider.name()));
         }
     }
 

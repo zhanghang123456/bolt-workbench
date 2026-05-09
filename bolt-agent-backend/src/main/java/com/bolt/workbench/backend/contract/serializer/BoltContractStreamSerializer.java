@@ -17,6 +17,8 @@ import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import static com.bolt.workbench.backend.common.exception.BizGuards.details;
+
 @Component
 @RequiredArgsConstructor
 public class BoltContractStreamSerializer implements StreamEventSerializer {
@@ -41,7 +43,7 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
                                         "promptTokens", defaultNumber(usageEventDto.getInputTokens()),
                                         "totalTokens", defaultNumber(usageEventDto.getTotalTokens())))));
                 case ToolResultEventDto toolResultEventDto ->
-                        protocolLine("a", Map.of(
+                        protocolLine("a", details(
                                 "toolCallId", toolResultEventDto.getToolCallId(),
                                 "result", toolResultEventDto.getResult()));
                 case ErrorEventDto errorEventDto ->
@@ -60,7 +62,7 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
             throw new BizException(
                     ErrorCodes.STREAM_SERIALIZATION_ERROR,
                     "Failed to serialize stream event",
-                    java.util.Map.of("eventType", event.getEventType()),
+                    details("eventType", event == null ? null : event.getEventType()),
                     exception);
         }
     }
