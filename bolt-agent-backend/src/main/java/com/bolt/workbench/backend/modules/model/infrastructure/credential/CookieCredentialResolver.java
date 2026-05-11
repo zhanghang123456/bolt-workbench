@@ -4,8 +4,10 @@ import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.contract.parser.BoltContractCookieParser;
 import com.bolt.workbench.backend.modules.model.api.dto.ProviderSettingDto;
 import com.bolt.workbench.backend.modules.model.contract.parser.ProviderSettingCookieParser;
+import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
 import com.bolt.workbench.backend.modules.model.infrastructure.provider.ProviderNameAliases;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -14,6 +16,7 @@ import java.util.Optional;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class CookieCredentialResolver implements CredentialResolver {
 
     private final BoltContractCookieParser boltContractCookieParser;
@@ -41,6 +44,15 @@ public class CookieCredentialResolver implements CredentialResolver {
         ProviderSettingDto providerSetting = lookupProviderSettings(providerSettings, resolvedProvider);
         String baseUrl = providerSetting == null ? null : normalize(providerSetting.getBaseUrl());
         Boolean enabled = providerSetting == null ? null : providerSetting.getEnabled();
+
+        log.info(
+                "Cookie credential lookup provider={}, apiKeysCookiePresent={}, apiKeyMatched={}, providerSettingsPresent={}, baseUrlPresent={}, enabledPresent={}",
+                resolvedProvider,
+                apiKeys != null && !apiKeys.isEmpty(),
+                !isBlank(apiKey),
+                providerSetting != null,
+                !isBlank(baseUrl),
+                enabled != null);
 
         if (isBlank(apiKey) && isBlank(baseUrl) && enabled == null) {
             return Optional.empty();

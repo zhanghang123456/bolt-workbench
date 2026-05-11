@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.model.infrastructure.credential;
 
+import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;

@@ -7,6 +7,7 @@ import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import org.springframework.stereotype.Component;
 
 /**
@@ -33,7 +34,7 @@ public class LlmChatSummaryGenerator {
                 .options(toSummaryOptions(command.getOptions()))
                 .requestBodyApiKeys(command.getRequestBodyApiKeys())
                 .providerConfig(command.getProviderConfig())
-                .build());
+                .build(), ProviderRuntimeUseCase.CHAT_SUMMARY);
 
         return ChatSummaryResult.builder()
                 .summary(result.getText())

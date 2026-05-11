@@ -4,6 +4,7 @@ import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishRea
 import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
 import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -27,6 +28,11 @@ public class ChatExecutionState {
     private Integer responseSegmentCount;
     private LlmUsage usage;
     private String assistantContent;
+    private String runtimeProvider;
+    private String runtimeModel;
+    private String runtimeProfileId;
+    private CredentialSource runtimeCredentialSource;
+    private Boolean runtimeLegacyUsed;
     private boolean responseStarted;
     private boolean errorEmitted;
 
@@ -70,6 +76,22 @@ public class ChatExecutionState {
             return;
         }
         this.assistantContent = (this.assistantContent == null ? "" : this.assistantContent) + token;
+    }
+
+    /**
+     * 记录 runtime profile 的安全摘要，供 stream metadata 与持久化链路复用。
+     */
+    public void recordRuntimeResolution(
+            String provider,
+            String model,
+            String profileId,
+            CredentialSource credentialSource,
+            Boolean legacyUsed) {
+        this.runtimeProvider = provider;
+        this.runtimeModel = model;
+        this.runtimeProfileId = profileId;
+        this.runtimeCredentialSource = credentialSource;
+        this.runtimeLegacyUsed = legacyUsed;
     }
 
     /**

@@ -31,6 +31,7 @@ public class OpenRouterProviderAdapter extends AbstractModelProviderAdapter impl
                         .defaultBaseUrl("https://openrouter.ai/api/v1")
                         .apiTokenEnvKey("OPEN_ROUTER_API_KEY")
                         .supportsCustomBaseUrl(true)
+                        .publicModelDiscovery(true)
                         .build(),
                 STATIC_MODELS);
     }
@@ -38,8 +39,14 @@ public class OpenRouterProviderAdapter extends AbstractModelProviderAdapter impl
     @Override
     public List<ModelInfo> fetchDynamicModels(ProviderCredentialContext context, boolean forceRefresh) {
         String baseUrl = resolveBaseUrl(context);
+        String apiKey = resolveApiKey(context);
         try {
-            JsonNode root = getJson(baseUrl + "/models", Map.of("Content-Type", "application/json"));
+            Map<String, String> headers = new java.util.LinkedHashMap<>();
+            headers.put("Content-Type", "application/json");
+            if (apiKey != null && !apiKey.isBlank()) {
+                headers.put("Authorization", "Bearer " + apiKey);
+            }
+            JsonNode root = getJson(baseUrl + "/models", headers);
             List<ModelInfo> items = new java.util.ArrayList<>();
             for (JsonNode node : root.path("data")) {
                 String id = node.path("id").asText(null);

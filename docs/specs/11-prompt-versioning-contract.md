@@ -2,7 +2,7 @@
 
 ## Purpose
 
-固定 2.4 落地后的 Prompt 版本化长期契约：resolution、render、snapshot、cache、publication、低风险链路与 Chat 主 Prompt 灰度接入。本文只沉淀后续阶段经常需要、且做错代价高的规则；不复述一次性任务拆解或管理 API DTO 字段细节。
+固定 Prompt 版本化长期契约：resolution、render、snapshot、cache、publication、低风险链路与 Chat 主 Prompt 灰度接入。本文只沉淀后续阶段经常需要、且做错代价高的规则；不复述一次性任务拆解或管理 API DTO 字段细节。
 
 ## Scope
 

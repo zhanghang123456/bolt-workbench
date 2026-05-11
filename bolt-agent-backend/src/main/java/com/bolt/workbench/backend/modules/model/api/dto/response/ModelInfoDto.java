@@ -16,4 +16,6 @@ public class ModelInfoDto {
     private String provider;
     private Integer maxTokenAllowed;
     private Integer maxCompletionTokens;
+    private ModelCapabilityDto capability;
+    private ModelCapabilityValidationDto validation;
 }

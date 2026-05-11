@@ -78,6 +78,12 @@ bolt:
       dynamic-model-ttl: 10m
       run-lock-ttl: 15m
       cancellation-ttl: 30m
+  provider:
+    resolution:
+      legacy-priority: after-profile
+      allow-request-body-credential: true
+      allow-cookie-credential: true
+      allow-header-credential: true
   model:
     dynamic-cache:
       mode: memory

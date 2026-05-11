@@ -9,8 +9,6 @@ import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFileMap;
 import com.bolt.workbench.backend.modules.model.api.dto.ProviderSettingDto;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderCredentialContext;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderRuntimeConfig;
 import java.util.List;
 import java.util.Map;
 import lombok.AllArgsConstructor;
@@ -33,8 +31,6 @@ public class ChatExecutionCommand {
     private String providerName;
     private ModelSelection modelSelection;
     private ProviderConfigRefDto providerConfig;
-    private ProviderCredentialContext credentialContext;
-    private ProviderRuntimeConfig providerRuntimeConfig;
     private String promptId;
     private Boolean contextOptimization;
     private ChatMode chatMode;

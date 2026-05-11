@@ -7,6 +7,7 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptTemplates;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import java.util.Map;
 import lombok.Builder;
@@ -68,7 +69,8 @@ public class EnhancePromptApplicationService {
                 safeCommand.getProviderName(),
                 safeCommand.getRequestBodyApiKeys(),
                 safeCommand.getProviderConfig(),
-                true);
+                true,
+                ProviderRuntimeUseCase.PROMPT_ENHANCEMENT);
         LlmExecutionOptions options = llmCallApplicationService.resolveFinalOptions(bridge.getModelInfo(), safeCommand.getOptions(), true);
         String systemPrompt = requireText(
                 promptTemplateApplicationService.render(PromptTemplates.ENHANCER_SYSTEM_ID, Map.of()),

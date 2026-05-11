@@ -15,4 +15,6 @@ public class ProviderRuntimeConfig {
     private String baseUrlEnvKey;
     private String apiTokenEnvKey;
     private boolean supportsCustomBaseUrl;
+    private boolean credentialOptional;
+    private boolean publicModelDiscovery;
 }

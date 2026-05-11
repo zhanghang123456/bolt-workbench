@@ -4,8 +4,6 @@
 
 固定 `/api/chat` legacy stream 兼容、ChatRun/Conversation/Message/Usage/primary ContextSnapshot 事实链路、异常终态与 continuation 的跨阶段稳定契约。
 
-这份 spec 只沉淀 2.2 后续任务会反复依赖、且做错代价高的规则；不复述 2.2 任务拆解中的一次性验收清单，也不替代数据库字段级 migration 文档。
-
 ## Scope
 
 适用于：
@@ -66,6 +64,13 @@ Text-Encoding: chunked
 ```
 
 - `contextSnapshotId` 是 additive metadata，旧前端可忽略；不得要求旧前端必须消费它。
+- 当 chat 主链路接入 runtime profile 后，允许继续以 additive 方式追加以下安全字段：
+  - `provider`
+  - `model`
+  - `profileId`
+  - `credentialSource`
+  - `legacyUsed`
+- `chatRun` annotation 中不得写入明文 credential，也不得写入 `secretHint`。
 
 ### ChatRun lifecycle
 

@@ -5,7 +5,9 @@
 *.ear
 target/
 **/target/
-docs/
+/docs/*
+!/docs/spec/
+!/docs/spec/**
 
 
 # Logs

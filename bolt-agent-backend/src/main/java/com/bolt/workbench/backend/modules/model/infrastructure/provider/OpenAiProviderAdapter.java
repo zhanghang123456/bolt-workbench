@@ -43,6 +43,7 @@ public class OpenAiProviderAdapter extends AbstractModelProviderAdapter implemen
     public List<ModelInfo> fetchDynamicModels(ProviderCredentialContext context, boolean forceRefresh) {
         String apiKey = resolveApiKey(context);
         if (apiKey == null) {
+            log.info("OpenAI dynamic model fetch skipped because api key is missing");
             return List.of();
         }
         String baseUrl = resolveBaseUrl(context);
@@ -50,7 +51,10 @@ public class OpenAiProviderAdapter extends AbstractModelProviderAdapter implemen
             JsonNode root = getJson(baseUrl + "/models", Map.of("Authorization", "Bearer " + apiKey));
             Set<String> staticIds = STATIC_MODELS.stream().map(ModelInfo::getName).collect(java.util.stream.Collectors.toSet());
             List<ModelInfo> items = new java.util.ArrayList<>();
+            int totalModelsSeen = 0;
+            int filteredAsChatFamily = 0;
             for (JsonNode node : root.path("data")) {
+                totalModelsSeen++;
                 String id = node.path("id").asText(null);
                 String object = node.path("object").asText(null);
                 if (!"model".equals(object) || id == null || staticIds.contains(id)) {
@@ -59,6 +63,7 @@ public class OpenAiProviderAdapter extends AbstractModelProviderAdapter implemen
                 if (!(id.startsWith("gpt-") || id.startsWith("o") || id.startsWith("chatgpt-"))) {
                     continue;
                 }
+                filteredAsChatFamily++;
                 int contextWindow = node.hasNonNull("context_length") ? node.get("context_length").asInt() : inferContextWindow(id);
                 int maxCompletionTokens = inferCompletionTokens(id);
                 items.add(new ModelInfo(
@@ -68,6 +73,11 @@ public class OpenAiProviderAdapter extends AbstractModelProviderAdapter implemen
                         Math.min(contextWindow, 128000),
                         maxCompletionTokens));
             }
+            log.info(
+                    "OpenAI dynamic model fetch completed totalSeen={} accepted={} staticFallbacks={}",
+                    totalModelsSeen,
+                    filteredAsChatFamily,
+                    STATIC_MODELS.size());
             return items;
         } catch (Exception exception) {
             log.warn("Failed to fetch OpenAI dynamic models", exception);

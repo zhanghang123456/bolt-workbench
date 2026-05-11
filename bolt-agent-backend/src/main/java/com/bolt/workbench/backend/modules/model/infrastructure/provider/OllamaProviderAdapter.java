@@ -30,6 +30,8 @@ public class OllamaProviderAdapter extends AbstractModelProviderAdapter implemen
                 ProviderRuntimeConfig.builder()
                         .baseUrlEnvKey("OLLAMA_API_BASE_URL")
                         .supportsCustomBaseUrl(true)
+                        .credentialOptional(true)
+                        .publicModelDiscovery(true)
                         .build(),
                 List.of());
         this.localRuntimeUrlResolver = localRuntimeUrlResolver;

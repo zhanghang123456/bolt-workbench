@@ -39,6 +39,10 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
+import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
+import com.bolt.workbench.backend.modules.model.domain.provider.ProviderResolutionTrace;
+import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -193,16 +197,23 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         }
         bindContextSnapshotToSession(persistenceSession, contextSnapshotId);
         markContextPreparedIfNeeded(command, executionState, contextSnapshotId, traceId);
+        LlmCallApplicationService.PreparedExecution preparedExecution;
+        try {
+            preparedExecution = prepareStreamingExecution(command, contextOutput, executionState, contextOutput.messages());
+        } catch (Exception ex) {
+            return emitPreflightError(traceId, command, executionState, ex);
+        }
         Flux<StreamEventDto> stream = Flux.concat(
                         Flux.fromIterable(contextOutput.prefixEvents()),
-                        Flux.fromIterable(buildBeginMetadataEvents(traceId, persistenceSession)),
+                        Flux.fromIterable(buildBeginMetadataEvents(traceId, persistenceSession, executionState)),
                         createResponseStartedEvent(traceId, executionState),
                         streamResponseSegments(
                                 traceId,
                                 command,
                                 contextOutput.withContextSnapshotId(contextSnapshotId),
                                 executionState,
-                                contextOutput.messages()),
+                                contextOutput.messages(),
+                                preparedExecution),
                         Flux.defer(() -> Flux.fromIterable(buildSuccessTailEvents(traceId, command, executionState))))
                 .onErrorResume(error -> handleStreamingError(traceId, command, executionState, error));
         return withRunLock(executionState, stream);
@@ -216,11 +227,12 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ChatExecutionCommand command,
             ContextOutput contextOutput,
             ChatExecutionState executionState,
-            List<ChatMessage> messages) {
+            List<ChatMessage> messages,
+            LlmCallApplicationService.PreparedExecution preparedExecution) {
         Flux<Long> cancellationSignal = createCancellationPollingSignal(executionState);
         StringBuilder assistantResponse = new StringBuilder();
-        return llmCallApplicationService.stream(
-                        toLlmExecutionCommand(command, messages, contextOutput.contextBuffer(), contextOutput.contextSnapshotId(), executionState),
+        return llmCallApplicationService.streamPreparedExecution(
+                        preparedExecution,
                         result -> recordSegmentCompletion(executionState, result))
                 .map(token -> mapTokenEvent(traceId, token, executionState, assistantResponse))
                 .takeUntilOther(cancellationSignal)
@@ -311,6 +323,21 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         : command.getRequestBodyApiKeys())
                 .providerConfig(command == null ? null : command.getProviderConfig())
                 .build();
+    }
+
+    /**
+     * Chat 主链路统一以 CHAT_STREAM use case 先做 preflight，确保首个事件前已冻结 runtime profile。
+     */
+    private LlmCallApplicationService.PreparedExecution prepareStreamingExecution(
+            ChatExecutionCommand command,
+            ContextOutput contextOutput,
+            ChatExecutionState executionState,
+            List<ChatMessage> messages) {
+        LlmCallApplicationService.PreparedExecution preparedExecution = llmCallApplicationService.prepareExecution(
+                toLlmExecutionCommand(command, messages, contextOutput.contextBuffer(), contextOutput.contextSnapshotId(), executionState),
+                ProviderRuntimeUseCase.CHAT_STREAM);
+        applyRuntimeMetadata(executionState, preparedExecution);
+        return preparedExecution;
     }
 
     private void recordSegmentCompletion(ChatExecutionState executionState, LlmTextResult result) {
@@ -736,12 +763,18 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         if (!continuationPlan.shouldContinue()) {
             return Flux.empty();
         }
+        LlmCallApplicationService.PreparedExecution continuationExecution = prepareStreamingExecution(
+                command,
+                contextOutput,
+                executionState,
+                continuationPlan.nextMessages());
         return streamResponseSegments(
                 traceId,
                 command,
                 contextOutput,
                 executionState,
-                continuationPlan.nextMessages());
+                continuationPlan.nextMessages(),
+                continuationExecution);
     }
 
     /**
@@ -785,8 +818,27 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         }
         ChatPersistenceSession terminalSession = persistAbnormalTerminal(command, executionState, error);
         return Flux.just(
-                buildTerminalMetadataEvent(traceId, terminalSession, error),
+                buildTerminalMetadataEvent(traceId, terminalSession, executionState, error),
                 chatExceptionMapper.toErrorEvent(traceId, error));
+    }
+
+    /**
+     * preflight 失败仍需降级成兼容流内错误事件，避免 resolver 异常泄露为底层 transport 500。
+     */
+    private Flux<StreamEventDto> emitPreflightError(
+            String traceId,
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            Throwable error) {
+        ChatPersistenceSession terminalSession = persistAbnormalTerminal(command, executionState, error);
+        List<StreamEventDto> events = new ArrayList<>();
+        Map<String, Object> metadata = buildChatRunMetadata(terminalSession, executionState);
+        putIfPresent(metadata, "terminalStatus", resolveTerminalStatus(error));
+        if (!metadata.isEmpty()) {
+            events.add(chatStreamEventMapper.chatRunMetadata(traceId, metadata));
+        }
+        events.add(chatExceptionMapper.toErrorEvent(traceId, error));
+        return Flux.fromIterable(events);
     }
 
     /**
@@ -820,8 +872,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         }
     }
 
-    private List<StreamEventDto> buildBeginMetadataEvents(String traceId, ChatPersistenceSession session) {
-        Map<String, Object> metadata = buildChatRunMetadata(session);
+    private List<StreamEventDto> buildBeginMetadataEvents(
+            String traceId,
+            ChatPersistenceSession session,
+            ChatExecutionState executionState) {
+        Map<String, Object> metadata = buildChatRunMetadata(session, executionState);
         return metadata.isEmpty() ? List.of() : List.of(chatStreamEventMapper.chatRunMetadata(traceId, metadata));
     }
 
@@ -829,22 +884,30 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             String traceId,
             ChatPersistenceSession session,
             ChatExecutionState executionState) {
-        Map<String, Object> metadata = new LinkedHashMap<>(buildChatRunMetadata(session));
+        Map<String, Object> metadata = new LinkedHashMap<>(buildChatRunMetadata(session, executionState));
         putIfPresent(metadata, "finishReason", normalizeFinishReason(executionState == null || executionState.getFinishReason() == null
                 ? null
                 : executionState.getFinishReason().getValue()));
         return chatStreamEventMapper.chatRunMetadata(traceId, metadata);
     }
 
-    private StreamEventDto buildTerminalMetadataEvent(String traceId, ChatPersistenceSession session, Throwable error) {
-        Map<String, Object> metadata = new LinkedHashMap<>(buildChatRunMetadata(session));
+    private StreamEventDto buildTerminalMetadataEvent(
+            String traceId,
+            ChatPersistenceSession session,
+            ChatExecutionState executionState,
+            Throwable error) {
+        Map<String, Object> metadata = new LinkedHashMap<>(buildChatRunMetadata(session, executionState));
         putIfPresent(metadata, "terminalStatus", resolveTerminalStatus(error));
         return chatStreamEventMapper.chatRunMetadata(traceId, metadata);
     }
 
-    private Map<String, Object> buildChatRunMetadata(ChatPersistenceSession session) {
+    /**
+     * chatRun metadata 只写安全运行态摘要，严禁把 runtime credential 或 secretHint 暴露到 stream。
+     */
+    private Map<String, Object> buildChatRunMetadata(ChatPersistenceSession session, ChatExecutionState executionState) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         if (session == null) {
+            appendRuntimeMetadata(metadata, executionState);
             return metadata;
         }
         putIfPresent(metadata, "conversationId", session.getConversation() == null ? null : session.getConversation().getId());
@@ -852,6 +915,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         putIfPresent(metadata, "requestMessageId", session.getUserMessage() == null ? null : session.getUserMessage().getId());
         putIfPresent(metadata, "assistantMessageId", resolveAssistantMessageId(session));
         putIfPresent(metadata, "contextSnapshotId", session.getRun() == null ? null : session.getRun().getContextSnapshotId());
+        appendRuntimeMetadata(metadata, executionState);
         return metadata;
     }
 
@@ -879,6 +943,42 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         if (value != null) {
             target.put(key, String.valueOf(value));
         }
+    }
+
+    /**
+     * runtime metadata 只记录 provider/model/profileId/source/legacyUsed，供旧前端忽略、新链路审计。
+     */
+    private void appendRuntimeMetadata(Map<String, Object> metadata, ChatExecutionState executionState) {
+        if (executionState == null) {
+            return;
+        }
+        putIfPresent(metadata, "provider", executionState.getRuntimeProvider());
+        putIfPresent(metadata, "model", executionState.getRuntimeModel());
+        putIfPresent(metadata, "profileId", executionState.getRuntimeProfileId());
+        CredentialSource credentialSource = executionState.getRuntimeCredentialSource();
+        putIfPresent(metadata, "credentialSource", credentialSource == null ? null : credentialSource.name());
+        putIfPresent(metadata, "legacyUsed", executionState.getRuntimeLegacyUsed());
+    }
+
+    /**
+     * 从 PreparedExecution 提取可公开的 runtime 摘要，确保 chat 不接触明文 credential。
+     */
+    private void applyRuntimeMetadata(
+            ChatExecutionState executionState,
+            LlmCallApplicationService.PreparedExecution preparedExecution) {
+        if (executionState == null || preparedExecution == null || preparedExecution.getBridge() == null) {
+            return;
+        }
+        ProviderRuntimeProfile runtimeProfile = preparedExecution.getBridge().getRuntimeProfile();
+        ProviderResolutionTrace resolutionTrace = runtimeProfile == null ? null : runtimeProfile.getResolutionTrace();
+        executionState.recordRuntimeResolution(
+                runtimeProfile == null ? null : runtimeProfile.getProvider(),
+                runtimeProfile == null ? null : runtimeProfile.getModel(),
+                runtimeProfile == null || runtimeProfile.getProfileId() == null
+                        ? null
+                        : runtimeProfile.getProfileId().getValue(),
+                resolutionTrace == null ? null : resolutionTrace.getCredentialSource(),
+                resolutionTrace == null ? null : resolutionTrace.isLegacyUsed());
     }
 
     private boolean isTimeout(Throwable error) {

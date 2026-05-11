@@ -2,8 +2,12 @@ package com.bolt.workbench.backend.modules.model.infrastructure.credential;
 
 import com.bolt.workbench.backend.common.constants.HeaderNames;
 import com.bolt.workbench.backend.common.dto.RequestContext;
+import com.bolt.workbench.backend.config.ProviderResolutionConfig;
 import com.bolt.workbench.backend.contract.parser.BoltContractCookieParser;
+import com.bolt.workbench.backend.modules.model.application.credential.DefaultProviderCredentialResolutionService;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderProfileCredentialResolver;
 import com.bolt.workbench.backend.modules.model.contract.parser.ProviderSettingCookieParser;
+import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
@@ -20,16 +24,10 @@ class CompositeCredentialResolverTest {
 
     @Test
     void shouldMergeBodyHeaderCookieEnvAndDefaultByPriority() {
-        CompositeCredentialResolver resolver = new CompositeCredentialResolver(
-                new RequestBodyCredentialResolver(),
-                new HeaderCredentialResolver(),
-                new CookieCredentialResolver(
-                        new BoltContractCookieParser(objectMapper),
-                        new ProviderSettingCookieParser(objectMapper)),
-                new EnvCredentialResolver(new MockEnvironment()
+        CompositeCredentialResolver resolver = new CompositeCredentialResolver(serviceWithConfig(
+                new MockEnvironment()
                         .withProperty("OPENAI_API_KEY", "sk-env")
-                        .withProperty("OPENAI_BASE_URL", "https://env.example.com")),
-                new ProviderDefaultCredentialResolver());
+                        .withProperty("OPENAI_BASE_URL", "https://env.example.com")));
 
         RequestContext requestContext = new RequestContext(
                 "trace-1",
@@ -65,15 +63,8 @@ class CompositeCredentialResolverTest {
 
     @Test
     void shouldFallbackToEnvironmentAndProviderDefault() {
-        CompositeCredentialResolver resolver = new CompositeCredentialResolver(
-                new RequestBodyCredentialResolver(),
-                new HeaderCredentialResolver(),
-                new CookieCredentialResolver(
-                        new BoltContractCookieParser(objectMapper),
-                        new ProviderSettingCookieParser(objectMapper)),
-                new EnvCredentialResolver(new MockEnvironment()
-                        .withProperty("OPENAI_LIKE_API_KEY", "sk-env")),
-                new ProviderDefaultCredentialResolver());
+        CompositeCredentialResolver resolver = new CompositeCredentialResolver(serviceWithConfig(
+                new MockEnvironment().withProperty("OPENAI_LIKE_API_KEY", "sk-env")));
 
         ProviderCredentialContext context = resolver.resolve(
                 "OpenAILike",
@@ -89,5 +80,24 @@ class CompositeCredentialResolverTest {
         assertEquals("sk-env", context.getApiKey());
         assertEquals("https://compatible.example.com/v1", context.getBaseUrl());
         assertFalse(context.getRawSettings().containsKey("apiKey"));
+    }
+
+    /**
+     * 统一构造 service 兼容层，验证 Composite 只负责桥接，不再自行编排 resolver。
+     */
+    private DefaultProviderCredentialResolutionService serviceWithConfig(MockEnvironment environment) {
+        ProviderResolutionConfig config = new ProviderResolutionConfig();
+        config.setLegacyPriority(ProviderResolutionConfig.LegacyPriority.AFTER_PROFILE);
+        return new DefaultProviderCredentialResolutionService(
+                config,
+                new ProviderProfileCredentialResolver(),
+                new RequestBodyCredentialResolver(),
+                new HeaderCredentialResolver(),
+                new CookieCredentialResolver(
+                        new BoltContractCookieParser(objectMapper),
+                        new ProviderSettingCookieParser(objectMapper)),
+                new EnvCredentialResolver(environment),
+                new ProviderDefaultCredentialResolver(),
+                new CredentialRedactor());
     }
 }

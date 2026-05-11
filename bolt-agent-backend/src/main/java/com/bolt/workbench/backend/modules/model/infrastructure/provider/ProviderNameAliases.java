@@ -2,8 +2,10 @@ package com.bolt.workbench.backend.modules.model.infrastructure.provider;
 
 import lombok.experimental.UtilityClass;
 
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 @UtilityClass
 public class ProviderNameAliases {
@@ -14,8 +16,8 @@ public class ProviderNameAliases {
             Map.entry("anthropic", "Anthropic"),
             Map.entry("cerebras", "Cerebras"),
             Map.entry("cohere", "Cohere"),
-            Map.entry("deepseek", "DeepSeek"),
-            Map.entry("deep-seek", "DeepSeek"),
+            Map.entry("deepseek", "Deepseek"),
+            Map.entry("deep-seek", "Deepseek"),
             Map.entry("fireworks", "Fireworks"),
             Map.entry("github", "Github"),
             Map.entry("google", "Google"),
@@ -35,11 +37,15 @@ public class ProviderNameAliases {
             Map.entry("xai", "xAI"),
             Map.entry("x-ai", "xAI"),
             Map.entry("moonshot", "Moonshot"),
-            Map.entry("zai", "ZAI"),
-            Map.entry("z-ai", "ZAI"),
+            Map.entry("zai", "Z.ai"),
+            Map.entry("z-ai", "Z.ai"),
+            Map.entry("z.ai", "Z.ai"),
             Map.entry("lmstudio", "LMStudio"),
             Map.entry("lm-studio", "LMStudio"));
 
+    /**
+     * 将 provider 名规范到兼容契约中的 legacy 名称，避免内部别名破坏旧 Cookie 与请求体查询。
+     */
     public static String canonicalize(String providerName) {
         if (providerName == null || providerName.isBlank()) {
             return null;
@@ -48,5 +54,18 @@ public class ProviderNameAliases {
             return providerName;
         }
         return ALIASES.getOrDefault(providerName.toLowerCase(Locale.ROOT), providerName);
+    }
+
+    /**
+     * 生成按优先级排序的候选名称，便于仓储查询兼容历史写入值与当前规范名。
+     */
+    public static Set<String> candidateNames(String providerName) {
+        LinkedHashSet<String> candidates = new LinkedHashSet<>();
+        if (providerName == null || providerName.isBlank()) {
+            return candidates;
+        }
+        candidates.add(providerName);
+        candidates.add(canonicalize(providerName));
+        return candidates;
     }
 }

@@ -6,6 +6,7 @@ import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import org.springframework.stereotype.Component;
 
 /**
@@ -32,7 +33,7 @@ public class LlmFileContextSelector {
                 .options(toSelectionOptions(command.getOptions()))
                 .requestBodyApiKeys(command.getRequestBodyApiKeys())
                 .providerConfig(command.getProviderConfig())
-                .build());
+                .build(), ProviderRuntimeUseCase.CONTEXT_SELECTION);
     }
 
     /**

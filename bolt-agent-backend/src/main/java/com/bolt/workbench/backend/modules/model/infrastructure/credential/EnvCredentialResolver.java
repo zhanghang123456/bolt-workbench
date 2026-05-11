@@ -1,6 +1,7 @@
 package com.bolt.workbench.backend.modules.model.infrastructure.credential;
 
 import com.bolt.workbench.backend.common.dto.RequestContext;
+import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
 import com.bolt.workbench.backend.modules.model.infrastructure.provider.ProviderNameAliases;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;

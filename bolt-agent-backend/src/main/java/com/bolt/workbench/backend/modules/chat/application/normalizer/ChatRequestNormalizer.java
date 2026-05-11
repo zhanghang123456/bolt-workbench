@@ -23,13 +23,10 @@ import com.bolt.workbench.backend.modules.model.api.dto.ProviderSettingDto;
 import com.bolt.workbench.backend.modules.model.application.ProviderApplicationService;
 import com.bolt.workbench.backend.modules.model.domain.ModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.CompositeCredentialResolver;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderCredentialContext;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import org.springframework.stereotype.Component;
 
 /**
@@ -42,7 +39,6 @@ public class ChatRequestNormalizer {
 
     private final WorkspaceFileMapMapper workspaceFileMapMapper;
     private final ProviderApplicationService providerApplicationService;
-    private final CompositeCredentialResolver compositeCredentialResolver;
     private final LegacyChatMessageModelParser legacyChatMessageModelParser;
     private final LegacyChatRequestCompatibilityMapper compatibilityMapper;
     private final LegacyModelProviderMessageParser legacyModelProviderMessageParser;
@@ -50,13 +46,11 @@ public class ChatRequestNormalizer {
     public ChatRequestNormalizer(
             WorkspaceFileMapMapper workspaceFileMapMapper,
             ProviderApplicationService providerApplicationService,
-            CompositeCredentialResolver compositeCredentialResolver,
             LegacyChatMessageModelParser legacyChatMessageModelParser,
             LegacyChatRequestCompatibilityMapper compatibilityMapper,
             LegacyModelProviderMessageParser legacyModelProviderMessageParser) {
         this.workspaceFileMapMapper = workspaceFileMapMapper;
         this.providerApplicationService = providerApplicationService;
-        this.compositeCredentialResolver = compositeCredentialResolver;
         this.legacyChatMessageModelParser = legacyChatMessageModelParser;
         this.compatibilityMapper = compatibilityMapper;
         this.legacyModelProviderMessageParser = legacyModelProviderMessageParser;
@@ -80,11 +74,6 @@ public class ChatRequestNormalizer {
 
         ProviderConfigRefDto providerConfig = compatibilityMapper.resolveProviderConfig(provider.name());
         Map<String, ProviderSettingDto> providerSettings = compatibilityMapper.copyProviderSettings(input.providerSettings());
-        ProviderCredentialContext credentialContext = compositeCredentialResolver.resolve(
-                provider.name(),
-                input.requestContext(),
-                compatibilityMapper.buildCredentialRequestBody(input, provider.name(), providerConfig),
-                provider.runtimeConfig());
 
         return ChatExecutionCommand.builder()
                 .requestContext(input.requestContext())
@@ -93,8 +82,6 @@ public class ChatRequestNormalizer {
                 .providerName(provider.name())
                 .modelSelection(modelSelection)
                 .providerConfig(providerConfig)
-                .credentialContext(credentialContext)
-                .providerRuntimeConfig(provider.runtimeConfig())
                 .promptId(input.request().getPromptId())
                 .contextOptimization(Boolean.TRUE.equals(input.request().getContextOptimization()) && !workspaceFiles.allFiles().isEmpty())
                 .chatMode(toChatMode(input.request().getChatMode()))

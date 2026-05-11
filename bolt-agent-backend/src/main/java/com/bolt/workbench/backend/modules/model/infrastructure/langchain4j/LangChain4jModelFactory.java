@@ -1,7 +1,6 @@
 package com.bolt.workbench.backend.modules.model.infrastructure.langchain4j;
 
-import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderCredentialContext;
+import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
 import dev.langchain4j.model.chat.ChatModel;
 import org.springframework.stereotype.Service;
 
@@ -14,7 +13,10 @@ public class LangChain4jModelFactory {
         this.providerModelFactoryRouter = providerModelFactoryRouter;
     }
 
-    public ChatModel createChatModel(ModelSelection selection, ProviderCredentialContext context) {
-        return providerModelFactoryRouter.createChatModel(selection, context);
+    /**
+     * 对外暴露 runtime profile 入口，避免上游再次拆分 provider/endpoint/credential。
+     */
+    public ChatModel createChatModel(ProviderRuntimeProfile runtimeProfile) {
+        return providerModelFactoryRouter.createChatModel(runtimeProfile);
     }
 }

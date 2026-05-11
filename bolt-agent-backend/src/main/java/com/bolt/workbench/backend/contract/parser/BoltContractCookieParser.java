@@ -4,14 +4,17 @@ import com.bolt.workbench.backend.common.constants.CookieNames;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import lombok.RequiredArgsConstructor;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.Map;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class BoltContractCookieParser {
 
     private static final TypeReference<Map<String, String>> API_KEYS_TYPE = new TypeReference<>() {
@@ -26,7 +29,7 @@ public class BoltContractCookieParser {
         if (isBlank(rawCookieValue)) {
             return Collections.emptyMap();
         }
-        return readValue(rawCookieValue, API_KEYS_TYPE, Collections.emptyMap());
+        return readValue(decodeCookieValue(rawCookieValue), API_KEYS_TYPE, Collections.emptyMap());
     }
 
     public String parseDefaultProvider(RequestContext requestContext) {
@@ -46,7 +49,23 @@ public class BoltContractCookieParser {
         try {
             return objectMapper.readValue(rawValue, typeReference);
         } catch (Exception exception) {
+            log.warn(
+                    "Failed to parse bolt cookie payload, cookieType={}, payloadLength={}",
+                    typeReference.getType(),
+                    rawValue == null ? 0 : rawValue.length(),
+                    exception);
             return fallback;
+        }
+    }
+
+    /**
+     * 前端通过 js-cookie 写入的 JSON cookie 默认是 URL 编码的，后端解析前需先解码。
+     */
+    private String decodeCookieValue(String rawValue) {
+        try {
+            return URLDecoder.decode(rawValue, StandardCharsets.UTF_8);
+        } catch (Exception exception) {
+            return rawValue;
         }
     }
 

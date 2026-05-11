@@ -31,14 +31,10 @@ import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.ProviderCapabilities;
 import com.bolt.workbench.backend.modules.model.domain.ProviderInfo;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.CompositeCredentialResolver;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderCredentialContext;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderRuntimeConfig;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
 class ChatApiMapperTest {
@@ -49,7 +45,6 @@ class ChatApiMapperTest {
     @Test
     void shouldNormalizeLegacyMarkersAndCredentialInputs() {
         ProviderApplicationService providerApplicationService = Mockito.mock(ProviderApplicationService.class);
-        CompositeCredentialResolver compositeCredentialResolver = Mockito.mock(CompositeCredentialResolver.class);
         ProviderRuntimeConfig runtimeConfig = ProviderRuntimeConfig.builder()
                 .defaultBaseUrl("https://anthropic.example.com")
                 .supportsCustomBaseUrl(true)
@@ -59,14 +54,8 @@ class ChatApiMapperTest {
                 .thenReturn(provider("Anthropic", runtimeConfig));
         Mockito.when(providerApplicationService.resolveProviderSettings(any()))
                 .thenReturn(Map.of("Anthropic", new ProviderSettingDto(true, "https://cookie.example.com", "claude-custom")));
-        Mockito.when(compositeCredentialResolver.resolve(eq("Anthropic"), any(), any(), eq(runtimeConfig)))
-                .thenReturn(ProviderCredentialContext.builder()
-                        .providerName("Anthropic")
-                        .apiKey("sk-test")
-                        .baseUrl("https://cookie.example.com")
-                        .build());
 
-        ChatApiMapper mapper = mapper(providerApplicationService, compositeCredentialResolver);
+        ChatApiMapper mapper = mapper(providerApplicationService);
         ChatRequestDto request = new ChatRequestDto();
         request.setMessages(List.of(messageWithLegacyMarkers()));
         request.setContextOptimization(true);
@@ -91,13 +80,8 @@ class ChatApiMapperTest {
         assertEquals("sunrise", ((Map<?, ?>) command.getDesignScheme()).get("palette"));
         assertTrue(Boolean.TRUE.equals(command.getEnableContinuation()));
         assertFalse(Boolean.TRUE.equals(command.getEnableToolCalls()));
-
-        ArgumentCaptor<Map<String, Object>> requestBodyCaptor = ArgumentCaptor.forClass(Map.class);
-        Mockito.verify(compositeCredentialResolver).resolve(eq("Anthropic"), eq(requestContext), requestBodyCaptor.capture(), eq(runtimeConfig));
-        assertEquals("Anthropic", requestBodyCaptor.getValue().get("provider"));
-        assertEquals("sk-body", ((Map<?, ?>) requestBodyCaptor.getValue().get("apiKeys")).get("Anthropic"));
-        assertEquals(Boolean.TRUE, requestBodyCaptor.getValue().get("enabled"));
-        assertEquals("https://cookie.example.com", requestBodyCaptor.getValue().get("baseUrl"));
+        assertEquals("sk-body", command.getRequestBodyApiKeys().get("Anthropic"));
+        assertEquals("claude-custom", command.getProviderSettings().get("Anthropic").getOpenAiLikeApiModels());
     }
 
     /**
@@ -106,17 +90,14 @@ class ChatApiMapperTest {
     @Test
     void shouldUseDefaultProviderAndEnableContextWhenFilesExist() {
         ProviderApplicationService providerApplicationService = Mockito.mock(ProviderApplicationService.class);
-        CompositeCredentialResolver compositeCredentialResolver = Mockito.mock(CompositeCredentialResolver.class);
         ProviderRuntimeConfig runtimeConfig = ProviderRuntimeConfig.builder().build();
         ModelProvider defaultProvider = provider("OpenAI", runtimeConfig);
 
         Mockito.when(providerApplicationService.defaultProvider()).thenReturn(defaultProvider);
         Mockito.when(providerApplicationService.requireProvider("OpenAI")).thenReturn(defaultProvider);
         Mockito.when(providerApplicationService.resolveProviderSettings(any())).thenReturn(Map.of());
-        Mockito.when(compositeCredentialResolver.resolve(eq("OpenAI"), any(), any(), eq(runtimeConfig)))
-                .thenReturn(ProviderCredentialContext.builder().providerName("OpenAI").build());
 
-        ChatApiMapper mapper = mapper(providerApplicationService, compositeCredentialResolver);
+        ChatApiMapper mapper = mapper(providerApplicationService);
         ChatRequestDto request = new ChatRequestDto();
         request.setMessages(List.of(simpleUserMessage("hello")));
         request.setContextOptimization(true);
@@ -140,17 +121,14 @@ class ChatApiMapperTest {
     @Test
     void shouldAcceptOptionalBodyConversationIdWithoutBreakingLegacyRequests() {
         ProviderApplicationService providerApplicationService = Mockito.mock(ProviderApplicationService.class);
-        CompositeCredentialResolver compositeCredentialResolver = Mockito.mock(CompositeCredentialResolver.class);
         ProviderRuntimeConfig runtimeConfig = ProviderRuntimeConfig.builder().build();
         ModelProvider defaultProvider = provider("OpenAI", runtimeConfig);
 
         Mockito.when(providerApplicationService.defaultProvider()).thenReturn(defaultProvider);
         Mockito.when(providerApplicationService.requireProvider("OpenAI")).thenReturn(defaultProvider);
         Mockito.when(providerApplicationService.resolveProviderSettings(any())).thenReturn(Map.of());
-        Mockito.when(compositeCredentialResolver.resolve(eq("OpenAI"), any(), any(), eq(runtimeConfig)))
-                .thenReturn(ProviderCredentialContext.builder().providerName("OpenAI").build());
 
-        ChatApiMapper mapper = mapper(providerApplicationService, compositeCredentialResolver);
+        ChatApiMapper mapper = mapper(providerApplicationService);
         RequestContext legacyContext = new RequestContext("trace-legacy", "request-legacy", null, null, null, Map.of(), Map.of());
         ChatRequestDto legacyRequest = new ChatRequestDto();
         legacyRequest.setMessages(List.of(simpleUserMessage("legacy hello")));
@@ -166,9 +144,7 @@ class ChatApiMapperTest {
         assertEquals("101", appendCommand.getRequestContext().getConversationId());
     }
 
-    private ChatApiMapper mapper(
-            ProviderApplicationService providerApplicationService,
-            CompositeCredentialResolver compositeCredentialResolver) {
+    private ChatApiMapper mapper(ProviderApplicationService providerApplicationService) {
         WorkspaceFileMapMapper workspaceFileMapMapper = new WorkspaceFileMapMapper(new WorkspacePathNormalizer());
         LegacyChatRequestCompatibilityMapper compatibilityMapper = new LegacyChatRequestCompatibilityMapper(
                 providerApplicationService,
@@ -176,7 +152,6 @@ class ChatApiMapperTest {
         ChatRequestNormalizer normalizer = new ChatRequestNormalizer(
                 workspaceFileMapMapper,
                 providerApplicationService,
-                compositeCredentialResolver,
                 new LegacyChatMessageModelParser(new BoltContractMessageParser()),
                 compatibilityMapper,
                 new LegacyModelProviderMessageParser());

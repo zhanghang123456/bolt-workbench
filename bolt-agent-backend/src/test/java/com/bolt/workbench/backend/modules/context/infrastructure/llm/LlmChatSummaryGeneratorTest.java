@@ -13,6 +13,7 @@ import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +28,7 @@ class LlmChatSummaryGeneratorTest {
 
     @Test
     void shouldDelegateSummaryGenerationToNonStreamingLlmExecution() {
-        when(llmCallApplicationService.execute(any()))
+        when(llmCallApplicationService.execute(any(), org.mockito.ArgumentMatchers.eq(ProviderRuntimeUseCase.CHAT_SUMMARY)))
                 .thenReturn(LlmExecutionResult.builder()
                         .text("summary text")
                         .usage(new LlmUsage(4, 5, 9))
@@ -45,7 +46,7 @@ class LlmChatSummaryGeneratorTest {
         ChatSummaryResult result = generator.generate(command, "summary-system", "summary-user");
 
         ArgumentCaptor<LlmExecutionCommand> commandCaptor = ArgumentCaptor.forClass(LlmExecutionCommand.class);
-        verify(llmCallApplicationService).execute(commandCaptor.capture());
+        verify(llmCallApplicationService).execute(commandCaptor.capture(), org.mockito.ArgumentMatchers.eq(ProviderRuntimeUseCase.CHAT_SUMMARY));
         assertThat(commandCaptor.getValue().getPrompt().getSystem()).isEqualTo("summary-system");
         assertThat(commandCaptor.getValue().getPrompt().getMessages()).singleElement()
                 .extracting("content")

@@ -11,6 +11,7 @@ import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationServ
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import java.util.List;
 import java.util.Map;
@@ -25,7 +26,7 @@ class LlmFileContextSelectorTest {
 
     @Test
     void shouldDelegateSelectionToNonStreamingLlmExecution() {
-        when(llmCallApplicationService.execute(any()))
+        when(llmCallApplicationService.execute(any(), org.mockito.ArgumentMatchers.eq(ProviderRuntimeUseCase.CONTEXT_SELECTION)))
                 .thenReturn(LlmExecutionResult.builder().text("<updateContextBuffer/>").build());
 
         FileContextSelectionCommand command = FileContextSelectionCommand.builder()
@@ -39,7 +40,7 @@ class LlmFileContextSelectorTest {
         selector.select(command, "selection-system", "selection-user");
 
         ArgumentCaptor<LlmExecutionCommand> commandCaptor = ArgumentCaptor.forClass(LlmExecutionCommand.class);
-        verify(llmCallApplicationService).execute(commandCaptor.capture());
+        verify(llmCallApplicationService).execute(commandCaptor.capture(), org.mockito.ArgumentMatchers.eq(ProviderRuntimeUseCase.CONTEXT_SELECTION));
         assertThat(commandCaptor.getValue().getPrompt().getSystem()).isEqualTo("selection-system");
         assertThat(commandCaptor.getValue().getPrompt().getMessages()).singleElement()
                 .extracting("content")

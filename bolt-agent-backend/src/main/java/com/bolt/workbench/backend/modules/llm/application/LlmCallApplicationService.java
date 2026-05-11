@@ -14,13 +14,15 @@ import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangCha
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogApplicationService;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogQuery;
-import com.bolt.workbench.backend.modules.model.application.ProviderApplicationService;
+import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityRequirement;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionCommand;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionResult;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionService;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
-import com.bolt.workbench.backend.modules.model.domain.ModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.CompositeCredentialResolver;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderCredentialContext;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderRuntimeConfig;
+import com.bolt.workbench.backend.modules.model.domain.capability.CapabilitySupport;
+import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
 import com.bolt.workbench.backend.modules.model.infrastructure.langchain4j.ProviderModelFactoryRouter;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -47,8 +49,7 @@ import static com.bolt.workbench.backend.common.exception.BizGuards.requireNonNu
 public class LlmCallApplicationService {
 
     private final ModelCatalogApplicationService modelCatalogApplicationService;
-    private final ProviderApplicationService providerApplicationService;
-    private final CompositeCredentialResolver compositeCredentialResolver;
+    private final ProviderRuntimeResolutionService providerRuntimeResolutionService;
     private final ProviderModelFactoryRouter providerModelFactoryRouter;
     private final TokenLimitPolicy tokenLimitPolicy;
     private final ReasoningModelPolicy reasoningModelPolicy;
@@ -57,16 +58,14 @@ public class LlmCallApplicationService {
 
     public LlmCallApplicationService(
             ModelCatalogApplicationService modelCatalogApplicationService,
-            ProviderApplicationService providerApplicationService,
-            CompositeCredentialResolver compositeCredentialResolver,
+            ProviderRuntimeResolutionService providerRuntimeResolutionService,
             ProviderModelFactoryRouter providerModelFactoryRouter,
             TokenLimitPolicy tokenLimitPolicy,
             ReasoningModelPolicy reasoningModelPolicy,
             LangChain4jLlmExecutor langChain4jLlmExecutor) {
         this(
                 modelCatalogApplicationService,
-                providerApplicationService,
-                compositeCredentialResolver,
+                providerRuntimeResolutionService,
                 providerModelFactoryRouter,
                 tokenLimitPolicy,
                 reasoningModelPolicy,
@@ -78,6 +77,13 @@ public class LlmCallApplicationService {
      * 非流式接口直接走同步 executor，并继续复用 prepareExecution 的桥接结果。
      */
     public LlmExecutionResult execute(LlmExecutionCommand command) {
+        return execute(command, ProviderRuntimeUseCase.LLM_CALL);
+    }
+
+    /**
+     * 允许其他低风险链路显式指定 use case，同时继续复用统一执行桥接。
+     */
+    public LlmExecutionResult execute(LlmExecutionCommand command, ProviderRuntimeUseCase useCase) {
         LlmExecutionCommand safeCommand = requireCommand(command);
         if (isStreaming(safeCommand.getOptions())) {
             throw new BizException(
@@ -85,7 +91,7 @@ public class LlmCallApplicationService {
                     "streamOutput=true is not supported by synchronous execute()");
         }
         return LlmExecutionResult.from(
-                langChain4jLlmExecutor.execute(prepareExecution(safeCommand)),
+                langChain4jLlmExecutor.execute(prepareExecution(safeCommand, useCase)),
                 toResponseMetadata(safeCommand.getRequestContext()));
     }
 
@@ -93,15 +99,34 @@ public class LlmCallApplicationService {
      * streamOutput=true 时复用 prepareExecution，并把执行委托给流式 executor。
      */
     public Flux<String> stream(LlmExecutionCommand command) {
-        return stream(command, null);
+        return stream(command, ProviderRuntimeUseCase.LLM_CALL, null);
     }
 
     /**
      * 为需要 completion 元数据的调用方补充观察点，同时保持既有 Flux<String> 返回契约不变。
      */
     public Flux<String> stream(LlmExecutionCommand command, Consumer<LlmTextResult> completionConsumer) {
-        LlmExecutionCommand safeCommand = requireCommand(command);
-        if (!isStreaming(safeCommand.getOptions())) {
+        return stream(command, ProviderRuntimeUseCase.LLM_CALL, completionConsumer);
+    }
+
+    /**
+     * 允许其他调用方显式透传 use case，同时保持流式链路仍只暴露 Flux<String>。
+     */
+    public Flux<String> stream(
+            LlmExecutionCommand command,
+            ProviderRuntimeUseCase useCase,
+            Consumer<LlmTextResult> completionConsumer) {
+        return streamPreparedExecution(prepareExecution(requireCommand(command), useCase), completionConsumer);
+    }
+
+    /**
+     * 允许上游在完成 preflight 后复用同一份 PreparedExecution，避免重复做 runtime 解析。
+     */
+    public Flux<String> streamPreparedExecution(
+            PreparedExecution preparedExecution,
+            Consumer<LlmTextResult> completionConsumer) {
+        PreparedExecution safePreparedExecution = requirePreparedExecution(preparedExecution);
+        if (!isStreaming(safePreparedExecution.getOptions())) {
             throw new BizException(
                     ErrorCodes.INVALID_REQUEST,
                     "streamOutput=true is required by streaming stream()");
@@ -109,13 +134,22 @@ public class LlmCallApplicationService {
         if (langChain4jStreamingLlmExecutor == null) {
             throw new BizException(ErrorCodes.INVALID_REQUEST, "Streaming executor is not configured");
         }
-        return langChain4jStreamingLlmExecutor.execute(prepareExecution(safeCommand), safeCompletionConsumer(completionConsumer));
+        return langChain4jStreamingLlmExecutor.execute(
+                safePreparedExecution,
+                safeCompletionConsumer(completionConsumer));
     }
 
     /**
      * 为后续执行链路准备 provider、credential 与 LangChain4j model，先冻结共享桥接入口。
      */
     public PreparedExecution prepareExecution(LlmExecutionCommand command) {
+        return prepareExecution(command, ProviderRuntimeUseCase.LLM_CALL);
+    }
+
+    /**
+     * 允许非 llmcall 短链路复用同一桥接逻辑，但在 resolver 中保留独立 use case 语义。
+     */
+    public PreparedExecution prepareExecution(LlmExecutionCommand command, ProviderRuntimeUseCase useCase) {
         LlmExecutionCommand safeCommand = requireCommand(command);
         boolean streamOutput = isStreaming(safeCommand.getOptions());
         ResolvedModelBridge bridge = resolveBridge(
@@ -124,7 +158,8 @@ public class LlmCallApplicationService {
                 safeCommand.getProviderName(),
                 safeCommand.getRequestBodyApiKeys(),
                 safeCommand.getProviderConfig(),
-                streamOutput);
+                streamOutput,
+                useCase);
         return PreparedExecution.builder()
                 .prompt(safeCommand.getPrompt())
                 .bridge(bridge)
@@ -138,33 +173,31 @@ public class LlmCallApplicationService {
             String requestedProviderName,
             Map<String, String> requestBodyApiKeys,
             ProviderConfigRefDto providerConfig,
-            boolean streamOutput) {
+            boolean streamOutput,
+            ProviderRuntimeUseCase useCase) {
         ModelSelection selection = requireSelection(requestedSelection);
         String providerName = firstNonBlank(requestedProviderName, selection.getProvider());
         if (providerName == null) {
             throw new BizException(ErrorCodes.INVALID_PROVIDER, "Provider is required");
         }
-
-        ModelProvider provider = providerApplicationService.requireProvider(providerName);
-        ModelSelection normalizedSelection = new ModelSelection(provider.name(), selection.getModel());
-        ModelInfo modelInfo = resolveModelInfo(provider, normalizedSelection, requestContext);
-        validateStreaming(provider, streamOutput);
-
-        ProviderRuntimeConfig runtimeConfig = provider.runtimeConfig();
-        ProviderCredentialContext credentialContext = compositeCredentialResolver.resolve(
-                provider.name(),
+        ModelSelection normalizedSelection = new ModelSelection(providerName, selection.getModel());
+        ProviderRuntimeProfile runtimeProfile = resolveRuntimeProfile(
                 requestContext,
-                buildCredentialRequestBody(normalizedSelection, requestBodyApiKeys, providerConfig),
-                runtimeConfig);
+                normalizedSelection,
+                requestBodyApiKeys,
+                providerConfig,
+                streamOutput,
+                useCase);
+        ModelSelection resolvedSelection = new ModelSelection(runtimeProfile.getProvider(), runtimeProfile.getModel());
+        ModelInfo modelInfo = resolveModelInfo(runtimeProfile, requestContext);
+        validateStreaming(runtimeProfile, streamOutput);
 
         return ResolvedModelBridge.builder()
-                .provider(provider)
-                .modelSelection(normalizedSelection)
+                .modelSelection(resolvedSelection)
                 .modelInfo(modelInfo)
-                .runtimeConfig(runtimeConfig)
-                .credentialContext(credentialContext)
-                .chatModel(streamOutput ? null : providerModelFactoryRouter.createChatModel(normalizedSelection, credentialContext))
-                .streamingChatModel(streamOutput ? providerModelFactoryRouter.createStreamingChatModel(normalizedSelection, credentialContext) : null)
+                .runtimeProfile(runtimeProfile)
+                .chatModel(streamOutput ? null : providerModelFactoryRouter.createChatModel(runtimeProfile))
+                .streamingChatModel(streamOutput ? providerModelFactoryRouter.createStreamingChatModel(runtimeProfile) : null)
                 .build();
     }
 
@@ -177,10 +210,23 @@ public class LlmCallApplicationService {
                 streamOutput);
     }
 
+    /**
+     * 所有入口都先统一校验 command 非空，避免下游出现分散空指针。
+     */
     private LlmExecutionCommand requireCommand(LlmExecutionCommand command) {
         return requireNonNull(command, "command is required");
     }
 
+    /**
+     * 统一校验 PreparedExecution 非空，避免 chat 等复用方把空桥接对象传入 executor。
+     */
+    private PreparedExecution requirePreparedExecution(PreparedExecution preparedExecution) {
+        return requireNonNull(preparedExecution, "preparedExecution is required");
+    }
+
+    /**
+     * llmcall 兼容契约要求 model 必填，provider 可在后续 fallback 中补齐。
+     */
     private ModelSelection requireSelection(ModelSelection selection) {
         if (selection == null || isBlank(selection.getModel())) {
             throw new BizException(ErrorCodes.INVALID_MODEL, "Model is required");
@@ -188,32 +234,67 @@ public class LlmCallApplicationService {
         return selection;
     }
 
-    private ModelInfo resolveModelInfo(ModelProvider provider, ModelSelection selection, RequestContext requestContext) {
+    /**
+     * 优先沿用目录中的模型事实上限；目录缺失时回退到 runtime capability，保证 legacy 动态模型仍可执行。
+     */
+    private ModelInfo resolveModelInfo(ProviderRuntimeProfile runtimeProfile, RequestContext requestContext) {
         List<ModelInfo> models = modelCatalogApplicationService
-                .getModelsByProvider(provider.name(), new ModelCatalogQuery(requestContext, false))
+                .getModelsByProvider(runtimeProfile.getProvider(), new ModelCatalogQuery(requestContext, false))
                 .getModelList();
         ModelInfo matchedModel = models.stream()
-                .filter(model -> provider.name().equals(model.getProvider()) && selection.getModel().equals(model.getName()))
+                .filter(model -> runtimeProfile.getProvider().equals(model.getProvider()) && runtimeProfile.getModel().equals(model.getName()))
                 .findFirst()
                 .orElse(null);
-        if (matchedModel == null && !provider.capabilities().isSupportsDynamicModels()) {
-            throw new BizException(
-                    ErrorCodes.INVALID_MODEL,
-                    "Model not found",
-                    details("provider", provider.name(), "model", selection.getModel()));
+        if (matchedModel != null) {
+            return matchedModel;
         }
-        return matchedModel != null
-                ? matchedModel
-                : new ModelInfo(selection.getModel(), selection.getModel(), provider.name(), null, null);
+        Integer contextWindow = runtimeProfile.getCapability() == null ? null : runtimeProfile.getCapability().getContextWindow();
+        Integer maxOutputTokens = runtimeProfile.getCapability() == null ? null : runtimeProfile.getCapability().getMaxOutputTokens();
+        return new ModelInfo(
+                runtimeProfile.getModel(),
+                runtimeProfile.getModel(),
+                runtimeProfile.getProvider(),
+                contextWindow,
+                maxOutputTokens);
     }
 
-    private void validateStreaming(ModelProvider provider, boolean streamOutput) {
-        if (streamOutput && !provider.capabilities().isSupportsStreaming()) {
+    /**
+     * 对明确声明不支持流式的 runtime profile 立即失败，避免流式链路退化到运行期深处才报错。
+     */
+    private void validateStreaming(ProviderRuntimeProfile runtimeProfile, boolean streamOutput) {
+        if (streamOutput
+                && runtimeProfile.getCapability() != null
+                && runtimeProfile.getCapability().getStreaming() == CapabilitySupport.UNSUPPORTED) {
             throw new BizException(
                     ErrorCodes.INVALID_PROVIDER,
                     "Provider does not support streaming chat model",
-                    details("provider", provider.name()));
+                    details("provider", runtimeProfile.getProvider(), "model", runtimeProfile.getModel()));
         }
+    }
+
+    /**
+     * 统一构造 runtime resolver 命令，把 legacy request body 信息交给 T09 服务接管。
+     */
+    private ProviderRuntimeProfile resolveRuntimeProfile(
+            RequestContext requestContext,
+            ModelSelection selection,
+            Map<String, String> requestBodyApiKeys,
+            ProviderConfigRefDto providerConfig,
+            boolean streamOutput,
+            ProviderRuntimeUseCase useCase) {
+        ProviderRuntimeResolutionResult resolutionResult = providerRuntimeResolutionService.resolve(ProviderRuntimeResolutionCommand.builder()
+                .requestContext(requestContext)
+                .modelSelection(selection)
+                .providerConfigRef(providerConfig)
+                .useCase(useCase)
+                .capabilityRequirement(ModelCapabilityRequirement.builder()
+                        .requiresStreaming(streamOutput)
+                        .build())
+                .requestBody(buildCredentialRequestBody(selection, requestBodyApiKeys, providerConfig))
+                .build());
+        return requireNonNull(
+                resolutionResult == null ? null : resolutionResult.getRuntimeProfile(),
+                "runtimeProfile is required");
     }
 
     private Map<String, Object> buildCredentialRequestBody(
@@ -230,10 +311,16 @@ public class LlmCallApplicationService {
         return requestBody;
     }
 
+    /**
+     * streamOutput 缺省视为 false，保持 legacy llmcall 默认非流式行为。
+     */
     private boolean isStreaming(LlmExecutionOptions options) {
         return options != null && options.streamOutputEnabled();
     }
 
+    /**
+     * provider 名称优先取显式值，再回退到解析链路传入的候选。
+     */
     private String firstNonBlank(String... candidates) {
         for (String candidate : candidates) {
             if (!isBlank(candidate)) {
@@ -243,15 +330,24 @@ public class LlmCallApplicationService {
         return null;
     }
 
+    /**
+     * 文本判空统一收口，避免 provider/model fallback 出现分支漂移。
+     */
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
     }
 
+    /**
+     * 上游未提供 completion consumer 时返回空实现，避免流式 executor 反复判空。
+     */
     private Consumer<LlmTextResult> safeCompletionConsumer(Consumer<LlmTextResult> completionConsumer) {
         return completionConsumer == null ? ignored -> {
         } : completionConsumer;
     }
 
+    /**
+     * legacy `/api/llmcall` 继续写回 traceId/requestId，保持旧前端错误与调试链路可见。
+     */
     private CommonResponseMetadataDto toResponseMetadata(RequestContext requestContext) {
         if (requestContext == null) {
             return null;
@@ -273,11 +369,9 @@ public class LlmCallApplicationService {
     @Value
     @Builder
     public static class ResolvedModelBridge {
-        ModelProvider provider;
         ModelSelection modelSelection;
         ModelInfo modelInfo;
-        ProviderRuntimeConfig runtimeConfig;
-        ProviderCredentialContext credentialContext;
+        ProviderRuntimeProfile runtimeProfile;
         ChatModel chatModel;
         StreamingChatModel streamingChatModel;
     }

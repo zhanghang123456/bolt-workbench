@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 class ProviderRegistryConfigurationTest {
 
@@ -26,6 +27,26 @@ class ProviderRegistryConfigurationTest {
         assertEquals(List.of("Anthropic", "OpenAI", "OpenRouter", "LMStudio"),
                 registry.allProviders().stream().map(ModelProvider::name).toList());
         assertEquals("Anthropic", registry.defaultProvider().name());
+    }
+
+    /**
+     * 验证 legacy provider 别名可映射回契约名称，尤其覆盖大小写与标点敏感名称。
+     */
+    @Test
+    void shouldResolveLegacyProviderAliasesWithoutBreakingCanonicalNames() {
+        ProviderRegistryConfiguration configuration = new ProviderRegistryConfiguration();
+        ModelProviderRegistry registry = configuration.modelProviderRegistry(List.of(
+                fakeProvider("OpenAILike"),
+                fakeProvider("LMStudio"),
+                fakeProvider("xAI"),
+                fakeProvider("Z.ai"),
+                fakeProvider("Deepseek")));
+
+        assertSame("OpenAILike", registry.findByName("openai-like").orElseThrow().name());
+        assertSame("LMStudio", registry.findByName("lm-studio").orElseThrow().name());
+        assertSame("xAI", registry.findByName("xai").orElseThrow().name());
+        assertSame("Z.ai", registry.findByName("zai").orElseThrow().name());
+        assertSame("Deepseek", registry.findByName("deepseek").orElseThrow().name());
     }
 
     private ModelProvider fakeProvider(String name) {
