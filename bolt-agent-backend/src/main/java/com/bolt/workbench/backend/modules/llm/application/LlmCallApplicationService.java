@@ -175,12 +175,15 @@ public class LlmCallApplicationService {
             ProviderConfigRefDto providerConfig,
             boolean streamOutput,
             ProviderRuntimeUseCase useCase) {
-        ModelSelection selection = requireSelection(requestedSelection);
-        String providerName = firstNonBlank(requestedProviderName, selection.getProvider());
+        ModelSelection selection = requireSelection(requestedSelection, useCase);
+        String selectionProvider = selection == null ? null : selection.getProvider();
+        String providerName = firstNonBlank(requestedProviderName, selectionProvider);
         if (providerName == null) {
             throw new BizException(ErrorCodes.INVALID_PROVIDER, "Provider is required");
         }
-        ModelSelection normalizedSelection = new ModelSelection(providerName, selection.getModel());
+        ModelSelection normalizedSelection = new ModelSelection(
+                providerName,
+                selection == null ? null : selection.getModel());
         ProviderRuntimeProfile runtimeProfile = resolveRuntimeProfile(
                 requestContext,
                 normalizedSelection,
@@ -225,13 +228,17 @@ public class LlmCallApplicationService {
     }
 
     /**
-     * llmcall 兼容契约要求 model 必填，provider 可在后续 fallback 中补齐。
+     * 用户主链路 chat 必须显式选择模型；低风险工具链路允许 runtime profile defaultModel 兜底。
      */
-    private ModelSelection requireSelection(ModelSelection selection) {
-        if (selection == null || isBlank(selection.getModel())) {
+    private ModelSelection requireSelection(ModelSelection selection, ProviderRuntimeUseCase useCase) {
+        if (requiresExplicitModel(useCase) && (selection == null || isBlank(selection.getModel()))) {
             throw new BizException(ErrorCodes.INVALID_MODEL, "Model is required");
         }
         return selection;
+    }
+
+    private boolean requiresExplicitModel(ProviderRuntimeUseCase useCase) {
+        return useCase == ProviderRuntimeUseCase.CHAT_STREAM;
     }
 
     /**

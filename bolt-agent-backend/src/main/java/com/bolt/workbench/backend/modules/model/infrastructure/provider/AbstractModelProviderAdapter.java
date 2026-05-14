@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.model.infrastructure.provider;
 
+import com.bolt.workbench.backend.modules.model.domain.DynamicModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.ProviderCapabilities;
@@ -58,7 +59,15 @@ public abstract class AbstractModelProviderAdapter implements ModelProvider {
                 staticModels,
                 descriptor.getApiKeyLink(),
                 descriptor.getLabelForGetApiKey(),
-                descriptor.getIcon());
+                descriptor.getIcon(),
+                descriptor.getDisplayName() == null ? descriptor.getName() : descriptor.getDisplayName(),
+                descriptor.getEnabled(),
+                descriptor.getImplemented(),
+                this instanceof DynamicModelProvider,
+                runtimeConfig == null ? null : runtimeConfig.effectiveModelDiscoveryMode(),
+                runtimeConfig == null ? null : runtimeConfig.isCredentialOptional(),
+                descriptor.getOpenAiCompatible(),
+                descriptor.getLocalRuntime());
     }
 
     @Override

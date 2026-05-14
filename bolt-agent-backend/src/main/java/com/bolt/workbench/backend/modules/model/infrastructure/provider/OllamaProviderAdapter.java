@@ -22,6 +22,7 @@ public class OllamaProviderAdapter extends AbstractModelProviderAdapter implemen
                 objectMapper,
                 ProviderDescriptor.builder()
                         .name("Ollama")
+                        .localRuntime(true)
                         .apiKeyLink("https://ollama.com/download")
                         .labelForGetApiKey("Download Ollama")
                         .icon("i-ph:cloud-arrow-down")
@@ -32,6 +33,7 @@ public class OllamaProviderAdapter extends AbstractModelProviderAdapter implemen
                         .supportsCustomBaseUrl(true)
                         .credentialOptional(true)
                         .publicModelDiscovery(true)
+                        .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.LOCAL)
                         .build(),
                 List.of());
         this.localRuntimeUrlResolver = localRuntimeUrlResolver;

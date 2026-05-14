@@ -14,4 +14,5 @@ public class ModelsResponseDto {
     private List<ModelInfoDto> modelList;
     private List<ProviderInfoDto> providers;
     private ProviderInfoDto defaultProvider;
+    private List<ProviderDiscoveryStatusDto> providerDiscovery;
 }

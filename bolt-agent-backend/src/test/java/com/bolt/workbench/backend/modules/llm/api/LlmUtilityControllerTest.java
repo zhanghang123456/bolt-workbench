@@ -230,10 +230,12 @@ class LlmUtilityControllerTest {
      * 验证流开始前的参数错误返回 400 纯文本，避免全局异常处理改写成 JSON。
      */
     @Test
-    void shouldReturnPlainBadRequestWhenEnhancerModelMissing() {
+    void shouldAllowEnhancerModelMissingForRuntimeProfileDefault() {
+        EnhancePromptApplicationService enhanceService = Mockito.mock(EnhancePromptApplicationService.class);
+        Mockito.when(enhanceService.enhance(any())).thenReturn(Flux.just("enhanced"));
         WebTestClient client = client(
                 Mockito.mock(LlmCallApplicationService.class),
-                Mockito.mock(EnhancePromptApplicationService.class),
+                enhanceService,
                 passthroughExtractor());
 
         String body = client.post()
@@ -246,15 +248,20 @@ class LlmUtilityControllerTest {
                         }
                         """)
                 .exchange()
-                .expectStatus().isBadRequest()
-                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_PLAIN)
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
                 .expectBody(String.class)
                 .returnResult()
                 .getResponseBody();
 
-        assertEquals("Invalid or missing model", body);
+        assertEquals("enhanced", body);
         assertFalse(body.contains("data:"));
         assertFalse(body.contains("{\"error\":"));
+
+        ArgumentCaptor<PromptEnhancementCommand> commandCaptor = ArgumentCaptor.forClass(PromptEnhancementCommand.class);
+        Mockito.verify(enhanceService).enhance(commandCaptor.capture());
+        assertEquals("OpenAI", commandCaptor.getValue().getProviderName());
+        assertEquals(null, commandCaptor.getValue().getModelSelection().getModel());
     }
 
     /**
@@ -361,25 +368,36 @@ class LlmUtilityControllerTest {
     }
 
     @Test
-    void shouldReturnBadRequestWhenModelMissing() {
+    void shouldAllowLlmCallModelMissingForRuntimeProfileDefault() {
+        LlmCallApplicationService service = Mockito.mock(LlmCallApplicationService.class);
+        Mockito.when(service.execute(any())).thenReturn(LlmExecutionResult.builder()
+                .text("default model response")
+                .finishReason("STOP")
+                .usage(new LlmUsage(1, 1, 2))
+                .providerMetadata(Map.of())
+                .build());
         WebTestClient client = client(
-                Mockito.mock(LlmCallApplicationService.class),
+                service,
                 Mockito.mock(EnhancePromptApplicationService.class),
                 passthroughExtractor());
 
-        client.post()
+        String body = client.post()
                 .uri("/api/llmcall")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(new LlmCallRequestDto("system", "create a todo app", null, new LlmProviderDto("OpenAI", null, null), null, null, null, null, null, null))
                 .exchange()
-                .expectStatus().isBadRequest()
+                .expectStatus().isOk()
                 .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
-                .expectBody()
-                .jsonPath("$.error").isEqualTo(true)
-                .jsonPath("$.message").isEqualTo("Invalid or missing model")
-                .jsonPath("$.statusCode").isEqualTo(400)
-                .jsonPath("$.isRetryable").isEqualTo(false)
-                .jsonPath("$.provider").isEqualTo("OpenAI");
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertNotNull(body);
+        assertTrue(body.contains("default model response"));
+        ArgumentCaptor<LlmExecutionCommand> commandCaptor = ArgumentCaptor.forClass(LlmExecutionCommand.class);
+        Mockito.verify(service).execute(commandCaptor.capture());
+        assertEquals("OpenAI", commandCaptor.getValue().getProviderName());
+        assertEquals(null, commandCaptor.getValue().getModelSelection().getModel());
     }
 
     @Test
@@ -405,8 +423,9 @@ class LlmUtilityControllerTest {
     }
 
     @Test
-    void shouldReturnPlainBadRequestWhenLlmCallStreamModelMissing() {
+    void shouldAllowLlmCallStreamModelMissingForRuntimeProfileDefault() {
         LlmCallApplicationService service = Mockito.mock(LlmCallApplicationService.class);
+        Mockito.when(service.stream(any())).thenReturn(Flux.just("token"));
         WebTestClient client = client(
                 service,
                 Mockito.mock(EnhancePromptApplicationService.class),
@@ -424,18 +443,21 @@ class LlmUtilityControllerTest {
                         }
                         """)
                 .exchange()
-                .expectStatus().isBadRequest()
+                .expectStatus().isOk()
                 .expectHeader().contentType("text/plain;charset=UTF-8")
                 .expectBody(String.class)
                 .returnResult()
                 .getResponseBody();
 
         assertNotNull(body);
-        assertEquals("Invalid or missing model", body);
+        assertEquals("token", body);
         assertFalse(body.contains("data:"));
         assertFalse(body.contains("event:"));
         assertFalse(body.contains("{\"error\":"));
-        Mockito.verifyNoInteractions(service);
+        ArgumentCaptor<LlmExecutionCommand> commandCaptor = ArgumentCaptor.forClass(LlmExecutionCommand.class);
+        Mockito.verify(service).stream(commandCaptor.capture());
+        assertEquals("OpenAI", commandCaptor.getValue().getProviderName());
+        assertEquals(null, commandCaptor.getValue().getModelSelection().getModel());
     }
 
     @Test

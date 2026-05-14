@@ -22,6 +22,7 @@ public class LmStudioProviderAdapter extends AbstractModelProviderAdapter implem
                 objectMapper,
                 ProviderDescriptor.builder()
                         .name("LMStudio")
+                        .localRuntime(true)
                         .apiKeyLink("https://lmstudio.ai/")
                         .labelForGetApiKey("Get LMStudio")
                         .icon("i-ph:cloud-arrow-down")
@@ -33,6 +34,7 @@ public class LmStudioProviderAdapter extends AbstractModelProviderAdapter implem
                         .supportsCustomBaseUrl(true)
                         .credentialOptional(true)
                         .publicModelDiscovery(true)
+                        .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.LOCAL)
                         .build(),
                 List.of());
         this.localRuntimeUrlResolver = localRuntimeUrlResolver;

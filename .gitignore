@@ -6,8 +6,8 @@
 target/
 **/target/
 /docs/*
-!/docs/spec/
-!/docs/spec/**
+!/docs/specs/
+!/docs/specs/**
 
 
 # Logs
@@ -18,7 +18,6 @@ logs/
 .env
 .env.local
 .env.*.local
-AGENTS.md
 
 # IDE / Editor
 .idea/
@@ -41,4 +40,3 @@ Desktop.ini
 *.swp
 *.local
 *~
-

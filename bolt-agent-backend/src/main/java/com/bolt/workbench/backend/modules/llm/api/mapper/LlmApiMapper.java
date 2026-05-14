@@ -34,7 +34,8 @@ public class LlmApiMapper {
     private final BoltContractMessageParser boltContractMessageParser;
 
     /**
-     * 将 legacy /api/llmcall 请求归一化为应用层命令，并在边界处补齐默认值校验。
+     * 将 legacy /api/llmcall 请求归一化为应用层命令。
+     * model 允许为空，交由 runtime profile 的 defaultModel 兜底；provider 仍在边界处必填。
      */
     public LlmExecutionCommand toExecutionCommand(LlmCallRequestDto request) {
         String rawMessage = requireMessage(request == null ? null : request.getMessage(), "message");
@@ -153,9 +154,6 @@ public class LlmApiMapper {
                 legacyModel,
                 fallbackSelection == null ? null : fallbackSelection.getModel());
 
-        if (!hasText(model)) {
-            throw new BizException(ErrorCodes.INVALID_MODEL, "Model is required");
-        }
         if (!hasText(provider)) {
             throw new BizException(ErrorCodes.INVALID_PROVIDER, "Provider is required");
         }

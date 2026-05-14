@@ -6,12 +6,14 @@ import com.bolt.workbench.backend.modules.model.api.dto.response.ModelCapability
 import com.bolt.workbench.backend.modules.model.api.dto.response.ModelCapabilityValidationDto;
 import com.bolt.workbench.backend.modules.model.api.dto.response.ModelInfoDto;
 import com.bolt.workbench.backend.modules.model.api.dto.response.ModelsResponseDto;
+import com.bolt.workbench.backend.modules.model.api.dto.response.ProviderDiscoveryStatusDto;
 import com.bolt.workbench.backend.modules.model.api.dto.response.ProviderInfoDto;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationResult;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityViolation;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityWarning;
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelListResult;
+import com.bolt.workbench.backend.modules.model.domain.ModelDiscoveryResult;
 import com.bolt.workbench.backend.modules.model.domain.ProviderInfo;
 import com.bolt.workbench.backend.modules.model.domain.ProviderSetting;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
@@ -64,12 +66,22 @@ public final class ModelApiMapper {
         if (providerInfo == null) {
             return null;
         }
+        ModelDiscoveryResult discoveryResult = result == null ? null : result.findDiscoveryResult(providerInfo.getName());
         return new ProviderInfoDto(
                 providerInfo.getName(),
                 toModelInfoDtos(providerInfo.getStaticModels(), result),
                 providerInfo.getApiKeyLink(),
                 providerInfo.getLabelForGetApiKey(),
-                providerInfo.getIcon());
+                providerInfo.getIcon(),
+                providerInfo.getEnabled(),
+                providerInfo.getImplemented(),
+                providerInfo.getSupportsDynamicModels(),
+                providerInfo.getModelDiscoveryMode() == null && discoveryResult != null
+                        ? discoveryResult.getMode()
+                        : providerInfo.getModelDiscoveryMode(),
+                providerInfo.getCredentialOptional(),
+                providerInfo.getOpenAiCompatible(),
+                providerInfo.getLocalRuntime());
     }
 
     /**
@@ -89,12 +101,31 @@ public final class ModelApiMapper {
      */
     public static ModelsResponseDto toModelsResponseDto(ModelListResult result) {
         if (result == null) {
-            return new ModelsResponseDto(List.of(), List.of(), null);
+            return new ModelsResponseDto(List.of(), List.of(), null, List.of());
         }
         return new ModelsResponseDto(
                 toModelInfoDtos(result.getModelList(), result),
                 toProviderInfoDtos(result.getProviders(), result),
-                toProviderInfoDto(result.getDefaultProvider(), result));
+                toProviderInfoDto(result.getDefaultProvider(), result),
+                toProviderDiscoveryStatusDtos(result));
+    }
+
+    private static List<ProviderDiscoveryStatusDto> toProviderDiscoveryStatusDtos(ModelListResult result) {
+        if (result == null || result.getProviders() == null) {
+            return List.of();
+        }
+        return result.getProviders().stream()
+                .map(providerInfo -> {
+                    ModelDiscoveryResult discoveryResult = result.findDiscoveryResult(providerInfo.getName());
+                    return new ProviderDiscoveryStatusDto(
+                            providerInfo.getName(),
+                            providerInfo.getImplemented() == null || Boolean.TRUE.equals(providerInfo.getImplemented()),
+                            discoveryResult != null && discoveryResult.isAttempted(),
+                            discoveryResult != null && discoveryResult.isSucceeded(),
+                            discoveryResult == null ? providerInfo.getModelDiscoveryMode() : discoveryResult.getMode(),
+                            discoveryResult == null ? null : discoveryResult.getFailureCode());
+                })
+                .toList();
     }
 
     public static ProviderSetting toProviderSetting(ProviderSettingDto providerSettingDto) {

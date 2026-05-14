@@ -32,6 +32,7 @@ public class OpenRouterProviderAdapter extends AbstractModelProviderAdapter impl
                         .apiTokenEnvKey("OPEN_ROUTER_API_KEY")
                         .supportsCustomBaseUrl(true)
                         .publicModelDiscovery(true)
+                        .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.PUBLIC)
                         .build(),
                 STATIC_MODELS);
     }

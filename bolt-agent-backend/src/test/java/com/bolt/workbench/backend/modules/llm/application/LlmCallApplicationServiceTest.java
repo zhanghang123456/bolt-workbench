@@ -298,6 +298,78 @@ class LlmCallApplicationServiceTest {
     }
 
     /**
+     * 低风险 llmcall 链路缺 model 时应进入 runtime resolver，由 profile.defaultModel 兜底。
+     */
+    @Test
+    void shouldAllowLlmCallMissingModelAndUseRuntimeDefaultModel() {
+        ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
+        ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
+        ProviderModelFactoryRouter providerModelFactoryRouter = Mockito.mock(ProviderModelFactoryRouter.class);
+        LlmCallApplicationService service = new LlmCallApplicationService(
+                modelCatalogApplicationService,
+                runtimeResolutionService,
+                providerModelFactoryRouter,
+                tokenLimitPolicy(),
+                new ReasoningModelPolicy(),
+                Mockito.mock(LangChain4jLlmExecutor.class));
+        ProviderRuntimeProfile runtimeProfile = runtimeProfile("OpenAI", "gpt-4.1-mini", "https://profile.example.com/v1", false);
+
+        when(runtimeResolutionService.resolve(any())).thenReturn(ProviderRuntimeResolutionResult.builder()
+                .runtimeProfile(runtimeProfile)
+                .build());
+        when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
+                .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4.1-mini", "GPT-4.1 mini", "OpenAI", 128000, 16384)), List.of(), null));
+        when(providerModelFactoryRouter.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
+
+        LlmCallApplicationService.PreparedExecution preparedExecution = service.prepareExecution(LlmExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-default", "req-default", null, null, null, Map.of(), Map.of()))
+                .modelSelection(new ModelSelection("OpenAI", null))
+                .providerName("OpenAI")
+                .prompt(LlmPrompt.singleUserMessage("system", "message"))
+                .options(new LlmExecutionOptions(null, null, null, null, null, false))
+                .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
+                .build());
+
+        ArgumentCaptor<com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionCommand> commandCaptor =
+                ArgumentCaptor.forClass(com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionCommand.class);
+        verify(runtimeResolutionService).resolve(commandCaptor.capture());
+        assertEquals(ProviderRuntimeUseCase.LLM_CALL, commandCaptor.getValue().getUseCase());
+        assertEquals("OpenAI", commandCaptor.getValue().getModelSelection().getProvider());
+        assertEquals(null, commandCaptor.getValue().getModelSelection().getModel());
+        assertEquals("gpt-4.1-mini", preparedExecution.getBridge().getModelSelection().getModel());
+    }
+
+    /**
+     * chat 是用户主链路，缺 model 必须继续前置失败，不能偷偷落到 profile.defaultModel。
+     */
+    @Test
+    void shouldRejectChatStreamMissingModelBeforeRuntimeResolution() {
+        ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
+        LlmCallApplicationService service = new LlmCallApplicationService(
+                Mockito.mock(ModelCatalogApplicationService.class),
+                runtimeResolutionService,
+                Mockito.mock(ProviderModelFactoryRouter.class),
+                tokenLimitPolicy(),
+                new ReasoningModelPolicy(),
+                Mockito.mock(LangChain4jLlmExecutor.class),
+                Mockito.mock(LangChain4jStreamingLlmExecutor.class));
+
+        BizException exception = assertThrows(BizException.class, () -> service.prepareExecution(
+                LlmExecutionCommand.builder()
+                        .requestContext(new RequestContext("trace-chat-missing", "req-chat-missing", null, null, null, Map.of(), Map.of()))
+                        .modelSelection(new ModelSelection("OpenAI", null))
+                        .providerName("OpenAI")
+                        .prompt(LlmPrompt.singleUserMessage("system", "message"))
+                        .options(new LlmExecutionOptions(null, 256, null, null, null, true))
+                        .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
+                        .build(),
+                ProviderRuntimeUseCase.CHAT_STREAM));
+
+        assertEquals(ErrorCodes.INVALID_MODEL, exception.getCode());
+        Mockito.verifyNoInteractions(runtimeResolutionService);
+    }
+
+    /**
      * 验证同步入口仍会拒绝 streamOutput=true，避免外部契约被悄悄改变。
      */
     @Test

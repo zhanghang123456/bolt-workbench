@@ -3,6 +3,7 @@ package com.bolt.workbench.backend.modules.model.api.mapper;
 import com.bolt.workbench.backend.modules.model.api.dto.response.ModelsResponseDto;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationResult;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityWarning;
+import com.bolt.workbench.backend.modules.model.domain.ModelDiscoveryResult;
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelListResult;
 import com.bolt.workbench.backend.modules.model.domain.ProviderInfo;
@@ -13,6 +14,7 @@ import com.bolt.workbench.backend.modules.model.domain.capability.CodingCapabili
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilitySource;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelLifecycleStatus;
+import com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -44,7 +46,12 @@ class ModelApiMapperTest {
                 List.of(providerInfo),
                 providerInfo,
                 Map.of("OpenAI:gpt-4o-mini", capabilityProfile()),
-                Map.of("OpenAI:gpt-4o-mini", validationResult()));
+                Map.of("OpenAI:gpt-4o-mini", validationResult()),
+                Map.of("OpenAI", ModelDiscoveryResult.succeeded(
+                        "OpenAI",
+                        ModelDiscoveryMode.CREDENTIAL_REQUIRED,
+                        true,
+                        List.of(modelInfo))));
 
         ModelsResponseDto responseDto = ModelApiMapper.toModelsResponseDto(result);
 
@@ -58,12 +65,18 @@ class ModelApiMapperTest {
         assertEquals("OpenAI", responseDto.getProviders().getFirst().getName());
         assertEquals("https://platform.openai.com/api-keys", responseDto.getProviders().getFirst().getApiKeyLink());
         assertEquals("OpenAI", responseDto.getDefaultProvider().getName());
+        assertEquals(1, responseDto.getProviderDiscovery().size());
+        assertEquals("OpenAI", responseDto.getProviderDiscovery().getFirst().getProvider());
+        assertTrue(responseDto.getProviderDiscovery().getFirst().isDynamicDiscoveryAttempted());
+        assertTrue(responseDto.getProviderDiscovery().getFirst().isDynamicDiscoverySucceeded());
+        assertEquals(ModelDiscoveryMode.CREDENTIAL_REQUIRED, responseDto.getProviderDiscovery().getFirst().getModelDiscoveryMode());
 
         String body = objectMapper.writeValueAsString(responseDto);
         assertTrue(body.startsWith("{\"modelList\":"));
         assertTrue(body.contains("\"maxCompletionTokens\":16384"));
         assertTrue(body.contains("\"capability\""));
         assertTrue(body.contains("\"validation\""));
+        assertTrue(body.contains("\"providerDiscovery\""));
         assertTrue(body.contains("\"getApiKeyLink\":\"https://platform.openai.com/api-keys\""));
     }
 

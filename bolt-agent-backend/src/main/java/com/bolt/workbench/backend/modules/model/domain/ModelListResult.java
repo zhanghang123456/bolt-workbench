@@ -18,12 +18,13 @@ public class ModelListResult {
     private ProviderInfo defaultProvider;
     private Map<String, ModelCapabilityProfile> capabilityProfiles;
     private Map<String, ModelCapabilityValidationResult> validationResults;
+    private Map<String, ModelDiscoveryResult> discoveryResults;
 
     /**
      * 保持旧链路仍可使用三参构造，新增能力字段默认按空映射处理。
      */
     public ModelListResult(List<ModelInfo> modelList, List<ProviderInfo> providers, ProviderInfo defaultProvider) {
-        this(modelList, providers, defaultProvider, Map.of(), Map.of());
+        this(modelList, providers, defaultProvider, Map.of(), Map.of(), Map.of());
     }
 
     /**
@@ -35,11 +36,25 @@ public class ModelListResult {
             ProviderInfo defaultProvider,
             Map<String, ModelCapabilityProfile> capabilityProfiles,
             Map<String, ModelCapabilityValidationResult> validationResults) {
+        this(modelList, providers, defaultProvider, capabilityProfiles, validationResults, Map.of());
+    }
+
+    /**
+     * 目录结果同时携带 Provider 发现状态，供 API mapper 做 additive 输出。
+     */
+    public ModelListResult(
+            List<ModelInfo> modelList,
+            List<ProviderInfo> providers,
+            ProviderInfo defaultProvider,
+            Map<String, ModelCapabilityProfile> capabilityProfiles,
+            Map<String, ModelCapabilityValidationResult> validationResults,
+            Map<String, ModelDiscoveryResult> discoveryResults) {
         this.modelList = modelList;
         this.providers = providers;
         this.defaultProvider = defaultProvider;
         this.capabilityProfiles = capabilityProfiles;
         this.validationResults = validationResults;
+        this.discoveryResults = discoveryResults;
     }
 
     /**
@@ -54,6 +69,13 @@ public class ModelListResult {
      */
     public ModelCapabilityValidationResult findValidationResult(ModelInfo modelInfo) {
         return modelInfo == null || validationResults == null ? null : validationResults.get(composeKey(modelInfo));
+    }
+
+    /**
+     * 统一暴露 Provider 动态发现状态。
+     */
+    public ModelDiscoveryResult findDiscoveryResult(String provider) {
+        return provider == null || discoveryResults == null ? null : discoveryResults.get(provider);
     }
 
     /**

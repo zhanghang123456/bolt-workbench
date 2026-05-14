@@ -33,6 +33,7 @@ public class AnthropicProviderAdapter extends AbstractModelProviderAdapter imple
                         .defaultBaseUrl("https://api.anthropic.com/v1")
                         .apiTokenEnvKey("ANTHROPIC_API_KEY")
                         .supportsCustomBaseUrl(true)
+                        .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.CREDENTIAL_REQUIRED)
                         .build(),
                 STATIC_MODELS);
     }

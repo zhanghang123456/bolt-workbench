@@ -97,7 +97,7 @@ class LlmApiMapperTest {
     }
 
     @Test
-    void shouldThrowBizExceptionWhenModelMissing() {
+    void shouldAllowLlmCallModelMissingForRuntimeProfileDefault() {
         LlmCallRequestDto request = new LlmCallRequestDto(
                 null,
                 "Hello",
@@ -110,9 +110,28 @@ class LlmApiMapperTest {
                 null,
                 null);
 
-        BizException exception = assertThrows(BizException.class, () -> mapper.toExecutionCommand(request));
+        var command = mapper.toExecutionCommand(request);
 
-        assertEquals("Model is required", exception.getMessage());
+        assertEquals("OpenAI", command.getModelSelection().getProvider());
+        assertEquals(null, command.getModelSelection().getModel());
+    }
+
+    @Test
+    void shouldAllowEnhancerModelMissingForRuntimeProfileDefault() {
+        EnhancePromptRequestDto request = new EnhancePromptRequestDto(
+                "Polish this prompt",
+                null,
+                new LlmProviderDto("OpenAI", null, null),
+                Map.of(),
+                null,
+                null,
+                null,
+                null);
+
+        var command = mapper.toPromptEnhancementCommand(request);
+
+        assertEquals("OpenAI", command.getModelSelection().getProvider());
+        assertEquals(null, command.getModelSelection().getModel());
     }
 
     @Test

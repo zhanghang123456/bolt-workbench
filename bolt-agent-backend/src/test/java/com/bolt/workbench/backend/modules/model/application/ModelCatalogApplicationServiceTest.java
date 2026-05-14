@@ -23,6 +23,7 @@ import com.bolt.workbench.backend.modules.model.domain.capability.CapabilitySupp
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilitySource;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelLifecycleStatus;
+import com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode;
 import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCachePolicy;
 import com.bolt.workbench.backend.modules.model.infrastructure.cache.InMemoryDynamicModelCache;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.CompositeCredentialResolver;
@@ -113,6 +114,9 @@ class ModelCatalogApplicationServiceTest {
         assertEquals(2, firstResult.getModelList().size());
         assertEquals(1, fetchCount.get());
         assertEquals(2, secondResult.getModelList().size());
+        assertTrue(firstResult.findDiscoveryResult("OpenAI").isAttempted());
+        assertTrue(firstResult.findDiscoveryResult("OpenAI").isSucceeded());
+        assertEquals(ModelDiscoveryMode.CREDENTIAL_REQUIRED, firstResult.findDiscoveryResult("OpenAI").getMode());
     }
 
     /**
@@ -215,6 +219,9 @@ class ModelCatalogApplicationServiceTest {
 
         assertEquals(2, result.getModelList().size());
         assertEquals(1, fetchCount.get());
+        assertTrue(result.findDiscoveryResult("OpenRouter").isAttempted());
+        assertTrue(result.findDiscoveryResult("OpenRouter").isSucceeded());
+        assertEquals(ModelDiscoveryMode.PUBLIC, result.findDiscoveryResult("OpenRouter").getMode());
     }
 
     /**

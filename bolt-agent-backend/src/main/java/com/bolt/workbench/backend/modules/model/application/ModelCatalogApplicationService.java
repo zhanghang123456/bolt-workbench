@@ -11,10 +11,12 @@ import com.bolt.workbench.backend.modules.model.application.capability.ModelCapa
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationService;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityViolation;
 import com.bolt.workbench.backend.modules.model.domain.DynamicModelProvider;
+import com.bolt.workbench.backend.modules.model.domain.ModelDiscoveryResult;
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelListResult;
 import com.bolt.workbench.backend.modules.model.domain.ModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
+import com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode;
 import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCache;
 import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCacheKey;
 import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCachePolicy;
@@ -52,14 +54,17 @@ public class ModelCatalogApplicationService {
         List<ModelInfo> modelList = new ArrayList<>();
         Map<String, ModelCapabilityProfile> capabilityProfiles = new LinkedHashMap<>();
         Map<String, ModelCapabilityValidationResult> validationResults = new LinkedHashMap<>();
+        Map<String, ModelDiscoveryResult> discoveryResults = new LinkedHashMap<>();
 
         for (ModelProvider provider : allProviders) {
             if (!isEnabled(provider, providerSettings)) {
                 continue;
             }
+            CatalogBuildResult catalogBuildResult = buildCatalogModels(provider, query);
+            discoveryResults.put(provider.name(), catalogBuildResult.discoveryResult());
             appendCatalogScope(
                     provider.name(),
-                    buildCatalogModels(provider, query),
+                    catalogBuildResult.models(),
                     query,
                     modelList,
                     capabilityProfiles,
@@ -72,7 +77,8 @@ public class ModelCatalogApplicationService {
                 providerApplicationService.allProviderInfos(),
                 providerApplicationService.defaultProviderInfo(),
                 Map.copyOf(capabilityProfiles),
-                Map.copyOf(validationResults));
+                Map.copyOf(validationResults),
+                Map.copyOf(discoveryResults));
     }
 
     /**
@@ -91,10 +97,13 @@ public class ModelCatalogApplicationService {
         List<ModelInfo> modelList = new ArrayList<>();
         Map<String, ModelCapabilityProfile> capabilityProfiles = new LinkedHashMap<>();
         Map<String, ModelCapabilityValidationResult> validationResults = new LinkedHashMap<>();
+        Map<String, ModelDiscoveryResult> discoveryResults = new LinkedHashMap<>();
 
+        CatalogBuildResult catalogBuildResult = buildCatalogModels(provider, query);
+        discoveryResults.put(provider.name(), catalogBuildResult.discoveryResult());
         appendCatalogScope(
                 provider.name(),
-                buildCatalogModels(provider, query),
+                catalogBuildResult.models(),
                 query,
                 modelList,
                 capabilityProfiles,
@@ -106,16 +115,17 @@ public class ModelCatalogApplicationService {
                 providerApplicationService.allProviderInfos(),
                 providerApplicationService.defaultProviderInfo(),
                 Map.copyOf(capabilityProfiles),
-                Map.copyOf(validationResults));
+                Map.copyOf(validationResults),
+                Map.copyOf(discoveryResults));
     }
 
     /**
      * 合并静态模型、动态模型与 capability-only 模型，确保 DB override 也能体现在目录里。
      */
-    private List<ModelInfo> buildCatalogModels(ModelProvider provider, ModelCatalogQuery query) {
+    private CatalogBuildResult buildCatalogModels(ModelProvider provider, ModelCatalogQuery query) {
         List<ModelInfo> staticModels = new ArrayList<>(provider.staticModels());
-        List<ModelInfo> dynamicModels = loadDynamicModels(provider, query);
-        List<ModelInfo> mergedModels = new ArrayList<>(mergePreferDynamic(dynamicModels, staticModels));
+        ModelDiscoveryResult discoveryResult = loadDynamicModels(provider, query);
+        List<ModelInfo> mergedModels = new ArrayList<>(mergePreferDynamic(discoveryResult.getDynamicModels(), staticModels));
         Map<String, ModelInfo> modelsByKey = new LinkedHashMap<>();
 
         for (ModelInfo modelInfo : mergedModels) {
@@ -125,7 +135,13 @@ public class ModelCatalogApplicationService {
             String key = composeKey(provider.name(), capabilityProfile.getModel());
             modelsByKey.putIfAbsent(key, toModelInfo(capabilityProfile));
         }
-        return new ArrayList<>(modelsByKey.values());
+        return new CatalogBuildResult(new ArrayList<>(modelsByKey.values()), discoveryResult);
+    }
+
+    /**
+     * 单 Provider 目录构建结果，避免动态发现状态在合并模型时丢失。
+     */
+    private record CatalogBuildResult(List<ModelInfo> models, ModelDiscoveryResult discoveryResult) {
     }
 
     /**
@@ -178,9 +194,10 @@ public class ModelCatalogApplicationService {
     /**
      * 动态模型查询失败时保持旧目录可用，只记录日志并回退到静态模型。
      */
-    private List<ModelInfo> loadDynamicModels(ModelProvider provider, ModelCatalogQuery query) {
+    private ModelDiscoveryResult loadDynamicModels(ModelProvider provider, ModelCatalogQuery query) {
+        ModelDiscoveryMode discoveryMode = resolveDiscoveryMode(provider);
         if (!(provider instanceof DynamicModelProvider dynamicModelProvider)) {
-            return List.of();
+            return ModelDiscoveryResult.notAttempted(provider.name(), ModelDiscoveryMode.STATIC_ONLY, "DYNAMIC_DISCOVERY_UNSUPPORTED");
         }
         ProviderCredentialContext context;
         try {
@@ -204,7 +221,7 @@ public class ModelCatalogApplicationService {
                         "Skip dynamic model discovery for provider={} because credential is unavailable for catalog listing, code={}",
                         provider.name(),
                         exception.getCode());
-                return List.of();
+                return ModelDiscoveryResult.notAttempted(provider.name(), discoveryMode, exception.getCode());
             }
             else {
                 throw exception;
@@ -228,16 +245,16 @@ public class ModelCatalogApplicationService {
                     "Dynamic model discovery cache hit provider={} modelCount={}",
                     provider.name(),
                     cachedModels.size());
-            return cachedModels;
+            return ModelDiscoveryResult.succeeded(provider.name(), discoveryMode, context.hasApiKey(), cachedModels);
         }
         log.info("Dynamic model discovery cache miss provider={}", provider.name());
-        return fetchAndCache(dynamicModelProvider, context);
+        return fetchAndCache(dynamicModelProvider, context, discoveryMode);
     }
 
     /**
      * 统一包裹动态发现与缓存写入，避免 provider 适配器异常直接中断目录查询。
      */
-    private List<ModelInfo> fetchAndCache(DynamicModelProvider provider, ProviderCredentialContext context) {
+    private ModelDiscoveryResult fetchAndCache(DynamicModelProvider provider, ProviderCredentialContext context, ModelDiscoveryMode discoveryMode) {
         try {
             List<ModelInfo> dynamicModels = provider.fetchDynamicModels(context, false);
             DynamicModelCacheKey cacheKey = DynamicModelCacheKey.fromContext(context);
@@ -247,10 +264,10 @@ public class ModelCatalogApplicationService {
                     provider.name(),
                     dynamicModels.size(),
                     context.getCredentialSource());
-            return dynamicModels;
+            return ModelDiscoveryResult.succeeded(provider.name(), discoveryMode, context.hasApiKey(), dynamicModels);
         } catch (Exception exception) {
             log.warn("Failed to fetch dynamic models for provider {}", provider.name(), exception);
-            return List.of();
+            return ModelDiscoveryResult.failed(provider.name(), discoveryMode, context.hasApiKey(), "DYNAMIC_DISCOVERY_FAILED", exception.getClass().getSimpleName());
         }
     }
 
@@ -307,6 +324,7 @@ public class ModelCatalogApplicationService {
                 providerApplicationService.allProviderInfos(),
                 providerApplicationService.defaultProviderInfo(),
                 Map.of(),
+                Map.of(),
                 Map.of());
     }
 
@@ -325,8 +343,14 @@ public class ModelCatalogApplicationService {
      * 少数 provider 的模型目录本身是公开接口，目录场景下可不依赖用户 credential。
      */
     private boolean supportsPublicDynamicDiscovery(ModelProvider provider) {
-        return provider != null
-                && provider.runtimeConfig() != null
-                && provider.runtimeConfig().isPublicModelDiscovery();
+        ModelDiscoveryMode discoveryMode = resolveDiscoveryMode(provider);
+        return discoveryMode == ModelDiscoveryMode.PUBLIC || discoveryMode == ModelDiscoveryMode.LOCAL;
+    }
+
+    private ModelDiscoveryMode resolveDiscoveryMode(ModelProvider provider) {
+        if (provider == null || provider.runtimeConfig() == null) {
+            return ModelDiscoveryMode.CREDENTIAL_REQUIRED;
+        }
+        return provider.runtimeConfig().effectiveModelDiscoveryMode();
     }
 }

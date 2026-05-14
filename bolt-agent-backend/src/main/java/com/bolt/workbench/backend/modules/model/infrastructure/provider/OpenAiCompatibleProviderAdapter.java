@@ -24,12 +24,14 @@ public class OpenAiCompatibleProviderAdapter extends AbstractModelProviderAdapte
                 objectMapper,
                 ProviderDescriptor.builder()
                         .name("OpenAILike")
+                        .openAiCompatible(true)
                         .capabilities(new ProviderCapabilities(true, true, true, true, false, true))
                         .build(),
                 ProviderRuntimeConfig.builder()
                         .baseUrlEnvKey("OPENAI_LIKE_API_BASE_URL")
                         .apiTokenEnvKey("OPENAI_LIKE_API_KEY")
                         .supportsCustomBaseUrl(true)
+                        .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.CREDENTIAL_REQUIRED)
                         .build(),
                 List.of());
         this.environment = environment;

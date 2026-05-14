@@ -13,6 +13,15 @@ import lombok.NoArgsConstructor;
 public class ProviderDescriptor {
 
     private String name;
+    private String displayName;
+    @Builder.Default
+    private Boolean enabled = true;
+    @Builder.Default
+    private Boolean implemented = true;
+    @Builder.Default
+    private Boolean openAiCompatible = false;
+    @Builder.Default
+    private Boolean localRuntime = false;
     private String apiKeyLink;
     private String labelForGetApiKey;
     private String icon;
