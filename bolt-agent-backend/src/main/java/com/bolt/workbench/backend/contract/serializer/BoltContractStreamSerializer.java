@@ -10,6 +10,7 @@ import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.TokenEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.ToolResultEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.UsageEventDto;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.LinkedHashMap;
@@ -24,6 +25,11 @@ import static com.bolt.workbench.backend.common.exception.BizGuards.details;
 public class BoltContractStreamSerializer implements StreamEventSerializer {
 
     private final ObjectMapper objectMapper;
+    private final CredentialRedactor credentialRedactor;
+
+    public BoltContractStreamSerializer(ObjectMapper objectMapper) {
+        this(objectMapper, new CredentialRedactor());
+    }
 
     @Override
     public String serialize(StreamEventDto event) {
@@ -45,9 +51,9 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
                 case ToolResultEventDto toolResultEventDto ->
                         protocolLine("a", details(
                                 "toolCallId", toolResultEventDto.getToolCallId(),
-                                "result", toolResultEventDto.getResult()));
+                                "result", credentialRedactor.sanitize(toolResultEventDto.getResult())));
                 case ErrorEventDto errorEventDto ->
-                        protocolLine("3", errorEventDto.getMessage());
+                        protocolLine("3", credentialRedactor.redact(errorEventDto.getMessage()));
                 case DoneEventDto doneEventDto ->
                         protocolLine("d", Map.of(
                                 "finishReason", defaultFinishReason(doneEventDto.getFinishReason()),
@@ -56,7 +62,7 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
                                         "completionTokens", defaultNumber(doneEventDto.getCompletionTokens()),
                                         "totalTokens", defaultNumber(doneEventDto.getTotalTokens()))));
                 default ->
-                        protocolLine("2", java.util.List.of(event));
+                        protocolLine("2", java.util.List.of(credentialRedactor.sanitize(event)));
             };
         } catch (JsonProcessingException exception) {
             throw new BizException(
@@ -73,7 +79,7 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
         progress.put("label", event.getStage());
         progress.put("status", defaultProgressStatus(event.getStatus()));
         progress.put("order", defaultNumber(event.getOrder()));
-        progress.put("message", event.getMessage());
+        progress.put("message", credentialRedactor.redact(event.getMessage()));
         return progress;
     }
 
@@ -81,7 +87,7 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
         Map<String, Object> annotation = new LinkedHashMap<>();
         annotation.put("type", event.getAnnotationType());
         if (event.getPayload() != null) {
-            annotation.putAll(event.getPayload());
+            annotation.putAll(credentialRedactor.sanitizeMap(event.getPayload()));
         }
         return annotation;
     }

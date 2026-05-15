@@ -39,6 +39,7 @@ import org.springframework.stereotype.Service;
 public class DefaultProviderCredentialResolutionService implements ProviderCredentialResolutionService {
 
     private final ProviderResolutionConfig providerResolutionConfig;
+    private final ProviderCredentialResolverProperties providerCredentialResolverProperties;
     private final ProviderProfileCredentialResolver providerProfileCredentialResolver;
     private final RequestBodyCredentialResolver requestBodyCredentialResolver;
     private final HeaderCredentialResolver headerCredentialResolver;
@@ -53,57 +54,89 @@ public class DefaultProviderCredentialResolutionService implements ProviderCrede
     @Override
     public ProviderCredentialResolutionResult resolve(ProviderCredentialResolutionCommand command) {
         ResolutionAccumulator accumulator = ResolutionAccumulator.initialize(command, providerResolutionConfig.getLegacyPriority());
-        Optional<ProviderProfileResolution> profileResolution = providerProfileCredentialResolver.resolve(
-                command.getProfileCandidates(),
-                command.getProviderConfigRef());
-        if (providerResolutionConfig.getLegacyPriority() == ProviderResolutionConfig.LegacyPriority.BEFORE_PROFILE) {
-            applyLegacyResolvers(command, accumulator);
-            applyProfileResolution(profileResolution, accumulator);
-        } else {
-            applyProfileResolution(profileResolution, accumulator);
-            if (providerResolutionConfig.getLegacyPriority() == ProviderResolutionConfig.LegacyPriority.AFTER_PROFILE) {
-                applyLegacyResolvers(command, accumulator);
-            }
-        }
+        applyProfileResolver(command, accumulator);
+        applyEnvAndDefaultResolvers(command, accumulator);
+        applyLegacyResolvers(command, accumulator);
         return finalizeResult(command, accumulator);
     }
 
     /**
-     * 按配置开关执行 legacy resolver 链，保留旧顺序但不让明文泄露到 trace。
+     * profile 作为稳定安全引用来源优先执行；关闭时只记录跳过 trace，不触碰候选 profile。
      */
-    private void applyLegacyResolvers(ProviderCredentialResolutionCommand command, ResolutionAccumulator accumulator) {
-        if (providerResolutionConfig.isAllowRequestBodyCredential()) {
-            applyLegacyResolver(command, accumulator, requestBodyCredentialResolver, "request-body");
+    private void applyProfileResolver(ProviderCredentialResolutionCommand command, ResolutionAccumulator accumulator) {
+        if (!providerCredentialResolverProperties.isProfileEnabled()) {
+            accumulator.appendStep("provider-profile", null, false, false, false, "disabled", null, null, null);
+            return;
         }
-        if (providerResolutionConfig.isAllowHeaderCredential()) {
-            applyLegacyResolver(command, accumulator, headerCredentialResolver, "request-header");
-        }
-        if (providerResolutionConfig.isAllowCookieCredential()) {
-            applyLegacyResolver(command, accumulator, cookieCredentialResolver, "legacy-cookie");
-        }
-        applyLegacyResolver(command, accumulator, envCredentialResolver, "server-env");
-        applyLegacyResolver(command, accumulator, providerDefaultCredentialResolver, "provider-default");
+        Optional<ProviderProfileResolution> profileResolution = providerProfileCredentialResolver.resolve(
+                command.getProfileCandidates(),
+                command.getProviderConfigRef());
+        applyProfileResolution(profileResolution, accumulator);
     }
 
     /**
-     * 单个 legacy resolver 命中后只合并安全字段，secret 仅保留在运行时 accumulator 中。
+     * env/default 是自部署与本地 no-auth provider 的主路径，按契约先于 legacy 输入执行。
      */
-    private void applyLegacyResolver(
+    private void applyEnvAndDefaultResolvers(ProviderCredentialResolutionCommand command, ResolutionAccumulator accumulator) {
+        if (providerCredentialResolverProperties.isEnvEnabled()) {
+            applyCredentialResolver(command, accumulator, envCredentialResolver, "server-env", false);
+        } else {
+            accumulator.appendStep("server-env", null, false, false, false, "disabled", null, null, null);
+        }
+        if (providerCredentialResolverProperties.isDefaultEnabled()) {
+            applyCredentialResolver(command, accumulator, providerDefaultCredentialResolver, "provider-default", false);
+        } else {
+            accumulator.appendStep("provider-default", null, false, false, false, "disabled", null, null, null);
+        }
+    }
+
+    /**
+     * 按配置开关执行 legacy resolver 链，顺序固定为 header/cookie/request-body 且不让明文泄露到 trace。
+     */
+    private void applyLegacyResolvers(ProviderCredentialResolutionCommand command, ResolutionAccumulator accumulator) {
+        if (providerResolutionConfig.getLegacyPriority() == ProviderResolutionConfig.LegacyPriority.DISABLED) {
+            return;
+        }
+        if (providerResolutionConfig.isAllowHeaderCredential()
+                && providerCredentialResolverProperties.getLegacy().isHeaderEnabled()) {
+            applyCredentialResolver(command, accumulator, headerCredentialResolver, "request-header", true);
+        } else {
+            accumulator.appendStep("request-header", null, false, false, true, "disabled", null, null, null);
+        }
+        if (providerResolutionConfig.isAllowCookieCredential()
+                && providerCredentialResolverProperties.getLegacy().isCookieEnabled()) {
+            applyCredentialResolver(command, accumulator, cookieCredentialResolver, "legacy-cookie", true);
+        } else {
+            accumulator.appendStep("legacy-cookie", null, false, false, true, "disabled", null, null, null);
+        }
+        if (providerResolutionConfig.isAllowRequestBodyCredential()
+                && providerCredentialResolverProperties.getLegacy().isRequestBodyEnabled()) {
+            applyCredentialResolver(command, accumulator, requestBodyCredentialResolver, "request-body", true);
+        } else {
+            accumulator.appendStep("request-body", null, false, false, true, "disabled", null, null, null);
+        }
+    }
+
+    /**
+     * 单个 resolver 命中后只合并安全字段，secret 仅保留在运行时 accumulator 中。
+     */
+    private void applyCredentialResolver(
             ProviderCredentialResolutionCommand command,
             ResolutionAccumulator accumulator,
             CredentialResolver resolver,
-            String source) {
+            String source,
+            boolean legacy) {
         Optional<ProviderCredentialContext> optional = resolver.resolve(
                 accumulator.provider,
                 command.getRequestContext(),
                 command.getRequestBody(),
                 command.getRuntimeConfig());
         if (optional.isEmpty()) {
-            accumulator.appendStep(source, null, false, false, true, "not-matched", null, null, null);
+            accumulator.appendStep(source, null, false, false, legacy, "not-matched", null, null, null);
             return;
         }
         ProviderCredentialContext candidate = optional.get();
-        ProviderCredentialRef syntheticRef = buildLegacyRef(accumulator.provider, candidate);
+        ProviderCredentialRef syntheticRef = buildResolverRef(accumulator.provider, candidate, legacy);
         if (accumulator.credentialRef == null && syntheticRef != null) {
             accumulator.credentialRef = syntheticRef;
         }
@@ -120,7 +153,7 @@ public class DefaultProviderCredentialResolutionService implements ProviderCrede
             accumulator.runtimeApiKey = candidate.getApiKey();
             accumulator.runtimeSource = candidate.getCredentialSource();
             accumulator.runtimeSecretHint = credentialRedactor.toSecretHint(candidate.getApiKey());
-            accumulator.legacyUsed = true;
+            accumulator.legacyUsed = accumulator.legacyUsed || legacy;
         }
         boolean selected = syntheticRef != null && syntheticRef.equals(accumulator.credentialRef);
         accumulator.appendStep(
@@ -128,7 +161,7 @@ public class DefaultProviderCredentialResolutionService implements ProviderCrede
                 null,
                 true,
                 selected,
-                true,
+                legacy,
                 "matched",
                 candidate.getCredentialSource(),
                 syntheticRef == null ? null : syntheticRef.getReferenceId(),
@@ -211,6 +244,7 @@ public class DefaultProviderCredentialResolutionService implements ProviderCrede
                         accumulator.resolveSecretHint(),
                         accumulator.resolvedScope,
                         accumulator.legacyUsed);
+        boolean resolved = accumulator.credentialRef != null || accumulator.hasUsableRuntimeCredential() || credentialOptional;
         return ProviderCredentialResolutionResult.builder()
                 .provider(accumulator.provider)
                 .profileId(accumulator.profileId)
@@ -220,25 +254,28 @@ public class DefaultProviderCredentialResolutionService implements ProviderCrede
                 .runtimeCredential(runtimeCredential)
                 .credentialSource(accumulator.resolveCredentialSource())
                 .resolutionTrace(trace)
+                .resolved(resolved)
                 .credentialOptional(credentialOptional)
+                .legacy(accumulator.legacyUsed)
                 .rawSettings(accumulator.rawSettings)
                 .build();
     }
 
     /**
-     * 为 legacy 命中的 secret 生成安全引用，供 trace 和后续运行时对象统一引用。
+     * 为 resolver 命中结果生成安全引用，供 trace 和后续运行时对象统一引用。
      */
-    private ProviderCredentialRef buildLegacyRef(String provider, ProviderCredentialContext candidate) {
+    private ProviderCredentialRef buildResolverRef(String provider, ProviderCredentialContext candidate, boolean legacy) {
         if (candidate == null || candidate.getCredentialSource() == null) {
             return null;
         }
-        String referenceId = "legacy:" + candidate.getCredentialSource().name().toLowerCase() + ":" + provider;
+        String prefix = legacy ? "legacy" : "resolver";
+        String referenceId = prefix + ":" + candidate.getCredentialSource().name().toLowerCase() + ":" + provider;
         return ProviderCredentialRef.builder()
                 .referenceId(referenceId)
                 .credentialSource(candidate.getCredentialSource())
                 .secretHint(credentialRedactor.toSecretHint(candidate.getApiKey()))
                 .managed(false)
-                .legacy(true)
+                .legacy(legacy)
                 .attribute("provider", provider)
                 .build();
     }

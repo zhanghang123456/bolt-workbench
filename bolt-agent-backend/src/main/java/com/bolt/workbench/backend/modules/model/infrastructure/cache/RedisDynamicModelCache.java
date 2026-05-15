@@ -68,6 +68,10 @@ public class RedisDynamicModelCache implements DynamicModelCache {
     }
 
     private String toRedisKey(DynamicModelCacheKey key) {
-        return cacheKeyPolicy.dynamicModelListKey(key.getProviderName(), key.getCredentialHash(), key.getBaseUrlHash());
+        return cacheKeyPolicy.dynamicModelListKey(
+                key.getProviderName(),
+                key.getCredentialHash(),
+                key.getBaseUrlHash(),
+                key.getProfileScopeHash());
     }
 }

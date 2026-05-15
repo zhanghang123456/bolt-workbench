@@ -11,6 +11,8 @@ import com.bolt.workbench.backend.modules.model.application.capability.ModelCapa
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationService;
 import com.bolt.workbench.backend.modules.model.application.credential.ProviderCredentialResolutionResult;
 import com.bolt.workbench.backend.modules.model.application.credential.ProviderCredentialResolutionService;
+import com.bolt.workbench.backend.modules.model.application.discovery.DynamicModelDiscoveryApplicationService;
+import com.bolt.workbench.backend.modules.model.domain.ModelDiscoveryResult;
 import com.bolt.workbench.backend.modules.model.domain.DynamicModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelListResult;
@@ -24,6 +26,7 @@ import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilit
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilitySource;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelLifecycleStatus;
 import com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode;
+import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCacheKey;
 import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCachePolicy;
 import com.bolt.workbench.backend.modules.model.infrastructure.cache.InMemoryDynamicModelCache;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.CompositeCredentialResolver;
@@ -58,7 +61,7 @@ class ModelCatalogApplicationServiceTest {
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("Anthropic", "claude-3-5-sonnet", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE),
                 profile("OpenAI", "gpt-4o", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationService(List.of(anthropic, openAi), ProviderCredentialContext.builder().providerName("OpenAI").build()),
                 new InMemoryDynamicModelCache(),
                 new DynamicModelCachePolicy(),
@@ -92,7 +95,7 @@ class ModelCatalogApplicationServiceTest {
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("OpenAI", "OpenAI-static", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE),
                 profile("OpenAI", "OpenAI-dynamic", CapabilitySupport.UNKNOWN, ModelLifecycleStatus.UNKNOWN));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationService(List.of(provider), ProviderCredentialContext.builder()
                         .providerName("OpenAI")
                         .apiKey("sk-test")
@@ -127,7 +130,7 @@ class ModelCatalogApplicationServiceTest {
         DynamicModelProvider provider = fakeDynamicProvider("OpenRouter", new AtomicInteger(), false);
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("OpenRouter", "OpenRouter-static", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationServiceThrowingCredentialError(List.of(provider)),
                 new InMemoryDynamicModelCache(),
                 new DynamicModelCachePolicy(),
@@ -150,7 +153,7 @@ class ModelCatalogApplicationServiceTest {
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("OpenAI", "OpenAI-static", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE),
                 ModelCapabilityProfile.unknown("OpenAI", "OpenAI-dynamic"));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationService(List.of(provider), ProviderCredentialContext.builder()
                         .providerName("OpenAI")
                         .apiKey("sk-test")
@@ -181,7 +184,7 @@ class ModelCatalogApplicationServiceTest {
         DynamicModelProvider provider = fakeDynamicProvider("OpenRouter", new AtomicInteger(), false);
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("OpenRouter", "OpenRouter-static", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationServiceThrowingCredentialError(List.of(provider)),
                 new InMemoryDynamicModelCache(),
                 new DynamicModelCachePolicy(),
@@ -206,7 +209,7 @@ class ModelCatalogApplicationServiceTest {
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("OpenRouter", "OpenRouter-static", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE),
                 profile("OpenRouter", "OpenRouter-dynamic", CapabilitySupport.UNKNOWN, ModelLifecycleStatus.UNKNOWN));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationServiceThrowingCredentialError(List.of(provider)),
                 new InMemoryDynamicModelCache(),
                 new DynamicModelCachePolicy(),
@@ -233,7 +236,7 @@ class ModelCatalogApplicationServiceTest {
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("OpenAI", "gpt-4o", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE),
                 profile("OpenAI", "gpt-disabled", CapabilitySupport.UNSUPPORTED, ModelLifecycleStatus.DISABLED));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationService(List.of(provider), ProviderCredentialContext.builder().providerName("OpenAI").build()),
                 new InMemoryDynamicModelCache(),
                 new DynamicModelCachePolicy(),
@@ -259,7 +262,7 @@ class ModelCatalogApplicationServiceTest {
         ModelProvider provider = fakeStaticProvider("OpenAI", "gpt-4o");
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("OpenAI", "gpt-4o", CapabilitySupport.UNSUPPORTED, ModelLifecycleStatus.AVAILABLE));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationService(List.of(provider), ProviderCredentialContext.builder().providerName("OpenAI").build()),
                 new InMemoryDynamicModelCache(),
                 new DynamicModelCachePolicy(),
@@ -285,7 +288,7 @@ class ModelCatalogApplicationServiceTest {
     void shouldReturnEmptyCatalogWhenProviderDoesNotExist() {
         DefaultModelCapabilityApplicationService capabilityService = capabilityServiceForProfiles(
                 profile("Anthropic", "claude", CapabilitySupport.SUPPORTED, ModelLifecycleStatus.AVAILABLE));
-        ModelCatalogApplicationService service = new ModelCatalogApplicationService(
+        ModelCatalogApplicationService service = modelCatalogService(
                 providerApplicationService(List.of(fakeStaticProvider("Anthropic", "claude")),
                         ProviderCredentialContext.builder().providerName("Anthropic").build()),
                 new InMemoryDynamicModelCache(),
@@ -298,6 +301,49 @@ class ModelCatalogApplicationServiceTest {
                 new ModelCatalogQuery(new RequestContext("trace-1", "request-1", null, null, null, Map.of(), Map.of()), false));
 
         assertTrue(result.getModelList().isEmpty());
+    }
+
+    /**
+     * 测试侧通过 discovery 接口封装动态发现与缓存，保持目录服务不再直连 credential/cache 细节。
+     */
+    private ModelCatalogApplicationService modelCatalogService(
+            ProviderApplicationService providerApplicationService,
+            InMemoryDynamicModelCache dynamicModelCache,
+            DynamicModelCachePolicy dynamicModelCachePolicy,
+            DefaultModelCapabilityApplicationService capabilityService,
+            ModelCapabilityValidationService validationService) {
+        DynamicModelDiscoveryApplicationService discoveryApplicationService = (provider, query) -> {
+            ModelDiscoveryMode discoveryMode = provider.runtimeConfig().effectiveModelDiscoveryMode();
+            if (!(provider instanceof DynamicModelProvider dynamicModelProvider)) {
+                return ModelDiscoveryResult.notAttempted(provider.name(), ModelDiscoveryMode.STATIC_ONLY, "DYNAMIC_DISCOVERY_UNSUPPORTED");
+            }
+            ProviderCredentialContext context;
+            try {
+                context = providerApplicationService.resolveCredentialContext(provider.name(), query.getRequestContext(), Map.of());
+            } catch (BizException exception) {
+                if (discoveryMode == ModelDiscoveryMode.PUBLIC || discoveryMode == ModelDiscoveryMode.LOCAL) {
+                    context = ProviderCredentialContext.builder()
+                            .providerName(provider.name())
+                            .baseUrl(provider.runtimeConfig().getDefaultBaseUrl())
+                            .build();
+                } else {
+                    return ModelDiscoveryResult.notAttempted(provider.name(), discoveryMode, exception.getCode());
+                }
+            }
+            DynamicModelCacheKey cacheKey = DynamicModelCacheKey.fromContext(context);
+            List<ModelInfo> cached = dynamicModelCache.get(cacheKey).orElse(null);
+            if (cached != null) {
+                return ModelDiscoveryResult.succeeded(provider.name(), discoveryMode, context.hasApiKey(), cached);
+            }
+            List<ModelInfo> models = dynamicModelProvider.fetchDynamicModels(context, false);
+            dynamicModelCache.put(cacheKey, models, dynamicModelCachePolicy.ttlFor(provider, context));
+            return ModelDiscoveryResult.succeeded(provider.name(), discoveryMode, context.hasApiKey(), models);
+        };
+        return new ModelCatalogApplicationService(
+                providerApplicationService,
+                discoveryApplicationService,
+                capabilityService,
+                validationService);
     }
 
     /**

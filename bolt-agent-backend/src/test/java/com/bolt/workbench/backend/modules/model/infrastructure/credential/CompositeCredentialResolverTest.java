@@ -5,6 +5,7 @@ import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.config.ProviderResolutionConfig;
 import com.bolt.workbench.backend.contract.parser.BoltContractCookieParser;
 import com.bolt.workbench.backend.modules.model.application.credential.DefaultProviderCredentialResolutionService;
+import com.bolt.workbench.backend.modules.model.application.credential.ProviderCredentialResolverProperties;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderProfileCredentialResolver;
 import com.bolt.workbench.backend.modules.model.contract.parser.ProviderSettingCookieParser;
 import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
@@ -55,10 +56,10 @@ class CompositeCredentialResolverTest {
                         .build());
 
         assertEquals("OpenAI", context.getProviderName());
-        assertEquals("sk-body", context.getApiKey());
-        assertEquals("https://cookie.example.com", context.getBaseUrl());
+        assertEquals("sk-env", context.getApiKey());
+        assertEquals("https://env.example.com", context.getBaseUrl());
         assertTrue(Boolean.TRUE.equals(context.getEnabled()));
-        assertEquals(CredentialSource.REQUEST_BODY, context.getCredentialSource());
+        assertEquals(CredentialSource.SERVER_ENV, context.getCredentialSource());
     }
 
     @Test
@@ -90,6 +91,7 @@ class CompositeCredentialResolverTest {
         config.setLegacyPriority(ProviderResolutionConfig.LegacyPriority.AFTER_PROFILE);
         return new DefaultProviderCredentialResolutionService(
                 config,
+                new ProviderCredentialResolverProperties(),
                 new ProviderProfileCredentialResolver(),
                 new RequestBodyCredentialResolver(),
                 new HeaderCredentialResolver(),

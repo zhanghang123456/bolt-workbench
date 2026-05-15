@@ -3,20 +3,19 @@ package com.bolt.workbench.backend.modules.chat.infrastructure.persistence.conve
 import com.bolt.workbench.backend.infrastructure.persistence.support.PersistenceInfrastructureException;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.entity.AgentMessagePo;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
  * Message 领域对象与持久化对象转换器，集中处理 content_json / metadata_json。
  */
 @Component
-@RequiredArgsConstructor
 public class ChatMessagePersistenceConverter {
 
     private static final TypeReference<List<Map<String, Object>>> CONTENT_TYPE = new TypeReference<>() {
@@ -25,6 +24,16 @@ public class ChatMessagePersistenceConverter {
     };
 
     private final ObjectMapper objectMapper;
+    private final CredentialRedactor credentialRedactor;
+
+    public ChatMessagePersistenceConverter(ObjectMapper objectMapper) {
+        this(objectMapper, new CredentialRedactor());
+    }
+
+    public ChatMessagePersistenceConverter(ObjectMapper objectMapper, CredentialRedactor credentialRedactor) {
+        this.objectMapper = objectMapper;
+        this.credentialRedactor = credentialRedactor;
+    }
 
     public AgentMessagePo toPo(ChatMessageRecord record) {
         return AgentMessagePo.builder()
@@ -38,7 +47,7 @@ public class ChatMessagePersistenceConverter {
                 .model(record.getModel())
                 .sequenceNo(record.getSequenceNo())
                 .createdAt(record.getCreatedAt())
-                .metadataJson(toMapJson(record.getMetadata()))
+                .metadataJson(toMapJson(credentialRedactor.sanitizeMap(record.getMetadata())))
                 .build();
     }
 

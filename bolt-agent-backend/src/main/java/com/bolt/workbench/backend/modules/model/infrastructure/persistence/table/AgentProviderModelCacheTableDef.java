@@ -9,6 +9,10 @@ public final class AgentProviderModelCacheTableDef {
     public static final String PROVIDER = "provider";
     public static final String CACHE_KEY = "cache_key";
     public static final String MODELS_JSON = "models_json";
+    public static final String STATUS = "status";
+    public static final String CREDENTIAL_SOURCE = "credential_source";
+    public static final String FAILURE_CODE = "failure_code";
+    public static final String FAILURE_MESSAGE = "failure_message";
     public static final String EXPIRES_AT = "expires_at";
     public static final String CREATED_AT = "created_at";
     public static final String UPDATED_AT = "updated_at";

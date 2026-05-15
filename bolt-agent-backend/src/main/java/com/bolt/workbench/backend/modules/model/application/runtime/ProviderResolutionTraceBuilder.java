@@ -35,9 +35,7 @@ public class ProviderResolutionTraceBuilder {
                 credentialResolutionResult == null || credentialResolutionResult.getCredentialRef() == null
                         ? null
                         : credentialResolutionResult.getCredentialRef().getReferenceId(),
-                credentialResolutionResult == null || credentialResolutionResult.getCredentialRef() == null
-                        ? null
-                        : credentialResolutionResult.getCredentialRef().getSecretHint(),
+                null,
                 resolvedScope,
                 credentialResolutionResult != null
                         && credentialResolutionResult.getResolutionTrace() != null
@@ -61,9 +59,6 @@ public class ProviderResolutionTraceBuilder {
                 .credentialRefId(selectedProfile == null || selectedProfile.getCredentialRef() == null
                         ? null
                         : selectedProfile.getCredentialRef().getReferenceId())
-                .secretHint(selectedProfile == null || selectedProfile.getCredentialRef() == null
-                        ? null
-                        : selectedProfile.getCredentialRef().getSecretHint())
                 .build();
     }
 

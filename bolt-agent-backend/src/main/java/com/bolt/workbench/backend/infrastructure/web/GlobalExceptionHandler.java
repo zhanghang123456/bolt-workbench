@@ -4,6 +4,7 @@ import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.ApiErrorDto;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.common.trace.TraceContext;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import jakarta.validation.ConstraintViolationException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -25,16 +26,26 @@ import static com.bolt.workbench.backend.common.exception.BizGuards.details;
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    private final CredentialRedactor credentialRedactor;
+
+    public GlobalExceptionHandler() {
+        this(new CredentialRedactor());
+    }
+
+    public GlobalExceptionHandler(CredentialRedactor credentialRedactor) {
+        this.credentialRedactor = credentialRedactor;
+    }
+
     @ExceptionHandler(BizException.class)
     public ResponseEntity<ApiErrorDto> handleBizException(BizException exception, ServerWebExchange exchange) {
         HttpStatus status = isCredentialError(exception) ? HttpStatus.UNAUTHORIZED : HttpStatus.BAD_REQUEST;
-        String message = isCredentialError(exception) ? "Invalid or missing API key" : exception.getMessage();
+        String message = isCredentialError(exception) ? "Invalid or missing API key" : credentialRedactor.redact(exception.getMessage());
         return ResponseEntity.status(status)
                 .body(new ApiErrorDto(
                         exception.getCode(),
                         message,
                         resolveTraceId(exchange),
-                        exception.getDetails(),
+                        credentialRedactor.sanitizeMap(exception.getDetails()),
                         true,
                         status.value(),
                         !isCredentialError(exception),
@@ -50,7 +61,7 @@ public class GlobalExceptionHandler {
                         ErrorCodes.INVALID_REQUEST,
                         "Request validation failed",
                         resolveTraceId(exchange),
-                        buildValidationDetails(exception.getBindingResult().getFieldErrors())));
+                        credentialRedactor.sanitizeMap(buildValidationDetails(exception.getBindingResult().getFieldErrors()))));
     }
 
     @ExceptionHandler(WebExchangeBindException.class)
@@ -62,7 +73,7 @@ public class GlobalExceptionHandler {
                         ErrorCodes.INVALID_REQUEST,
                         "Request validation failed",
                         resolveTraceId(exchange),
-                        buildValidationDetails(exception.getFieldErrors())));
+                        credentialRedactor.sanitizeMap(buildValidationDetails(exception.getFieldErrors()))));
     }
 
     @ExceptionHandler(ConstraintViolationException.class)
@@ -82,7 +93,7 @@ public class GlobalExceptionHandler {
                         ErrorCodes.INVALID_REQUEST,
                         "Request validation failed",
                         resolveTraceId(exchange),
-                        details));
+                        credentialRedactor.sanitizeMap(details)));
     }
 
     @ExceptionHandler(UnsupportedMediaTypeStatusException.class)

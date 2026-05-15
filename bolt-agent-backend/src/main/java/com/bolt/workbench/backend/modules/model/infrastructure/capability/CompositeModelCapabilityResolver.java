@@ -26,15 +26,15 @@ public class CompositeModelCapabilityResolver implements ModelCapabilityResolver
     private final UnknownModelCapabilityResolver unknownResolver;
 
     /**
-     * 以 Unknown 为底，再按启发式、动态、静态、DB override 逐层覆盖，确保优先级可读可测。
+     * 以 Unknown 为底，再按启发式、静态、动态、DB override 逐层覆盖，确保优先级可读可测。
      */
     @Override
     public java.util.Optional<ModelCapabilityProfile> resolve(String provider, String model) {
         ModelCapabilityProfile merged = unknownResolver.resolve(provider, model)
                 .orElseGet(() -> ModelCapabilityProfile.unknown(provider, model));
         merged = merge(merged, providerHeuristicResolver.resolve(provider, model).orElse(null));
-        merged = merge(merged, dynamicDiscoveredResolver.resolve(provider, model).orElse(null));
         merged = merge(merged, staticBuiltinResolver.resolve(provider, model).orElse(null));
+        merged = merge(merged, dynamicDiscoveredResolver.resolve(provider, model).orElse(null));
         merged = merge(merged, databaseOverrideResolver.resolve(provider, model).orElse(null));
         return java.util.Optional.of(merged);
     }
@@ -46,8 +46,8 @@ public class CompositeModelCapabilityResolver implements ModelCapabilityResolver
     public List<ModelCapabilityProfile> listByProvider(String provider) {
         Set<String> models = new LinkedHashSet<>();
         collectModels(models, databaseOverrideResolver.listByProvider(provider));
-        collectModels(models, staticBuiltinResolver.listByProvider(provider));
         collectModels(models, dynamicDiscoveredResolver.listByProvider(provider));
+        collectModels(models, staticBuiltinResolver.listByProvider(provider));
         collectModels(models, providerHeuristicResolver.listByProvider(provider));
         return models.stream()
                 .map(model -> resolve(provider, model).orElseThrow())

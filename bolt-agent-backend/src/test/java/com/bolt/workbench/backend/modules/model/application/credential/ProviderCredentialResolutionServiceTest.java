@@ -60,15 +60,17 @@ class ProviderCredentialResolutionServiceTest {
         assertEquals("profile-lmstudio-default", result.getCredentialRef().getReferenceId());
         assertEquals(CredentialSource.REQUEST_BODY, result.getCredentialSource());
         assertEquals("sk-body-secret", result.getRuntimeCredential().getApiKey());
+        assertTrue(result.isResolved());
+        assertTrue(result.isLegacy());
         assertTrue(result.getResolutionTrace().getSteps().get(0).isSelected());
         assertFalse(result.getResolutionTrace().getSteps().get(1).isSelected());
     }
 
     /**
-     * 验证 before-profile 模式下，legacy request body 可先于 profile 成为主引用来源。
+     * 验证 before-profile 兼容模式不再改变契约顺序，legacy 只补运行时鉴权材料。
      */
     @Test
-    void shouldAllowLegacyCredentialBeforeProfileWhenConfigured() {
+    void shouldKeepContractOrderWhenLegacyBeforeProfileConfigured() {
         ProviderCredentialResolutionResult result = createService(ProviderResolutionConfig.LegacyPriority.BEFORE_PROFILE)
                 .resolve(ProviderCredentialResolutionCommand.builder()
                         .provider("LMStudio")
@@ -81,8 +83,10 @@ class ProviderCredentialResolutionServiceTest {
                         .profileCandidates(List.of(localProfile("LMStudio")))
                         .build());
 
-        assertTrue(result.getCredentialRef().getReferenceId().startsWith("legacy:request_body:LMStudio"));
+        assertEquals("profile-lmstudio-default", result.getCredentialRef().getReferenceId());
         assertEquals(CredentialSource.REQUEST_BODY, result.getCredentialSource());
+        assertEquals("sk-before-secret", result.getRuntimeCredential().getApiKey());
+        assertTrue(result.isLegacy());
         assertTrue(result.getResolutionTrace().getSteps().get(0).isSelected());
         assertFalse(result.getResolutionTrace().getSteps().get(1).isSelected());
     }
@@ -107,7 +111,8 @@ class ProviderCredentialResolutionServiceTest {
         assertEquals("profile-lmstudio-default", result.getCredentialRef().getReferenceId());
         assertNull(result.getRuntimeCredential().getApiKey());
         assertEquals(CredentialSource.PROFILE_REFERENCE, result.getCredentialSource());
-        assertEquals(1, result.getResolutionTrace().getSteps().size());
+        assertEquals(3, result.getResolutionTrace().getSteps().size());
+        assertFalse(result.isLegacy());
     }
 
     /**
@@ -158,6 +163,7 @@ class ProviderCredentialResolutionServiceTest {
                         .build());
 
         assertEquals(plaintext, result.getRuntimeCredential().getApiKey());
+        assertTrue(result.isLegacy());
         assertFalse(result.getResolutionTrace().toString().contains(plaintext));
         assertFalse(result.getCredentialRef().toString().contains(plaintext));
         assertFalse(result.getRuntimeCredential().toString().contains(plaintext));
@@ -173,6 +179,7 @@ class ProviderCredentialResolutionServiceTest {
         CredentialRedactor redactor = new CredentialRedactor();
         return new DefaultProviderCredentialResolutionService(
                 config,
+                new ProviderCredentialResolverProperties(),
                 new ProviderProfileCredentialResolver(),
                 new RequestBodyCredentialResolver(),
                 new HeaderCredentialResolver(),

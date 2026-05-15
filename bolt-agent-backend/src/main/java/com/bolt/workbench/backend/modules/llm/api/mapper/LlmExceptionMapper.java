@@ -5,25 +5,34 @@ import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.response.CommonResponseMetadataDto;
 import com.bolt.workbench.backend.modules.llm.api.dto.response.ProviderErrorResponseDto;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import lombok.Builder;
-import lombok.RequiredArgsConstructor;
 import lombok.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
-import java.util.Map;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * 将 LLM 相关异常统一压成 legacy 错误语义，避免 llmcall/enhancer 与全局异常结构混用。
  */
 @Component
-@RequiredArgsConstructor
 public class LlmExceptionMapper {
 
     private static final String UNKNOWN_PROVIDER = "unknown";
 
     private final LlmApiMapper llmApiMapper;
+    private final CredentialRedactor credentialRedactor;
+
+    public LlmExceptionMapper(LlmApiMapper llmApiMapper) {
+        this(llmApiMapper, new CredentialRedactor());
+    }
+
+    public LlmExceptionMapper(LlmApiMapper llmApiMapper, CredentialRedactor credentialRedactor) {
+        this.llmApiMapper = llmApiMapper;
+        this.credentialRedactor = credentialRedactor;
+    }
 
     /**
      * 非流式 llmcall 需要同时拿到 HTTP status 与 legacy JSON body。
@@ -63,7 +72,7 @@ public class LlmExceptionMapper {
             return describeBizException(bizException, provider);
         }
 
-        String rawMessage = throwable == null ? null : throwable.getMessage();
+        String rawMessage = sanitize(throwable == null ? null : throwable.getMessage());
         if (isApiKeyError(rawMessage)) {
             return new ErrorDescriptor(HttpStatus.UNAUTHORIZED, "Invalid or missing API key", false, provider);
         }
@@ -83,7 +92,7 @@ public class LlmExceptionMapper {
     }
 
     private ErrorDescriptor describeBizException(BizException exception, String provider) {
-        String message = exception.getMessage();
+        String message = sanitize(exception.getMessage());
         return switch (exception.getCode()) {
             case ErrorCodes.CREDENTIAL_NOT_FOUND, ErrorCodes.CREDENTIAL_INVALID ->
                     new ErrorDescriptor(HttpStatus.UNAUTHORIZED, "Invalid or missing API key", false, provider);
@@ -126,7 +135,7 @@ public class LlmExceptionMapper {
         if (normalized.contains("required") || normalized.contains("missing") || normalized.contains("invalid")) {
             return "Invalid or missing model";
         }
-        return message;
+        return sanitize(message);
     }
 
     private String normalizeProviderMessage(String message) {
@@ -140,7 +149,7 @@ public class LlmExceptionMapper {
         if (normalized.contains("required") || normalized.contains("missing") || normalized.contains("invalid")) {
             return "Invalid or missing provider";
         }
-        return message;
+        return sanitize(message);
     }
 
     private boolean isApiKeyError(String message) {
@@ -180,7 +189,11 @@ public class LlmExceptionMapper {
     }
 
     private String defaultMessage(String message) {
-        return hasText(message) ? message : "An unexpected error occurred";
+        return hasText(message) ? sanitize(message) : "An unexpected error occurred";
+    }
+
+    private String sanitize(String message) {
+        return credentialRedactor.redact(message);
     }
 
     private boolean containsIgnoreCase(String source, String token) {

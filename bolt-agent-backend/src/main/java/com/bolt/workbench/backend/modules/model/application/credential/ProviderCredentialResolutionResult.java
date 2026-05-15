@@ -5,6 +5,7 @@ import com.bolt.workbench.backend.modules.model.domain.credential.ProviderCreden
 import com.bolt.workbench.backend.modules.model.domain.credential.ProviderRuntimeCredential;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderProfileId;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderResolutionTrace;
+import java.util.List;
 import java.util.Map;
 import lombok.Builder;
 import lombok.Singular;
@@ -25,7 +26,11 @@ public class ProviderCredentialResolutionResult {
     ProviderRuntimeCredential runtimeCredential;
     CredentialSource credentialSource;
     ProviderResolutionTrace resolutionTrace;
+    boolean resolved;
     boolean credentialOptional;
+    boolean legacy;
+    @Singular("warning")
+    List<String> warnings;
     @Singular("rawSetting")
     Map<String, Object> rawSettings;
 

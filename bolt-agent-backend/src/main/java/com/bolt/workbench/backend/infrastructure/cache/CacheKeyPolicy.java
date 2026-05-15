@@ -14,10 +14,17 @@ public class CacheKeyPolicy {
     private final RedisCacheConfig redisCacheConfig;
 
     /**
-     * 动态模型列表缓存沿用 provider + credential/baseUrl 哈希维度，避免不同租户串缓存。
+     * 动态模型列表缓存沿用 provider + credential/baseUrl 哈希维度，profile/scope 已并入 credentialHash。
      */
     public String dynamicModelListKey(String provider, String credentialHash, String baseUrlHash) {
         return namespaced("model:list:%s:%s:%s".formatted(provider, credentialHash, baseUrlHash));
+    }
+
+    /**
+     * 扩展 key 额外携带 profile/scope 指纹，便于排障时确认隔离维度但不泄露明文。
+     */
+    public String dynamicModelListKey(String provider, String credentialHash, String baseUrlHash, String profileScopeHash) {
+        return namespaced("model:list:%s:%s:%s:%s".formatted(provider, profileScopeHash, credentialHash, baseUrlHash));
     }
 
     /**

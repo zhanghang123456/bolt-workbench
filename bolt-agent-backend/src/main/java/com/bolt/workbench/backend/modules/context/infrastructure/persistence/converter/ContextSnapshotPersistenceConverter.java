@@ -5,25 +5,34 @@ import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSelecte
 import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSnapshotRecord;
 import com.bolt.workbench.backend.modules.context.infrastructure.persistence.entity.AgentContextSelectedFilePo;
 import com.bolt.workbench.backend.modules.context.infrastructure.persistence.entity.AgentContextSnapshotPo;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 /**
  * 负责 ContextSnapshot 相关领域对象与 PO 转换。
  */
 @Component
-@RequiredArgsConstructor
 public class ContextSnapshotPersistenceConverter {
 
     private final JsonColumnMapper jsonColumnMapper;
+    private final CredentialRedactor credentialRedactor;
+
+    public ContextSnapshotPersistenceConverter(JsonColumnMapper jsonColumnMapper) {
+        this(jsonColumnMapper, new CredentialRedactor());
+    }
+
+    public ContextSnapshotPersistenceConverter(JsonColumnMapper jsonColumnMapper, CredentialRedactor credentialRedactor) {
+        this.jsonColumnMapper = jsonColumnMapper;
+        this.credentialRedactor = credentialRedactor;
+    }
 
     /**
      * 将快照记录映射到主表 PO，并从 snapshot 元数据中提取可检索列。
      */
     public AgentContextSnapshotPo toSnapshotPo(ContextSnapshotRecord record) {
-        Map<String, Object> snapshot = record.getSnapshot() == null ? Map.of() : record.getSnapshot();
+        Map<String, Object> snapshot = credentialRedactor.sanitizeMap(record.getSnapshot() == null ? Map.of() : record.getSnapshot());
         return AgentContextSnapshotPo.builder()
                 .id(record.getId())
                 .runId(record.getRunId())
@@ -65,7 +74,7 @@ public class ContextSnapshotPersistenceConverter {
                 .renderLatencyMs(asLong(snapshot.get("renderLatencyMs")))
                 .totalLatencyMs(asLong(snapshot.get("totalLatencyMs")))
                 .traceJson(jsonColumnMapper.toJson(asMap(snapshot.get("trace"))))
-                .usageJson(jsonColumnMapper.toJson(record.getUsage()))
+                .usageJson(jsonColumnMapper.toJson(credentialRedactor.sanitizeMap(record.getUsage())))
                 .metadataJson(jsonColumnMapper.toJson(snapshot))
                 .createdAt(record.getCreatedAt())
                 .updatedAt(record.getCreatedAt())
@@ -147,7 +156,7 @@ public class ContextSnapshotPersistenceConverter {
                 .charCount(record.getCharCount())
                 .estimatedTokens(record.getTokenEstimate())
                 .contentHash(record.getContentHash())
-                .metadataJson(jsonColumnMapper.toJson(record.getMetadata()))
+                .metadataJson(jsonColumnMapper.toJson(credentialRedactor.sanitizeMap(record.getMetadata())))
                 .createdAt(record.getCreatedAt())
                 .build();
     }
@@ -183,6 +192,7 @@ public class ContextSnapshotPersistenceConverter {
     /**
      * 将 trace/snapshot 中的嵌套对象安全转为可序列化 Map。
      */
+    @SuppressWarnings("unchecked")
     private Map<String, Object> asMap(Object raw) {
         return raw instanceof Map<?, ?> map ? new LinkedHashMap<>((Map<String, Object>) map) : Map.of();
     }

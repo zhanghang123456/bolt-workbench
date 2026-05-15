@@ -98,6 +98,30 @@ class CompositeModelCapabilityResolverTest {
     }
 
     /**
+     * 验证动态发现能力优先于静态内置能力，符合 C-DISC-05 的解析顺序。
+     */
+    @Test
+    void shouldPreferDynamicDiscoveryOverStaticBuiltin() {
+        CompositeModelCapabilityResolver resolver = new CompositeModelCapabilityResolver(
+                databaseOverrideResolver(),
+                staticResolver(profile("OpenAI", "gpt-dynamic").toBuilder()
+                        .contextWindow(64000)
+                        .capabilitySource(ModelCapabilitySource.STATIC_CATALOG)
+                        .build()),
+                dynamicResolver(profile("OpenAI", "gpt-dynamic").toBuilder()
+                        .contextWindow(128000)
+                        .capabilitySource(ModelCapabilitySource.RUNTIME_PROBE)
+                        .build()),
+                heuristicResolver(),
+                new UnknownModelCapabilityResolver());
+
+        ModelCapabilityProfile profile = resolver.resolve("OpenAI", "gpt-dynamic").orElseThrow();
+
+        assertEquals(128000, profile.getContextWindow());
+        assertEquals(ModelCapabilitySource.RUNTIME_PROBE, profile.getCapabilitySource());
+    }
+
+    /**
      * 用固定画像模拟单一来源 resolver，便于只验证组合优先级与合并行为。
      */
     private DatabaseOverrideModelCapabilityResolver databaseOverrideResolver(ModelCapabilityProfile... profiles) {

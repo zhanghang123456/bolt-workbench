@@ -10,17 +10,12 @@ import com.bolt.workbench.backend.modules.model.application.capability.ModelCapa
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationResult;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationService;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityViolation;
-import com.bolt.workbench.backend.modules.model.domain.DynamicModelProvider;
+import com.bolt.workbench.backend.modules.model.application.discovery.DynamicModelDiscoveryApplicationService;
 import com.bolt.workbench.backend.modules.model.domain.ModelDiscoveryResult;
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelListResult;
 import com.bolt.workbench.backend.modules.model.domain.ModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
-import com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode;
-import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCache;
-import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCacheKey;
-import com.bolt.workbench.backend.modules.model.infrastructure.cache.DynamicModelCachePolicy;
-import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderCredentialContext;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -40,8 +35,7 @@ import java.util.Map;
 public class ModelCatalogApplicationService {
 
     private final ProviderApplicationService providerApplicationService;
-    private final DynamicModelCache dynamicModelCache;
-    private final DynamicModelCachePolicy dynamicModelCachePolicy;
+    private final DynamicModelDiscoveryApplicationService dynamicModelDiscoveryApplicationService;
     private final DefaultModelCapabilityApplicationService modelCapabilityApplicationService;
     private final ModelCapabilityValidationService modelCapabilityValidationService;
 
@@ -82,7 +76,7 @@ public class ModelCatalogApplicationService {
     }
 
     /**
-     * 聚合单个 provider 的目录数据，并复用统一的能力校验与动态模型缓存逻辑。
+     * 聚合单个 provider 的目录数据，并复用统一的能力校验与动态模型发现入口。
      */
     public ModelListResult getModelsByProvider(String providerName, ModelCatalogQuery query) {
         ModelProvider provider;
@@ -124,7 +118,7 @@ public class ModelCatalogApplicationService {
      */
     private CatalogBuildResult buildCatalogModels(ModelProvider provider, ModelCatalogQuery query) {
         List<ModelInfo> staticModels = new ArrayList<>(provider.staticModels());
-        ModelDiscoveryResult discoveryResult = loadDynamicModels(provider, query);
+        ModelDiscoveryResult discoveryResult = dynamicModelDiscoveryApplicationService.discover(provider, query);
         List<ModelInfo> mergedModels = new ArrayList<>(mergePreferDynamic(discoveryResult.getDynamicModels(), staticModels));
         Map<String, ModelInfo> modelsByKey = new LinkedHashMap<>();
 
@@ -192,86 +186,6 @@ public class ModelCatalogApplicationService {
     }
 
     /**
-     * 动态模型查询失败时保持旧目录可用，只记录日志并回退到静态模型。
-     */
-    private ModelDiscoveryResult loadDynamicModels(ModelProvider provider, ModelCatalogQuery query) {
-        ModelDiscoveryMode discoveryMode = resolveDiscoveryMode(provider);
-        if (!(provider instanceof DynamicModelProvider dynamicModelProvider)) {
-            return ModelDiscoveryResult.notAttempted(provider.name(), ModelDiscoveryMode.STATIC_ONLY, "DYNAMIC_DISCOVERY_UNSUPPORTED");
-        }
-        ProviderCredentialContext context;
-        try {
-            context = providerApplicationService.resolveCredentialContext(
-                provider.name(),
-                query.getRequestContext(),
-                Map.of());
-        } catch (BizException exception) {
-            if (supportsPublicDynamicDiscovery(provider)) {
-                log.info(
-                        "Fallback to public dynamic model discovery for provider={} without credential, code={}",
-                        provider.name(),
-                        exception.getCode());
-                context = ProviderCredentialContext.builder()
-                        .providerName(provider.name())
-                        .baseUrl(provider.runtimeConfig() == null ? null : provider.runtimeConfig().getDefaultBaseUrl())
-                        .build();
-            } else
-            if (isCredentialDiscoveryFailure(exception)) {
-                log.info(
-                        "Skip dynamic model discovery for provider={} because credential is unavailable for catalog listing, code={}",
-                        provider.name(),
-                        exception.getCode());
-                return ModelDiscoveryResult.notAttempted(provider.name(), discoveryMode, exception.getCode());
-            }
-            else {
-                throw exception;
-            }
-        }
-        log.info(
-                "Dynamic model discovery context provider={} source={} hasApiKey={} hasBaseUrl={} publicDiscovery={}",
-                provider.name(),
-                context.getCredentialSource(),
-                context.hasApiKey(),
-                context.hasBaseUrl(),
-                supportsPublicDynamicDiscovery(provider));
-        DynamicModelCacheKey cacheKey = DynamicModelCacheKey.fromContext(context);
-        if (query.isForceRefresh()) {
-            dynamicModelCache.evict(cacheKey);
-            log.info("Dynamic model discovery cache evicted provider={} forceRefresh=true", provider.name());
-        }
-        List<ModelInfo> cachedModels = dynamicModelCache.get(cacheKey).orElse(null);
-        if (cachedModels != null) {
-            log.info(
-                    "Dynamic model discovery cache hit provider={} modelCount={}",
-                    provider.name(),
-                    cachedModels.size());
-            return ModelDiscoveryResult.succeeded(provider.name(), discoveryMode, context.hasApiKey(), cachedModels);
-        }
-        log.info("Dynamic model discovery cache miss provider={}", provider.name());
-        return fetchAndCache(dynamicModelProvider, context, discoveryMode);
-    }
-
-    /**
-     * 统一包裹动态发现与缓存写入，避免 provider 适配器异常直接中断目录查询。
-     */
-    private ModelDiscoveryResult fetchAndCache(DynamicModelProvider provider, ProviderCredentialContext context, ModelDiscoveryMode discoveryMode) {
-        try {
-            List<ModelInfo> dynamicModels = provider.fetchDynamicModels(context, false);
-            DynamicModelCacheKey cacheKey = DynamicModelCacheKey.fromContext(context);
-            dynamicModelCache.put(cacheKey, dynamicModels, dynamicModelCachePolicy.ttlFor(provider));
-            log.info(
-                    "Dynamic model discovery fetched provider={} modelCount={} credentialSource={}",
-                    provider.name(),
-                    dynamicModels.size(),
-                    context.getCredentialSource());
-            return ModelDiscoveryResult.succeeded(provider.name(), discoveryMode, context.hasApiKey(), dynamicModels);
-        } catch (Exception exception) {
-            log.warn("Failed to fetch dynamic models for provider {}", provider.name(), exception);
-            return ModelDiscoveryResult.failed(provider.name(), discoveryMode, context.hasApiKey(), "DYNAMIC_DISCOVERY_FAILED", exception.getClass().getSimpleName());
-        }
-    }
-
-    /**
      * 目录全量查询仍遵循 legacy provider setting 开关，避免前端隐藏 provider 又被重新列出。
      */
     private boolean isEnabled(ModelProvider provider, Map<String, ProviderSettingDto> providerSettings) {
@@ -326,31 +240,5 @@ public class ModelCatalogApplicationService {
                 Map.of(),
                 Map.of(),
                 Map.of());
-    }
-
-    /**
-     * 模型目录缺 credential 时应退化为静态/已知目录，而不是把整个 models API 打成 401。
-     */
-    private boolean isCredentialDiscoveryFailure(BizException exception) {
-        if (exception == null || exception.getCode() == null) {
-            return false;
-        }
-        return ErrorCodes.CREDENTIAL_NOT_FOUND.equals(exception.getCode())
-                || ErrorCodes.CREDENTIAL_INVALID.equals(exception.getCode());
-    }
-
-    /**
-     * 少数 provider 的模型目录本身是公开接口，目录场景下可不依赖用户 credential。
-     */
-    private boolean supportsPublicDynamicDiscovery(ModelProvider provider) {
-        ModelDiscoveryMode discoveryMode = resolveDiscoveryMode(provider);
-        return discoveryMode == ModelDiscoveryMode.PUBLIC || discoveryMode == ModelDiscoveryMode.LOCAL;
-    }
-
-    private ModelDiscoveryMode resolveDiscoveryMode(ModelProvider provider) {
-        if (provider == null || provider.runtimeConfig() == null) {
-            return ModelDiscoveryMode.CREDENTIAL_REQUIRED;
-        }
-        return provider.runtimeConfig().effectiveModelDiscoveryMode();
     }
 }

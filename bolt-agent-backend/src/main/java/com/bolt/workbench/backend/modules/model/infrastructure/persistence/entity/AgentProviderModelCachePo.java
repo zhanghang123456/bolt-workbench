@@ -12,7 +12,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * Provider 模型缓存持久化对象，对应 agent_provider_model_cache。
+ * Provider 模型发现 snapshot 持久化对象，对应 agent_provider_model_cache。
  */
 @Data
 @Builder
@@ -27,6 +27,13 @@ public class AgentProviderModelCachePo {
     private String cacheKey;
     @Column(value = "models_json", typeHandler = PostgresJsonbStringTypeHandler.class)
     private String modelsJson;
+    private String status;
+    @Column("credential_source")
+    private String credentialSource;
+    @Column("failure_code")
+    private String failureCode;
+    @Column("failure_message")
+    private String failureMessage;
     @Column("expires_at")
     private OffsetDateTime expiresAt;
     @Column("created_at")

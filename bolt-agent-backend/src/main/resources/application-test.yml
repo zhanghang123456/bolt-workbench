@@ -32,3 +32,12 @@ bolt:
   persistence:
     startup-check:
       enabled: false
+  provider:
+    credential:
+      profile-enabled: true
+      env-enabled: true
+      default-enabled: true
+      legacy:
+        header-enabled: true
+        cookie-enabled: true
+        request-body-enabled: true

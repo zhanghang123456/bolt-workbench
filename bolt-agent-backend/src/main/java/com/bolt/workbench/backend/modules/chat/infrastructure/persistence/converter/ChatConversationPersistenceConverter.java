@@ -3,17 +3,26 @@ package com.bolt.workbench.backend.modules.chat.infrastructure.persistence.conve
 import com.bolt.workbench.backend.infrastructure.persistence.json.JsonColumnMapper;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
 import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.entity.AgentConversationPo;
-import lombok.RequiredArgsConstructor;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import org.springframework.stereotype.Component;
 
 /**
  * Conversation 领域对象与持久化对象转换器，集中处理 metadata_json 映射。
  */
 @Component
-@RequiredArgsConstructor
 public class ChatConversationPersistenceConverter {
 
     private final JsonColumnMapper jsonColumnMapper;
+    private final CredentialRedactor credentialRedactor;
+
+    public ChatConversationPersistenceConverter(JsonColumnMapper jsonColumnMapper) {
+        this(jsonColumnMapper, new CredentialRedactor());
+    }
+
+    public ChatConversationPersistenceConverter(JsonColumnMapper jsonColumnMapper, CredentialRedactor credentialRedactor) {
+        this.jsonColumnMapper = jsonColumnMapper;
+        this.credentialRedactor = credentialRedactor;
+    }
 
     public AgentConversationPo toPo(ChatConversation conversation) {
         return AgentConversationPo.builder()
@@ -27,7 +36,7 @@ public class ChatConversationPersistenceConverter {
                 .updatedAt(conversation.getUpdatedAt())
                 .archivedAt(conversation.getArchivedAt())
                 .deletedAt(conversation.getDeletedAt())
-                .metadataJson(jsonColumnMapper.toJson(conversation.getMetadata()))
+                .metadataJson(jsonColumnMapper.toJson(credentialRedactor.sanitizeMap(conversation.getMetadata())))
                 .build();
     }
 

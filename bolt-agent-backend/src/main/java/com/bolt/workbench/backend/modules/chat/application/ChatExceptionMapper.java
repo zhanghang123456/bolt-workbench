@@ -3,9 +3,10 @@ package com.bolt.workbench.backend.modules.chat.application;
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.stream.ErrorEventDto;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import java.time.Instant;
-import java.util.Map;
 import java.util.Locale;
+import java.util.Map;
 import org.springframework.stereotype.Component;
 
 /**
@@ -13,6 +14,16 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class ChatExceptionMapper {
+
+    private final CredentialRedactor credentialRedactor;
+
+    public ChatExceptionMapper() {
+        this(new CredentialRedactor());
+    }
+
+    public ChatExceptionMapper(CredentialRedactor credentialRedactor) {
+        this.credentialRedactor = credentialRedactor;
+    }
 
     /**
      * 只输出最小安全错误信息，started 后由流内 error 事件自行结束响应。
@@ -34,14 +45,14 @@ public class ChatExceptionMapper {
     }
 
     /**
-     * 认证类错误统一归一化，未知异常退化为通用文案，避免泄露请求细节或秘钥片段。
+     * 认证类错误统一归一化，业务可见消息也先脱敏，避免泄露请求细节或秘钥片段。
      */
     public String resolveMessage(Throwable throwable) {
-        String rawMessage = throwable == null ? null : throwable.getMessage();
+        String rawMessage = sanitizeMessage(throwable == null ? null : throwable.getMessage());
         if (throwable instanceof BizException bizException) {
             return switch (bizException.getCode()) {
                 case ErrorCodes.CREDENTIAL_NOT_FOUND, ErrorCodes.CREDENTIAL_INVALID -> "Invalid or missing API key";
-                case ErrorCodes.INVALID_MODEL, ErrorCodes.INVALID_PROVIDER, ErrorCodes.INVALID_REQUEST -> sanitizeMessage(rawMessage);
+                case ErrorCodes.INVALID_MODEL, ErrorCodes.INVALID_PROVIDER, ErrorCodes.INVALID_REQUEST -> rawMessage;
                 default -> "An unexpected error occurred";
             };
         }
@@ -58,7 +69,7 @@ public class ChatExceptionMapper {
     }
 
     private String sanitizeMessage(String message) {
-        return message == null || message.isBlank() ? "An unexpected error occurred" : message;
+        return message == null || message.isBlank() ? "An unexpected error occurred" : credentialRedactor.redact(message);
     }
 
     private boolean containsIgnoreCase(String source, String token) {
