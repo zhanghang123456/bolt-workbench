@@ -9,6 +9,7 @@
 ## 2. **Lombok 使用约束**
    - 新增或重构 Java 代码时，需要使用Lombok消除样板代码
    - 只有在类包含复杂业务逻辑、特殊序列化要求、继承层次复杂或需要精细控制方法实现时，才保留手写方法，不要为了“看起来统一”而强行加 Lombok。
+   - 使用 `@RequiredArgsConstructor`、`@AllArgsConstructor` 等 Lombok 构造器注解时，不要再手写重叠构造器；如确需手写构造器，先移除 Lombok 构造器注解或显式标注 Spring 注入构造器，避免 Bean 启动时构造器选择错误。
 
 
 ## 3. **agent操作约束**

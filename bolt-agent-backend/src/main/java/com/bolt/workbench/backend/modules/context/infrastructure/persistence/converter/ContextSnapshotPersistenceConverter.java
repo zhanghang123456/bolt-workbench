@@ -8,6 +8,7 @@ import com.bolt.workbench.backend.modules.context.infrastructure.persistence.ent
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -23,6 +24,7 @@ public class ContextSnapshotPersistenceConverter {
         this(jsonColumnMapper, new CredentialRedactor());
     }
 
+    @Autowired
     public ContextSnapshotPersistenceConverter(JsonColumnMapper jsonColumnMapper, CredentialRedactor credentialRedactor) {
         this.jsonColumnMapper = jsonColumnMapper;
         this.credentialRedactor = credentialRedactor;

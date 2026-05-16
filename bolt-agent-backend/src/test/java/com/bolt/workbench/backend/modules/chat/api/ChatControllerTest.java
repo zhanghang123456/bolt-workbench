@@ -19,6 +19,7 @@ import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import java.time.Instant;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -206,7 +207,7 @@ class ChatControllerTest {
                         featureFlagService,
                         extractor,
                         mapper,
-                        new SseResponseWriter(new BoltContractStreamSerializer(new ObjectMapper()))))
+                        new SseResponseWriter(new BoltContractStreamSerializer(new ObjectMapper(), new CredentialRedactor()))))
                 .controllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

@@ -7,6 +7,7 @@ import com.bolt.workbench.backend.modules.model.infrastructure.credential.Creden
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,6 +22,7 @@ public class ChatExceptionMapper {
         this(new CredentialRedactor());
     }
 
+    @Autowired
     public ChatExceptionMapper(CredentialRedactor credentialRedactor) {
         this.credentialRedactor = credentialRedactor;
     }

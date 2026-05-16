@@ -8,6 +8,7 @@ import com.bolt.workbench.backend.modules.llm.api.dto.response.ProviderErrorResp
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import lombok.Builder;
 import lombok.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 
@@ -29,6 +30,7 @@ public class LlmExceptionMapper {
         this(llmApiMapper, new CredentialRedactor());
     }
 
+    @Autowired
     public LlmExceptionMapper(LlmApiMapper llmApiMapper, CredentialRedactor credentialRedactor) {
         this.llmApiMapper = llmApiMapper;
         this.credentialRedactor = credentialRedactor;

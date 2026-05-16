@@ -27,10 +27,6 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
     private final ObjectMapper objectMapper;
     private final CredentialRedactor credentialRedactor;
 
-    public BoltContractStreamSerializer(ObjectMapper objectMapper) {
-        this(objectMapper, new CredentialRedactor());
-    }
-
     @Override
     public String serialize(StreamEventDto event) {
         try {

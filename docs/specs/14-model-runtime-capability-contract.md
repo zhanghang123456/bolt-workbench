@@ -25,8 +25,8 @@
 
 ```text
 DB Override
-> Static Builtin
 > Dynamic Discovery
+> Static Builtin
 > Provider Heuristic
 > Unknown Default
 ```
@@ -37,6 +37,7 @@ DB Override
 
 ### Model catalog API compatibility
 
+- `ProviderCatalogApplicationService` 是后端 provider 注册事实源的唯一业务入口；`/api/models` provider 输出应从 registry/catalog 事实派生，不得在 API mapper 或 controller 中另写 provider 能力分支。
 - `/api/models` 与 `/api/models/{provider}` 继续保持 legacy 顶层结构：
   - `modelList`
   - `providers`
@@ -49,6 +50,8 @@ DB Override
 - 目录接口不得因为动态模型发现缺少 credential 而整体失败；应退化为静态模型与 capability catalog 已知模型。
 - `/api/models/{provider}` 遇到旧前端可能传入但后端未实现的 provider 时，返回兼容空目录，不返回 400。
 - 只有 provider 运行时事实明确声明 `publicModelDiscovery=true` 时，目录场景才允许无 credential 发起动态模型发现。
+- 动态模型发现状态只能输出安全摘要字段，例如 attempted/succeeded/usedCredential/mode/failureCode；不得输出明文 credential、secret hint 或 provider 原始响应。
+- 动态模型发现成功结果应刷新进 Model Catalog；失败发现不得删除或清空已有 catalog 事实。
 
 ### Runtime resolution entrypoints
 
@@ -107,7 +110,9 @@ validation-mode=warn
 ## Required Regression Checks
 
 - `/api/models` 旧字段仍存在，且 `modelList` 仍是扁平数组。
+- `/api/models` provider 元信息来自 provider catalog，新增 provider 能力字段不破坏旧字段。
 - 动态模型发现缺 credential 或远端失败时，models API 仍返回兼容目录。
+- 动态模型发现状态不包含明文 credential、secret hint 或 provider 原始响应。
 - Unknown capability 不会被当作 `UNSUPPORTED` 或 `null`。
 - `ProviderRuntimeResolutionService` 可返回完整 `ProviderRuntimeProfile`，且 trace 不含明文。
 - `modules/llm`、`modules/context`、`modules/chat` 不直接调用具体 credential resolver。

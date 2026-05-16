@@ -4,6 +4,7 @@ import com.bolt.workbench.backend.infrastructure.persistence.json.JsonColumnMapp
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
 import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.entity.AgentConversationPo;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -19,6 +20,7 @@ public class ChatConversationPersistenceConverter {
         this(jsonColumnMapper, new CredentialRedactor());
     }
 
+    @Autowired
     public ChatConversationPersistenceConverter(JsonColumnMapper jsonColumnMapper, CredentialRedactor credentialRedactor) {
         this.jsonColumnMapper = jsonColumnMapper;
         this.credentialRedactor = credentialRedactor;

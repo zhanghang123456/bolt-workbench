@@ -6,6 +6,7 @@ import com.bolt.workbench.backend.contract.dto.stream.AnnotationEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.ProgressEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.TokenEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.ToolResultEventDto;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.time.Instant;
@@ -16,8 +17,7 @@ class BoltContractStreamSerializerTest {
 
     @Test
     void shouldSerializeTokenEventAsAiSdkTextPart() {
-        BoltContractStreamSerializer serializer = new BoltContractStreamSerializer(
-                new ObjectMapper().registerModule(new JavaTimeModule()));
+        BoltContractStreamSerializer serializer = serializer();
 
         String payload = serializer.serialize(new TokenEventDto("trace-1", Instant.parse("2026-04-24T00:00:00Z"), "hello"));
 
@@ -27,8 +27,7 @@ class BoltContractStreamSerializerTest {
 
     @Test
     void shouldSerializeProgressAsDataPartAndAnnotationAsMessageAnnotationPart() {
-        BoltContractStreamSerializer serializer = new BoltContractStreamSerializer(
-                new ObjectMapper().registerModule(new JavaTimeModule()));
+        BoltContractStreamSerializer serializer = serializer();
 
         String progressPayload = serializer.serialize(new ProgressEventDto(
                 "trace-1",
@@ -50,8 +49,7 @@ class BoltContractStreamSerializerTest {
 
     @Test
     void shouldSerializeChatRunMetadataAsIgnorableMessageAnnotation() {
-        BoltContractStreamSerializer serializer = new BoltContractStreamSerializer(
-                new ObjectMapper().registerModule(new JavaTimeModule()));
+        BoltContractStreamSerializer serializer = serializer();
 
         String payload = serializer.serialize(new AnnotationEventDto(
                 "trace-1",
@@ -73,8 +71,7 @@ class BoltContractStreamSerializerTest {
 
     @Test
     void shouldSerializeToolResultAsAiSdkToolResultPart() {
-        BoltContractStreamSerializer serializer = new BoltContractStreamSerializer(
-                new ObjectMapper().registerModule(new JavaTimeModule()));
+        BoltContractStreamSerializer serializer = serializer();
 
         String payload = serializer.serialize(new ToolResultEventDto(
                 "trace-1",
@@ -85,5 +82,11 @@ class BoltContractStreamSerializerTest {
         assertTrue(payload.startsWith("a:{"));
         assertTrue(payload.contains("\"toolCallId\":\"call-123\""));
         assertTrue(payload.contains("\"result\":{\"status\":\"ok\"}"));
+    }
+
+    private BoltContractStreamSerializer serializer() {
+        return new BoltContractStreamSerializer(
+                new ObjectMapper().registerModule(new JavaTimeModule()),
+                new CredentialRedactor());
     }
 }

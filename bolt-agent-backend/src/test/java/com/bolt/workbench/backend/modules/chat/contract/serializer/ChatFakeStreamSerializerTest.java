@@ -7,6 +7,7 @@ import com.bolt.workbench.backend.contract.dto.stream.ProgressEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.TokenEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.UsageEventDto;
 import com.bolt.workbench.backend.contract.serializer.BoltContractStreamSerializer;
+import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import java.time.Instant;
@@ -20,7 +21,8 @@ class ChatFakeStreamSerializerTest {
     @Test
     void shouldSerializeFakeReplayEventsToLegacyWireFormat() {
         BoltContractStreamSerializer serializer = new BoltContractStreamSerializer(
-                new ObjectMapper().registerModule(new JavaTimeModule()));
+                new ObjectMapper().registerModule(new JavaTimeModule()),
+                new CredentialRedactor());
 
         String progressStarted = serializer.serialize(new ProgressEventDto(
                 "trace-fake",

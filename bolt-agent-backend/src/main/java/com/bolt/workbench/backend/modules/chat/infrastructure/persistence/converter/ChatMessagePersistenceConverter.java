@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -30,6 +31,7 @@ public class ChatMessagePersistenceConverter {
         this(objectMapper, new CredentialRedactor());
     }
 
+    @Autowired
     public ChatMessagePersistenceConverter(ObjectMapper objectMapper, CredentialRedactor credentialRedactor) {
         this.objectMapper = objectMapper;
         this.credentialRedactor = credentialRedactor;
