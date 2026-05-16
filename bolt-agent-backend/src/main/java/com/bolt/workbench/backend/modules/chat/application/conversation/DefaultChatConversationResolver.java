@@ -5,6 +5,7 @@ import com.bolt.workbench.backend.infrastructure.persistence.time.DbTimeProvider
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationRepository;
+import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationStatus;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
@@ -91,7 +92,7 @@ public class DefaultChatConversationResolver implements ChatConversationResolver
         }
         if (command != null) {
             putIfPresent(metadata, "provider", command.getProviderName());
-            putIfPresent(metadata, "mode", command.getChatMode() == null ? null : command.getChatMode().getValue());
+            putIfPresent(metadata, "mode", ChatMode.resolveValue(command.getChatMode()));
         }
         return metadata;
     }

@@ -10,6 +10,7 @@ import com.bolt.workbench.backend.modules.chat.application.message.ChatMessageRe
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationRepository;
+import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunRepository;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunUsageRepository;
@@ -269,7 +270,7 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
                 .provider(command == null ? null : command.getProviderName())
                 .model(command == null || command.getModelSelection() == null ? null : command.getModelSelection().getModel())
                 .status(ChatRunStatus.CREATED.name())
-                .mode(command == null || command.getChatMode() == null ? null : command.getChatMode().getValue())
+                .mode(resolveMode(command))
                 .createdAt(now)
                 .startedAt(now)
                 .traceId(resolveTraceId(command))
@@ -277,6 +278,13 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
                 .runtimeOptions(toRuntimeOptions(command))
                 .extra(Map.of())
                 .build());
+    }
+
+    /**
+     * begin 事务创建 ChatRun 时保持与 recorder 相同默认 mode，避免并行入口写出 null。
+     */
+    private String resolveMode(ChatExecutionCommand command) {
+        return ChatMode.resolveValue(command == null ? null : command.getChatMode());
     }
 
     private String resolveTraceId(ChatExecutionCommand command) {

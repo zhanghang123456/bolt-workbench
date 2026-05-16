@@ -3,6 +3,7 @@ package com.bolt.workbench.backend.modules.chat.application.prompt;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
+import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
 import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
@@ -103,10 +104,11 @@ public class ChatMainPromptAdapter {
         return requestContext == null ? null : requestContext.getConversationId();
     }
 
+    /**
+     * Prompt 版本匹配使用统一默认 mode，避免和 ChatRun 落库维度产生分叉。
+     */
     private String resolveChatMode(ChatExecutionCommand command) {
-        return command == null || command.getChatMode() == null || command.getChatMode().getValue() == null
-                ? "chat"
-                : command.getChatMode().getValue();
+        return ChatMode.resolveValue(command == null ? null : command.getChatMode());
     }
 
     private String resolveEnvironment() {

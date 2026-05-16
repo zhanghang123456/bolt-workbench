@@ -16,6 +16,7 @@ import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumu
 import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
+import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationId;
@@ -1023,7 +1024,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 .modelSelection(command == null ? null : command.getModelSelection())
                 .providerName(command == null ? null : command.getProviderName())
                 .providerConfig(command == null ? null : command.getProviderConfig())
-                .chatMode(command == null || command.getChatMode() == null ? null : command.getChatMode().getValue())
+                .chatMode(ChatMode.resolveValue(command == null ? null : command.getChatMode()))
                 .promptId(command == null ? null : command.getPromptId())
                 .contextOptimization(command == null ? null : command.getContextOptimization())
                 .requestBodyApiKeys(command == null ? null : command.getRequestBodyApiKeys())

@@ -107,6 +107,32 @@ class ChatMainPromptAdapterTest {
         assertThat(contextCaptor.getValue().getMetadata()).containsEntry("chatPromptSource", "DATABASE_PRIMARY");
     }
 
+    /**
+     * 验证内部调用缺失 chatMode 时，Prompt resolution 仍使用统一默认 build。
+     */
+    @Test
+    void shouldUseDefaultChatModeWhenCommandModeIsMissing() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.DATABASE_PRIMARY);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered", PromptResolutionSource.IN_MEMORY_FALLBACK, null));
+
+        adapter.renderSystemPrompt(commandWithoutMode(), executionState(123L), "legacy", "buffer", null);
+
+        ArgumentCaptor<PromptRenderContext> contextCaptor = ArgumentCaptor.forClass(PromptRenderContext.class);
+        verify(lowRiskPromptAdapter).render(
+                eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                eq(PromptTemplateType.CHAT_SYSTEM),
+                contextCaptor.capture(),
+                anyMap(),
+                any());
+        assertThat(contextCaptor.getValue().getChatMode()).isEqualTo(ChatMode.DEFAULT_VALUE);
+    }
+
     @Test
     void shouldFallbackToLegacyPromptWhenRenderingFails() {
         promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.COMPOSITE);
@@ -136,6 +162,24 @@ class ChatMainPromptAdapterTest {
                 .providerName("openai")
                 .modelSelection(new ModelSelection("openai", "gpt-4o"))
                 .chatMode(new ChatMode("build"))
+                .build();
+    }
+
+    /**
+     * 构造缺失 chatMode 的命令，覆盖绕过请求归一化的内部调用路径。
+     */
+    private ChatExecutionCommand commandWithoutMode() {
+        return ChatExecutionCommand.builder()
+                .requestContext(new RequestContext(
+                        "trace-1",
+                        "request-1",
+                        "client-1",
+                        "workspace-1",
+                        "conversation-1",
+                        Map.of(),
+                        Map.of()))
+                .providerName("openai")
+                .modelSelection(new ModelSelection("openai", "gpt-4o"))
                 .build();
     }
 

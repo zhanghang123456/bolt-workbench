@@ -172,9 +172,12 @@ public class ChatRequestNormalizer {
                 : input.request().getMaxLLMSteps();
     }
 
+    /**
+     * 旧前端可能不传 chatMode，归一化阶段补齐与前端一致的默认 build。
+     */
     private ChatMode toChatMode(ChatModeDto chatModeDto) {
         if (chatModeDto == null || !hasText(chatModeDto.getValue())) {
-            return null;
+            return ChatMode.defaultMode();
         }
         return new ChatMode(chatModeDto.getValue());
     }
