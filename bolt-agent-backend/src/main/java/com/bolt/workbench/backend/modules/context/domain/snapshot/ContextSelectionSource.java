@@ -9,6 +9,7 @@ public enum ContextSelectionSource {
     CURRENT_FILE,
     RECENTLY_MODIFIED,
     LOCKED_FILE,
+    HEURISTIC_FALLBACK,
     FALLBACK,
     SYSTEM_REQUIRED
 }

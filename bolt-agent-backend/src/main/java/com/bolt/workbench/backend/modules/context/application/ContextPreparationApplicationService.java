@@ -16,6 +16,7 @@ import com.bolt.workbench.backend.modules.context.domain.IgnoredPathPolicy;
 import com.bolt.workbench.backend.modules.context.domain.MessageSanitizationPolicy;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFileIndex;
 import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextPreparationStage;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSelectionSource;
 import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSnapshot;
 import com.bolt.workbench.backend.modules.context.infrastructure.workspace.WorkspaceFileIndexBuilder;
 import com.bolt.workbench.backend.modules.context.contract.parser.LegacyContextAnnotationParser;
@@ -126,9 +127,16 @@ public class ContextPreparationApplicationService {
                     .providerConfig(command.getProviderConfig())
                     .sanitizedMessages(sanitizedMessages)
                     .build());
-            traceBuilder.completed(ContextPreparationStage.SUMMARY_GENERATED, timer.elapsedMs(), Map.of(
-                    "summaryCharCount", safeLength(chatSummaryResult.getSummary()),
-                    "fallback", false));
+            if (chatSummaryResult.isSkipped()) {
+                degraded = true;
+                traceBuilder.skipped(ContextPreparationStage.SUMMARY_SKIPPED, "provider-fallback-exhausted");
+                traceBuilder.warning("SUMMARY_SKIPPED", "Summary generation skipped after provider fallback exhausted", Map.of(
+                        "fallback", true));
+            } else {
+                traceBuilder.completed(ContextPreparationStage.SUMMARY_GENERATED, timer.elapsedMs(), Map.of(
+                        "summaryCharCount", safeLength(chatSummaryResult.getSummary()),
+                        "fallback", false));
+            }
         } catch (RuntimeException exception) {
             degraded = true;
             chatSummaryResult = ChatSummaryResult.builder()
@@ -159,6 +167,12 @@ public class ContextPreparationApplicationService {
                     .maxContextFiles(resolveMaxContextFiles(command))
                     .build());
             long selectionLatencyMs = timer.elapsedMs();
+            if (fileContextSelectionResult.getSelectionSource() == ContextSelectionSource.HEURISTIC_FALLBACK) {
+                degraded = true;
+                traceBuilder.warning("FILE_SELECTION_HEURISTIC_FALLBACK", "File selection used heuristic fallback", Map.of(
+                        "fallback", true,
+                        "selectedFileCount", fileContextSelectionResult.getSelectedRelativePaths().size()));
+            }
             traceBuilder.completed(ContextPreparationStage.FILE_SELECTION_COMPLETED, selectionLatencyMs, Map.of(
                     "selectedFileCount", fileContextSelectionResult.getSelectedRelativePaths().size()));
             traceBuilder.completed(ContextPreparationStage.BUFFER_RENDERED, 0L, Map.of(
@@ -222,7 +236,7 @@ public class ContextPreparationApplicationService {
         result.setUsage(ContextUsage.of(chatSummaryResult.getUsage(), fileContextSelectionResult.getUsage()));
         result.setMetadata(new ContextPreparationMetadataDto(true, degraded ? "partial" : null));
         result.setContextBuffer(fileContextSelectionResult.getRenderedContextBuffer());
-        result.setSummary(chatSummaryResult.getSummary());
+        result.setSummary(chatSummaryResult.isSkipped() ? null : chatSummaryResult.getSummary());
         return result;
     }
 

@@ -6,6 +6,7 @@ package com.bolt.workbench.backend.modules.model.application.discovery;
 public enum ModelDiscoveryFailureCategory {
     UNSUPPORTED,
     CREDENTIAL_MISSING,
+    CACHE_MISS,
     PROVIDER_ERROR,
     CACHE_ERROR,
     UNKNOWN

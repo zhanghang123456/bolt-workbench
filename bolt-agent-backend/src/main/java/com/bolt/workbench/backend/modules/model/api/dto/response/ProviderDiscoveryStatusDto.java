@@ -1,6 +1,7 @@
 package com.bolt.workbench.backend.modules.model.api.dto.response;
 
 import com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode;
+import com.bolt.workbench.backend.modules.model.application.discovery.ModelCatalogLoadSource;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.AllArgsConstructor;
 import lombok.Data;
@@ -21,4 +22,5 @@ public class ProviderDiscoveryStatusDto {
     private boolean dynamicDiscoverySucceeded;
     private ModelDiscoveryMode modelDiscoveryMode;
     private String failureCode;
+    private ModelCatalogLoadSource source;
 }

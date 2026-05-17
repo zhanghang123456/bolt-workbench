@@ -8,6 +8,9 @@ import com.bolt.workbench.backend.modules.context.domain.ContextMessage;
 import com.bolt.workbench.backend.modules.context.domain.ContextMessageRole;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFile;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFileIndex;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSelectionSource;
+import com.bolt.workbench.backend.modules.context.application.selection.HeuristicFileSelectionCommand;
+import com.bolt.workbench.backend.modules.context.application.selection.HeuristicFileSelectionService;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextPromptTemplateIds;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.LlmFileContextSelector;
 import com.bolt.workbench.backend.modules.context.infrastructure.llm.UpdateContextBufferResponseParser;
@@ -19,6 +22,10 @@ import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAd
 import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
+import com.bolt.workbench.backend.modules.model.application.fallback.ProviderTaskFallbackService;
+import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
+import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import com.bolt.workbench.backend.modules.model.domain.fallback.ProviderTaskFallbackOutcome;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -41,6 +48,8 @@ public class FileContextSelectionApplicationService {
     private final ContextBufferRenderer contextBufferRenderer;
     private final WorkspacePathNormalizer workspacePathNormalizer;
     private final LowRiskPromptAdapter lowRiskPromptAdapter;
+    private final HeuristicFileSelectionService heuristicFileSelectionService;
+    private final ProviderTaskFallbackService providerTaskFallbackService;
 
     @Autowired
     public FileContextSelectionApplicationService(
@@ -50,7 +59,9 @@ public class FileContextSelectionApplicationService {
             UpdateContextBufferResponseParser updateContextBufferResponseParser,
             ContextBufferRenderer contextBufferRenderer,
             WorkspacePathNormalizer workspacePathNormalizer,
-            LowRiskPromptAdapter lowRiskPromptAdapter) {
+            LowRiskPromptAdapter lowRiskPromptAdapter,
+            HeuristicFileSelectionService heuristicFileSelectionService,
+            ProviderTaskFallbackService providerTaskFallbackService) {
         this.contextProperties = contextProperties;
         this.promptTemplateApplicationService = promptTemplateApplicationService;
         this.llmFileContextSelector = llmFileContextSelector;
@@ -58,6 +69,8 @@ public class FileContextSelectionApplicationService {
         this.contextBufferRenderer = contextBufferRenderer;
         this.workspacePathNormalizer = workspacePathNormalizer;
         this.lowRiskPromptAdapter = lowRiskPromptAdapter;
+        this.heuristicFileSelectionService = heuristicFileSelectionService;
+        this.providerTaskFallbackService = providerTaskFallbackService;
     }
 
     public FileContextSelectionApplicationService(
@@ -67,7 +80,7 @@ public class FileContextSelectionApplicationService {
             UpdateContextBufferResponseParser updateContextBufferResponseParser,
             ContextBufferRenderer contextBufferRenderer,
             WorkspacePathNormalizer workspacePathNormalizer) {
-        this(contextProperties, promptTemplateApplicationService, llmFileContextSelector, updateContextBufferResponseParser, contextBufferRenderer, workspacePathNormalizer, null);
+        this(contextProperties, promptTemplateApplicationService, llmFileContextSelector, updateContextBufferResponseParser, contextBufferRenderer, workspacePathNormalizer, null, null, null);
     }
 
     /**
@@ -84,17 +97,29 @@ public class FileContextSelectionApplicationService {
         String systemPrompt = renderSystemPrompt(command, promptVariables);
         String userPrompt = buildUserPrompt(command);
 
-        LlmExecutionResult llmExecutionResult = llmFileContextSelector.select(command, systemPrompt, userPrompt);
-        UpdateContextBufferResponseParser.ParsedUpdateContextBuffer parsedResponse =
-                updateContextBufferResponseParser.parse(llmExecutionResult.getText());
-        List<String> selectedRelativePaths = applySelectionRules(
-                workspaceFileIndex,
-                currentRelativePaths,
-                parsedResponse.includePaths(),
-                parsedResponse.excludePaths(),
-                command.getMaxContextFiles());
+        LlmExecutionResult llmExecutionResult = null;
+        List<String> selectedRelativePaths;
+        ContextSelectionSource selectionSource = ContextSelectionSource.LLM_SELECTOR;
+        try {
+            llmExecutionResult = llmFileContextSelector.select(command, systemPrompt, userPrompt);
+            UpdateContextBufferResponseParser.ParsedUpdateContextBuffer parsedResponse =
+                    updateContextBufferResponseParser.parse(llmExecutionResult.getText());
+            selectedRelativePaths = applySelectionRules(
+                    workspaceFileIndex,
+                    currentRelativePaths,
+                    parsedResponse.includePaths(),
+                    parsedResponse.excludePaths(),
+                    command.getMaxContextFiles());
+        } catch (RuntimeException exception) {
+            if (heuristicFileSelectionService == null) {
+                throw exception;
+            }
+            selectedRelativePaths = heuristicSelect(command);
+            selectionSource = ContextSelectionSource.HEURISTIC_FALLBACK;
+            recordHeuristicFallback(command, exception, backupSelection(exception), selectedRelativePaths.size());
+        }
 
-        FileContextSelectionResult result = buildResult(workspaceFileIndex, selectedRelativePaths, llmExecutionResult);
+        FileContextSelectionResult result = buildResult(workspaceFileIndex, selectedRelativePaths, llmExecutionResult, selectionSource);
         result.setPromptTemplateId(ContextPromptTemplateIds.FILE_SELECTION.value());
         result.setPromptTemplateVersion(resolveTemplateVersion(promptTemplate));
         return result;
@@ -180,7 +205,8 @@ public class FileContextSelectionApplicationService {
     private FileContextSelectionResult buildResult(
             WorkspaceFileIndex workspaceFileIndex,
             List<String> selectedRelativePaths,
-            LlmExecutionResult llmExecutionResult) {
+            LlmExecutionResult llmExecutionResult,
+            ContextSelectionSource selectionSource) {
         List<WorkspaceFile> selectedFiles = resolveFiles(workspaceFileIndex, selectedRelativePaths);
         if (selectedFiles.isEmpty()) {
             if (contextProperties.isStrictFileSelection()) {
@@ -190,7 +216,8 @@ public class FileContextSelectionApplicationService {
                     .selectedFiles(List.of())
                     .selectedRelativePaths(List.of())
                     .renderedContextBuffer(renderContextBuffer(List.of()))
-                    .usage(llmExecutionResult.getUsage())
+                    .usage(llmExecutionResult == null ? null : llmExecutionResult.getUsage())
+                    .selectionSource(selectionSource)
                     .build();
         }
 
@@ -198,8 +225,49 @@ public class FileContextSelectionApplicationService {
                 .selectedFiles(selectedFiles)
                 .selectedRelativePaths(selectedRelativePaths)
                 .renderedContextBuffer(renderContextBuffer(selectedFiles))
-                .usage(llmExecutionResult.getUsage())
+                .usage(llmExecutionResult == null ? null : llmExecutionResult.getUsage())
+                .selectionSource(selectionSource)
                 .build();
+    }
+
+    /**
+     * 主备选择均失败后使用启发式选择，结果只来自 available 文件视图。
+     */
+    private List<String> heuristicSelect(FileContextSelectionCommand command) {
+        return heuristicFileSelectionService.select(HeuristicFileSelectionCommand.builder()
+                .workspaceFileIndex(command.getWorkspaceFileIndex())
+                .currentCodeContextBuffer(command.getCurrentCodeContextBuffer())
+                .sanitizedMessages(command.getSanitizedMessages())
+                .maxContextFiles(command.getMaxContextFiles())
+                .build());
+    }
+
+    private void recordHeuristicFallback(
+            FileContextSelectionCommand command,
+            RuntimeException exception,
+            ModelSelection backupSelection,
+            int selectedFileCount) {
+        if (providerTaskFallbackService == null) {
+            return;
+        }
+        providerTaskFallbackService.recordOutcome(
+                command == null ? null : command.getRequestContext(),
+                ProviderRuntimeUseCase.CONTEXT_FILE_SELECTION,
+                null,
+                command == null ? null : command.getModelSelection(),
+                command == null ? null : command.getProviderName(),
+                backupSelection,
+                ProviderTaskFallbackOutcome.HEURISTIC_FILE_SELECTION_USED,
+                providerTaskFallbackService.classify(exception),
+                "heuristic-file-selection-used",
+                Map.of("selectedFileCount", selectedFileCount));
+    }
+
+    private ModelSelection backupSelection(RuntimeException exception) {
+        if (exception instanceof FileContextSelectionFallbackExhaustedException exhaustedException) {
+            return exhaustedException.getBackupSelection();
+        }
+        return null;
     }
 
     /**
@@ -296,7 +364,7 @@ public class FileContextSelectionApplicationService {
                 * If no changes are needed, you can leave the response empty updateContextBuffer tag.
                 * Only 5 files can be placed in the context buffer at a time.
                 * if the buffer is full, you need to exclude files that is not needed and include files that is relevent.
-                """.formatted(command.getSummary(), extractLastUserMessage(command.getSanitizedMessages()));
+                """.formatted(command.getSummary() == null ? "" : command.getSummary(), extractLastUserMessage(command.getSanitizedMessages()));
     }
 
     /**

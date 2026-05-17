@@ -123,7 +123,8 @@ public final class ModelApiMapper {
                             discoveryResult != null && discoveryResult.isAttempted(),
                             discoveryResult != null && discoveryResult.isSucceeded(),
                             discoveryResult == null ? providerInfo.getModelDiscoveryMode() : discoveryResult.getMode(),
-                            discoveryResult == null ? null : discoveryResult.getFailureCode());
+                            discoveryResult == null ? null : discoveryResult.getFailureCode(),
+                            discoveryResult == null ? null : discoveryResult.getSource());
                 })
                 .toList();
     }

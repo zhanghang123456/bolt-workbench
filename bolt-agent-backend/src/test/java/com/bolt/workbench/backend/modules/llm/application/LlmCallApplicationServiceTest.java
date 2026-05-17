@@ -26,6 +26,10 @@ import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangCha
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogApplicationService;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogQuery;
+import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationAttempt;
+import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationRecordCommand;
+import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationRecorder;
+import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationUsage;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionResult;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionService;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
@@ -45,7 +49,8 @@ import com.bolt.workbench.backend.modules.model.domain.provider.ProviderConfigSc
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderEndpoint;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderResolutionTrace;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
-import com.bolt.workbench.backend.modules.model.infrastructure.langchain4j.ProviderModelFactoryRouter;
+import com.bolt.workbench.backend.modules.model.infrastructure.langchain4j.LangChain4jModelFactory;
+import com.bolt.workbench.backend.modules.model.infrastructure.langchain4j.LangChain4jStreamingModelFactory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import java.util.List;
@@ -66,13 +71,15 @@ class LlmCallApplicationServiceTest {
     void shouldResolveLegacyRuntimeProfileForLlmCall() {
         ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
         ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
-        ProviderModelFactoryRouter providerModelFactoryRouter = Mockito.mock(ProviderModelFactoryRouter.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
         LangChain4jLlmExecutor langChain4jLlmExecutor = Mockito.mock(LangChain4jLlmExecutor.class);
         LangChain4jStreamingLlmExecutor streamingLlmExecutor = Mockito.mock(LangChain4jStreamingLlmExecutor.class);
         LlmCallApplicationService service = new LlmCallApplicationService(
                 modelCatalogApplicationService,
                 runtimeResolutionService,
-                providerModelFactoryRouter,
+                modelFactory,
+                streamingModelFactory,
                 tokenLimitPolicy(),
                 new ReasoningModelPolicy(),
                 langChain4jLlmExecutor,
@@ -87,7 +94,7 @@ class LlmCallApplicationServiceTest {
                 .build());
         when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
                 .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4o", "GPT-4o", "OpenAI", 128000, 16384)), List.of(), null));
-        when(providerModelFactoryRouter.createChatModel(Mockito.same(runtimeProfile))).thenReturn(chatModel);
+        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(chatModel);
 
         LlmCallApplicationService.PreparedExecution preparedExecution = service.prepareExecution(LlmExecutionCommand.builder()
                 .requestContext(requestContext)
@@ -118,12 +125,14 @@ class LlmCallApplicationServiceTest {
     void shouldFallbackToRuntimeCapabilityWhenCatalogMissesModel() {
         ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
         ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
-        ProviderModelFactoryRouter providerModelFactoryRouter = Mockito.mock(ProviderModelFactoryRouter.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
         LangChain4jLlmExecutor langChain4jLlmExecutor = Mockito.mock(LangChain4jLlmExecutor.class);
         LlmCallApplicationService service = new LlmCallApplicationService(
                 modelCatalogApplicationService,
                 runtimeResolutionService,
-                providerModelFactoryRouter,
+                modelFactory,
+                streamingModelFactory,
                 tokenLimitPolicy(),
                 new ReasoningModelPolicy(),
                 langChain4jLlmExecutor);
@@ -134,7 +143,7 @@ class LlmCallApplicationServiceTest {
                 .build());
         when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
                 .thenReturn(new ModelListResult(List.of(), List.of(), null));
-        when(providerModelFactoryRouter.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
+        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
 
         LlmCallApplicationService.PreparedExecution preparedExecution = service.prepareExecution(LlmExecutionCommand.builder()
                 .requestContext(new RequestContext("trace-2", "req-2", null, null, null, Map.of(), Map.of()))
@@ -156,12 +165,14 @@ class LlmCallApplicationServiceTest {
     void shouldExecuteThroughSynchronousExecutor() {
         ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
         ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
-        ProviderModelFactoryRouter providerModelFactoryRouter = Mockito.mock(ProviderModelFactoryRouter.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
         LangChain4jLlmExecutor langChain4jLlmExecutor = Mockito.mock(LangChain4jLlmExecutor.class);
         LlmCallApplicationService service = new LlmCallApplicationService(
                 modelCatalogApplicationService,
                 runtimeResolutionService,
-                providerModelFactoryRouter,
+                modelFactory,
+                streamingModelFactory,
                 tokenLimitPolicy(),
                 new ReasoningModelPolicy(),
                 langChain4jLlmExecutor);
@@ -173,7 +184,7 @@ class LlmCallApplicationServiceTest {
                 .build());
         when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
                 .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4o", "GPT-4o", "OpenAI", 128000, 16384)), List.of(), null));
-        when(providerModelFactoryRouter.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
+        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
         when(langChain4jLlmExecutor.execute(any())).thenReturn(LlmTextResult.builder()
                 .text("answer")
                 .finishReason("STOP")
@@ -199,19 +210,120 @@ class LlmCallApplicationServiceTest {
     }
 
     /**
+     * 验证同步 Provider 调用成功后会记录 completed invocation，并把 usage 安全传给审计层。
+     */
+    @Test
+    void shouldAuditSuccessfulSynchronousInvocation() {
+        ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
+        ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
+        LangChain4jLlmExecutor langChain4jLlmExecutor = Mockito.mock(LangChain4jLlmExecutor.class);
+        ProviderInvocationRecorder invocationRecorder = Mockito.mock(ProviderInvocationRecorder.class);
+        ProviderInvocationAttempt attempt = ProviderInvocationAttempt.builder().provider("OpenAI").model("gpt-4o").build();
+        LlmCallApplicationService service = new LlmCallApplicationService(
+                modelCatalogApplicationService,
+                runtimeResolutionService,
+                modelFactory,
+                streamingModelFactory,
+                tokenLimitPolicy(),
+                new ReasoningModelPolicy(),
+                langChain4jLlmExecutor,
+                null,
+                invocationRecorder);
+        ProviderRuntimeProfile runtimeProfile = runtimeProfile("OpenAI", "gpt-4o", "https://legacy.example.com/v1", true);
+        when(invocationRecorder.begin(any())).thenReturn(attempt);
+        when(runtimeResolutionService.resolve(any())).thenReturn(ProviderRuntimeResolutionResult.builder()
+                .runtimeProfile(runtimeProfile)
+                .build());
+        when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
+                .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4o", "GPT-4o", "OpenAI", 128000, 16384)), List.of(), null));
+        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
+        when(langChain4jLlmExecutor.execute(any())).thenReturn(LlmTextResult.builder()
+                .text("answer")
+                .usage(new LlmUsage(1, 2, 3))
+                .providerMetadata(Map.of("id", "resp-1"))
+                .build());
+
+        service.execute(LlmExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-audit", "req-audit", null, null, "conversation-audit", Map.of(), Map.of()))
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
+                .providerName("OpenAI")
+                .prompt(LlmPrompt.singleUserMessage("system", "message"))
+                .options(new LlmExecutionOptions(null, 256, null, null, null, false))
+                .build());
+
+        ArgumentCaptor<ProviderInvocationRecordCommand> commandCaptor = ArgumentCaptor.forClass(ProviderInvocationRecordCommand.class);
+        verify(invocationRecorder, Mockito.atLeastOnce()).begin(commandCaptor.capture());
+        assertEquals(ProviderRuntimeUseCase.LLM_CALL, commandCaptor.getAllValues().getLast().getUseCase());
+        assertEquals("OpenAI", commandCaptor.getAllValues().getLast().getProvider());
+        assertEquals("gpt-4o", commandCaptor.getAllValues().getLast().getModel());
+        ArgumentCaptor<ProviderInvocationUsage> usageCaptor = ArgumentCaptor.forClass(ProviderInvocationUsage.class);
+        verify(invocationRecorder).recordSuccess(Mockito.same(attempt), usageCaptor.capture(), Mockito.eq(Map.of("id", "resp-1")));
+        assertEquals(3, usageCaptor.getValue().getTotalTokens());
+    }
+
+    /**
+     * 验证 Provider 调用失败时记录 failed invocation，且原异常继续抛给既有错误映射。
+     */
+    @Test
+    void shouldAuditFailedSynchronousInvocationWithoutSwallowingError() {
+        ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
+        ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
+        LangChain4jLlmExecutor langChain4jLlmExecutor = Mockito.mock(LangChain4jLlmExecutor.class);
+        ProviderInvocationRecorder invocationRecorder = Mockito.mock(ProviderInvocationRecorder.class);
+        ProviderInvocationAttempt attempt = ProviderInvocationAttempt.builder().provider("OpenAI").model("gpt-4o").build();
+        RuntimeException providerError = new RuntimeException("HTTP 503");
+        LlmCallApplicationService service = new LlmCallApplicationService(
+                modelCatalogApplicationService,
+                runtimeResolutionService,
+                modelFactory,
+                streamingModelFactory,
+                tokenLimitPolicy(),
+                new ReasoningModelPolicy(),
+                langChain4jLlmExecutor,
+                null,
+                invocationRecorder);
+        ProviderRuntimeProfile runtimeProfile = runtimeProfile("OpenAI", "gpt-4o", "https://legacy.example.com/v1", true);
+        when(invocationRecorder.begin(any())).thenReturn(attempt);
+        when(runtimeResolutionService.resolve(any())).thenReturn(ProviderRuntimeResolutionResult.builder()
+                .runtimeProfile(runtimeProfile)
+                .build());
+        when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
+                .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4o", "GPT-4o", "OpenAI", 128000, 16384)), List.of(), null));
+        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
+        when(langChain4jLlmExecutor.execute(any())).thenThrow(providerError);
+
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> service.execute(LlmExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-fail", "req-fail", null, null, null, Map.of(), Map.of()))
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
+                .providerName("OpenAI")
+                .prompt(LlmPrompt.singleUserMessage("system", "message"))
+                .options(new LlmExecutionOptions(null, 256, null, null, null, false))
+                .build()));
+
+        assertSame(providerError, thrown);
+        verify(invocationRecorder).recordFailure(Mockito.same(attempt), Mockito.same(providerError));
+    }
+
+    /**
      * 验证 completion observer 仍可透传，且流式链路会把 use case 保持为 llmcall。
      */
     @Test
     void shouldForwardCompletionObserverToStreamingExecutor() {
         ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
         ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
-        ProviderModelFactoryRouter providerModelFactoryRouter = Mockito.mock(ProviderModelFactoryRouter.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
         LangChain4jLlmExecutor langChain4jLlmExecutor = Mockito.mock(LangChain4jLlmExecutor.class);
         LangChain4jStreamingLlmExecutor streamingLlmExecutor = Mockito.mock(LangChain4jStreamingLlmExecutor.class);
         LlmCallApplicationService service = new LlmCallApplicationService(
                 modelCatalogApplicationService,
                 runtimeResolutionService,
-                providerModelFactoryRouter,
+                modelFactory,
+                streamingModelFactory,
                 tokenLimitPolicy(),
                 new ReasoningModelPolicy(),
                 langChain4jLlmExecutor,
@@ -224,7 +336,7 @@ class LlmCallApplicationServiceTest {
                 .build());
         when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
                 .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4o", "GPT-4o", "OpenAI", 128000, 16384)), List.of(), null));
-        when(providerModelFactoryRouter.createStreamingChatModel(Mockito.same(runtimeProfile)))
+        when(streamingModelFactory.createStreamingChatModel(Mockito.same(runtimeProfile)))
                 .thenReturn(Mockito.mock(StreamingChatModel.class));
         when(streamingLlmExecutor.execute(any(), any())).thenAnswer(invocation -> {
             observerRef.set(invocation.getArgument(1));
@@ -259,11 +371,13 @@ class LlmCallApplicationServiceTest {
     void shouldPrepareChatStreamWithStreamingCapabilityOnly() {
         ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
         ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
-        ProviderModelFactoryRouter providerModelFactoryRouter = Mockito.mock(ProviderModelFactoryRouter.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
         LlmCallApplicationService service = new LlmCallApplicationService(
                 modelCatalogApplicationService,
                 runtimeResolutionService,
-                providerModelFactoryRouter,
+                modelFactory,
+                streamingModelFactory,
                 tokenLimitPolicy(),
                 new ReasoningModelPolicy(),
                 Mockito.mock(LangChain4jLlmExecutor.class),
@@ -275,7 +389,7 @@ class LlmCallApplicationServiceTest {
                 .build());
         when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
                 .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4o", "GPT-4o", "OpenAI", 128000, 16384)), List.of(), null));
-        when(providerModelFactoryRouter.createStreamingChatModel(Mockito.same(runtimeProfile)))
+        when(streamingModelFactory.createStreamingChatModel(Mockito.same(runtimeProfile)))
                 .thenReturn(Mockito.mock(StreamingChatModel.class));
 
         service.prepareExecution(
@@ -304,11 +418,13 @@ class LlmCallApplicationServiceTest {
     void shouldAllowLlmCallMissingModelAndUseRuntimeDefaultModel() {
         ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
         ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
-        ProviderModelFactoryRouter providerModelFactoryRouter = Mockito.mock(ProviderModelFactoryRouter.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
         LlmCallApplicationService service = new LlmCallApplicationService(
                 modelCatalogApplicationService,
                 runtimeResolutionService,
-                providerModelFactoryRouter,
+                modelFactory,
+                streamingModelFactory,
                 tokenLimitPolicy(),
                 new ReasoningModelPolicy(),
                 Mockito.mock(LangChain4jLlmExecutor.class));
@@ -319,7 +435,7 @@ class LlmCallApplicationServiceTest {
                 .build());
         when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("OpenAI"), Mockito.any(ModelCatalogQuery.class)))
                 .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4.1-mini", "GPT-4.1 mini", "OpenAI", 128000, 16384)), List.of(), null));
-        when(providerModelFactoryRouter.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
+        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
 
         LlmCallApplicationService.PreparedExecution preparedExecution = service.prepareExecution(LlmExecutionCommand.builder()
                 .requestContext(new RequestContext("trace-default", "req-default", null, null, null, Map.of(), Map.of()))
@@ -348,7 +464,8 @@ class LlmCallApplicationServiceTest {
         LlmCallApplicationService service = new LlmCallApplicationService(
                 Mockito.mock(ModelCatalogApplicationService.class),
                 runtimeResolutionService,
-                Mockito.mock(ProviderModelFactoryRouter.class),
+                Mockito.mock(LangChain4jModelFactory.class),
+                Mockito.mock(LangChain4jStreamingModelFactory.class),
                 tokenLimitPolicy(),
                 new ReasoningModelPolicy(),
                 Mockito.mock(LangChain4jLlmExecutor.class),
@@ -377,7 +494,8 @@ class LlmCallApplicationServiceTest {
         LlmCallApplicationService service = new LlmCallApplicationService(
                 Mockito.mock(ModelCatalogApplicationService.class),
                 Mockito.mock(ProviderRuntimeResolutionService.class),
-                Mockito.mock(ProviderModelFactoryRouter.class),
+                Mockito.mock(LangChain4jModelFactory.class),
+                Mockito.mock(LangChain4jStreamingModelFactory.class),
                 tokenLimitPolicy(),
                 new ReasoningModelPolicy(),
                 Mockito.mock(LangChain4jLlmExecutor.class),

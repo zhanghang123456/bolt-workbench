@@ -7,8 +7,12 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptTemplates;
+import com.bolt.workbench.backend.modules.model.application.fallback.ProviderTaskFallbackService;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import com.bolt.workbench.backend.modules.model.domain.fallback.ProviderTaskFallbackOutcome;
+import com.bolt.workbench.backend.modules.model.domain.health.ProviderFailureCategory;
+import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
 import java.util.Map;
 import lombok.Builder;
 import lombok.Value;
@@ -30,31 +34,48 @@ public class EnhancePromptApplicationService {
     private final PromptTemplateApplicationService promptTemplateApplicationService;
     private final LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor;
     private final LowRiskPromptAdapter lowRiskPromptAdapter;
+    private final ProviderTaskFallbackService providerTaskFallbackService;
 
     @Autowired
     public EnhancePromptApplicationService(
             LlmCallApplicationService llmCallApplicationService,
             PromptTemplateApplicationService promptTemplateApplicationService,
             LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor,
-            LowRiskPromptAdapter lowRiskPromptAdapter) {
+            LowRiskPromptAdapter lowRiskPromptAdapter,
+            ProviderTaskFallbackService providerTaskFallbackService) {
         this.llmCallApplicationService = llmCallApplicationService;
         this.promptTemplateApplicationService = promptTemplateApplicationService;
         this.langChain4jStreamingLlmExecutor = langChain4jStreamingLlmExecutor;
         this.lowRiskPromptAdapter = lowRiskPromptAdapter;
+        this.providerTaskFallbackService = providerTaskFallbackService;
     }
 
     public EnhancePromptApplicationService(
             LlmCallApplicationService llmCallApplicationService,
             PromptTemplateApplicationService promptTemplateApplicationService,
             LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor) {
-        this(llmCallApplicationService, promptTemplateApplicationService, langChain4jStreamingLlmExecutor, null);
+        this(llmCallApplicationService, promptTemplateApplicationService, langChain4jStreamingLlmExecutor, null, null);
     }
 
     /**
-     * 增强接口固定走流式执行，输出直接透传 executor 的原始 token。
+     * 增强接口固定走流式执行；主备均失败时按兼容契约返回原始 prompt。
      */
     public Flux<String> enhance(PromptEnhancementCommand command) {
-        return langChain4jStreamingLlmExecutor.execute(prepareEnhancement(command).getPreparedExecution());
+        PreparedPromptEnhancement prepared;
+        try {
+            prepared = prepareEnhancement(command);
+        } catch (Throwable primaryError) {
+            return fallbackToBackupOrOriginal(command, null, primaryError);
+        }
+        return llmCallApplicationService.streamPreparedExecution(prepared.getPreparedExecution(), null)
+                .doOnComplete(() -> recordOutcome(
+                        command,
+                        prepared,
+                        null,
+                        ProviderTaskFallbackOutcome.PRIMARY_SUCCEEDED,
+                        null,
+                        "primary-succeeded"))
+                .onErrorResume(primaryError -> fallbackToBackupOrOriginal(command, prepared, primaryError));
     }
 
     /**
@@ -70,7 +91,7 @@ public class EnhancePromptApplicationService {
                 safeCommand.getRequestBodyApiKeys(),
                 safeCommand.getProviderConfig(),
                 true,
-                ProviderRuntimeUseCase.PROMPT_ENHANCEMENT);
+                ProviderRuntimeUseCase.PROMPT_ENHANCE);
         LlmExecutionOptions options = llmCallApplicationService.resolveFinalOptions(bridge.getModelInfo(), safeCommand.getOptions(), true);
         String systemPrompt = requireText(
                 promptTemplateApplicationService.render(PromptTemplates.ENHANCER_SYSTEM_ID, Map.of()),
@@ -85,6 +106,8 @@ public class EnhancePromptApplicationService {
         String userPrompt = renderEnhancerPrompt(safeCommand, bridge, variables);
         requireText(userPrompt, "userPrompt must not be empty");
         LlmCallApplicationService.PreparedExecution preparedExecution = LlmCallApplicationService.PreparedExecution.builder()
+                .requestContext(safeCommand.getRequestContext())
+                .useCase(ProviderRuntimeUseCase.PROMPT_ENHANCE)
                 .prompt(LlmPrompt.singleUserMessage(systemPrompt, userPrompt))
                 .options(options)
                 .bridge(bridge)
@@ -126,6 +149,116 @@ public class EnhancePromptApplicationService {
 
     private String legacyEnhancerUserPrompt(Map<String, Object> variables) {
         return promptTemplateApplicationService.render(PromptTemplates.ENHANCER_USER_ID, variables);
+    }
+
+    /**
+     * 主模型失败后尝试备用模型，备用仍失败则只返回原始 prompt。
+     */
+    private Flux<String> fallbackToBackupOrOriginal(
+            PromptEnhancementCommand command,
+            PreparedPromptEnhancement primaryPrepared,
+            Throwable primaryError) {
+        ProviderFailureCategory primaryFailure = classify(primaryError);
+        ModelSelection backupSelection = resolveBackupSelection(command, primaryPrepared);
+        if (backupSelection == null) {
+            recordOutcome(
+                    command,
+                    primaryPrepared,
+                    null,
+                    ProviderTaskFallbackOutcome.RETURNED_ORIGINAL_PROMPT,
+                    primaryFailure,
+                    "backup-not-configured");
+            return Flux.just(command.getOriginalPrompt());
+        }
+
+        PromptEnhancementCommand backupCommand = copyForBackup(command, backupSelection);
+        PreparedPromptEnhancement backupPrepared;
+        try {
+            backupPrepared = prepareEnhancement(backupCommand);
+        } catch (Throwable backupPrepareError) {
+            recordOutcome(
+                    command,
+                    primaryPrepared,
+                    backupSelection,
+                    ProviderTaskFallbackOutcome.RETURNED_ORIGINAL_PROMPT,
+                    classify(backupPrepareError),
+                    "backup-prepare-failed");
+            return Flux.just(command.getOriginalPrompt());
+        }
+
+        return llmCallApplicationService.streamPreparedExecution(backupPrepared.getPreparedExecution(), null)
+                .doOnComplete(() -> recordOutcome(
+                        command,
+                        primaryPrepared,
+                        backupSelection,
+                        ProviderTaskFallbackOutcome.BACKUP_SUCCEEDED,
+                        primaryFailure,
+                        "backup-succeeded"))
+                .onErrorResume(backupError -> {
+                    recordOutcome(
+                            command,
+                            primaryPrepared,
+                            backupSelection,
+                            ProviderTaskFallbackOutcome.RETURNED_ORIGINAL_PROMPT,
+                            classify(backupError),
+                            "backup-failed");
+                    return Flux.just(command.getOriginalPrompt());
+                });
+    }
+
+    private ModelSelection resolveBackupSelection(PromptEnhancementCommand command, PreparedPromptEnhancement primaryPrepared) {
+        if (providerTaskFallbackService == null) {
+            return null;
+        }
+        return providerTaskFallbackService.resolveBackupSelection(
+                        ProviderRuntimeUseCase.PROMPT_ENHANCE,
+                        runtimeProfile(primaryPrepared),
+                        command == null ? null : command.getModelSelection(),
+                        command == null ? null : command.getProviderName())
+                .orElse(null);
+    }
+
+    private PromptEnhancementCommand copyForBackup(PromptEnhancementCommand command, ModelSelection backupSelection) {
+        return PromptEnhancementCommand.builder()
+                .requestContext(command.getRequestContext())
+                .modelSelection(backupSelection)
+                .providerName(backupSelection.getProvider())
+                .originalPrompt(command.getOriginalPrompt())
+                .options(command.getOptions())
+                .requestBodyApiKeys(command.getRequestBodyApiKeys())
+                .providerConfig(command.getProviderConfig())
+                .build();
+    }
+
+    private void recordOutcome(
+            PromptEnhancementCommand command,
+            PreparedPromptEnhancement primaryPrepared,
+            ModelSelection backupSelection,
+            ProviderTaskFallbackOutcome outcome,
+            ProviderFailureCategory failureCategory,
+            String reason) {
+        if (providerTaskFallbackService == null) {
+            return;
+        }
+        providerTaskFallbackService.recordOutcome(
+                command == null ? null : command.getRequestContext(),
+                ProviderRuntimeUseCase.PROMPT_ENHANCE,
+                runtimeProfile(primaryPrepared),
+                command == null ? null : command.getModelSelection(),
+                command == null ? null : command.getProviderName(),
+                backupSelection,
+                outcome,
+                failureCategory,
+                reason,
+                Map.of("streamOutput", true));
+    }
+
+    private ProviderRuntimeProfile runtimeProfile(PreparedPromptEnhancement prepared) {
+        return prepared == null || prepared.getBridge() == null ? null : prepared.getBridge().getRuntimeProfile();
+    }
+
+    private ProviderFailureCategory classify(Throwable throwable) {
+        return providerTaskFallbackService == null ? ProviderFailureCategory.UNKNOWN : providerTaskFallbackService.classify(throwable);
     }
 
     @Value

@@ -59,6 +59,7 @@ public class ModelCatalogApplicationService {
             appendCatalogScope(
                     provider.name(),
                     catalogBuildResult.models(),
+                    catalogBuildResult.capabilityProfiles(),
                     query,
                     modelList,
                     capabilityProfiles,
@@ -98,6 +99,7 @@ public class ModelCatalogApplicationService {
         appendCatalogScope(
                 provider.name(),
                 catalogBuildResult.models(),
+                catalogBuildResult.capabilityProfiles(),
                 query,
                 modelList,
                 capabilityProfiles,
@@ -121,21 +123,26 @@ public class ModelCatalogApplicationService {
         ModelDiscoveryResult discoveryResult = dynamicModelDiscoveryApplicationService.discover(provider, query);
         List<ModelInfo> mergedModels = new ArrayList<>(mergePreferDynamic(discoveryResult.getDynamicModels(), staticModels));
         Map<String, ModelInfo> modelsByKey = new LinkedHashMap<>();
+        Map<String, ModelCapabilityProfile> resolvedCapabilities = new LinkedHashMap<>();
 
         for (ModelInfo modelInfo : mergedModels) {
             modelsByKey.put(composeKey(modelInfo.getProvider(), modelInfo.getName()), modelInfo);
         }
         for (ModelCapabilityProfile capabilityProfile : modelCapabilityApplicationService.listCapabilities(provider.name())) {
             String key = composeKey(provider.name(), capabilityProfile.getModel());
+            resolvedCapabilities.put(key, capabilityProfile);
             modelsByKey.putIfAbsent(key, toModelInfo(capabilityProfile));
         }
-        return new CatalogBuildResult(new ArrayList<>(modelsByKey.values()), discoveryResult);
+        return new CatalogBuildResult(new ArrayList<>(modelsByKey.values()), discoveryResult, Map.copyOf(resolvedCapabilities));
     }
 
     /**
-     * 单 Provider 目录构建结果，避免动态发现状态在合并模型时丢失。
+     * 单 Provider 目录构建结果，避免动态发现状态和已解析能力画像在合并模型时丢失。
      */
-    private record CatalogBuildResult(List<ModelInfo> models, ModelDiscoveryResult discoveryResult) {
+    private record CatalogBuildResult(
+            List<ModelInfo> models,
+            ModelDiscoveryResult discoveryResult,
+            Map<String, ModelCapabilityProfile> capabilityProfiles) {
     }
 
     /**
@@ -144,6 +151,7 @@ public class ModelCatalogApplicationService {
     private void appendCatalogScope(
             String scope,
             List<ModelInfo> scopeModels,
+            Map<String, ModelCapabilityProfile> resolvedCapabilityProfiles,
             ModelCatalogQuery query,
             List<ModelInfo> selectedModels,
             Map<String, ModelCapabilityProfile> capabilityProfiles,
@@ -154,9 +162,7 @@ public class ModelCatalogApplicationService {
         int acceptedCount = 0;
 
         for (ModelInfo modelInfo : scopeModels) {
-            ModelCapabilityProfile capabilityProfile = modelCapabilityApplicationService.getCapability(
-                    modelInfo.getProvider(),
-                    modelInfo.getName());
+            ModelCapabilityProfile capabilityProfile = resolveCapabilityProfile(modelInfo, resolvedCapabilityProfiles);
             ModelCapabilityValidationResult validationResult = modelCapabilityValidationService.validate(
                     modelInfo.getProvider(),
                     modelInfo.getName(),
@@ -183,6 +189,19 @@ public class ModelCatalogApplicationService {
         if (acceptedCount == 0 && requirement != null && requirement.requiresCapabilityCheck()) {
             modelCapabilityValidationService.throwIfStrictRejected(scope, query.getValidationMode(), requirement, violationsByModel);
         }
+    }
+
+    /**
+     * 目录构建阶段已批量解析的能力画像优先复用，避免全量 `/api/models` 对几百个模型重复查库。
+     */
+    private ModelCapabilityProfile resolveCapabilityProfile(
+            ModelInfo modelInfo,
+            Map<String, ModelCapabilityProfile> resolvedCapabilityProfiles) {
+        String key = composeKey(modelInfo.getProvider(), modelInfo.getName());
+        if (resolvedCapabilityProfiles != null && resolvedCapabilityProfiles.containsKey(key)) {
+            return resolvedCapabilityProfiles.get(key);
+        }
+        return modelCapabilityApplicationService.getCapability(modelInfo.getProvider(), modelInfo.getName());
     }
 
     /**

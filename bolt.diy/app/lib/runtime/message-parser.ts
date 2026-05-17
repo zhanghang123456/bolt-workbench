@@ -148,7 +148,7 @@ export class StreamingMessageParser {
 
             let content = currentAction.content.trim();
 
-            if ('type' in currentAction && currentAction.type === 'file') {
+            if (this.#isFileActionWithPath(currentAction)) {
               // Remove markdown code block syntax if present and file is not markdown
               if (!currentAction.filePath.endsWith('.md')) {
                 content = cleanoutMarkdownSyntax(content);
@@ -160,26 +160,28 @@ export class StreamingMessageParser {
 
             currentAction.content = content;
 
-            this._options.callbacks?.onActionClose?.({
-              artifactId: currentArtifact.id,
-              messageId,
+            if (this.#isRunnableAction(currentAction)) {
+              this._options.callbacks?.onActionClose?.({
+                artifactId: currentArtifact.id,
+                messageId,
 
-              /**
-               * We decrement the id because it's been incremented already
-               * when `onActionOpen` was emitted to make sure the ids are
-               * the same.
-               */
-              actionId: String(state.actionId - 1),
+                /**
+                 * We decrement the id because it's been incremented already
+                 * when `onActionOpen` was emitted to make sure the ids are
+                 * the same.
+                 */
+                actionId: String(state.actionId - 1),
 
-              action: currentAction as BoltAction,
-            });
+                action: currentAction,
+              });
+            }
 
             state.insideAction = false;
             state.currentAction = { content: '' };
 
             i = closeIndex + ARTIFACT_ACTION_TAG_CLOSE.length;
           } else {
-            if ('type' in currentAction && currentAction.type === 'file') {
+            if (this.#isFileActionWithPath(currentAction)) {
               let content = input.slice(i);
 
               if (!currentAction.filePath.endsWith('.md')) {
@@ -192,7 +194,7 @@ export class StreamingMessageParser {
                 messageId,
                 actionId: String(state.actionId - 1),
                 action: {
-                  ...(currentAction as FileAction),
+                  ...currentAction,
                   content,
                   filePath: currentAction.filePath,
                 },
@@ -213,12 +215,14 @@ export class StreamingMessageParser {
 
               state.currentAction = this.#parseActionTag(input, actionOpenIndex, actionEndIndex);
 
-              this._options.callbacks?.onActionOpen?.({
-                artifactId: currentArtifact.id,
-                messageId,
-                actionId: String(state.actionId++),
-                action: state.currentAction as BoltAction,
-              });
+              if (this.#isRunnableAction(state.currentAction)) {
+                this._options.callbacks?.onActionOpen?.({
+                  artifactId: currentArtifact.id,
+                  messageId,
+                  actionId: String(state.actionId++),
+                  action: state.currentAction,
+                });
+              }
 
               i = actionEndIndex + 1;
             } else {
@@ -369,7 +373,8 @@ export class StreamingMessageParser {
       const filePath = this.#extractAttribute(actionTag, 'filePath') as string;
 
       if (!filePath) {
-        logger.debug('File path not specified');
+        logger.warn('Skipping file action without filePath');
+        return actionAttributes;
       }
 
       (actionAttributes as FileAction).filePath = filePath;
@@ -378,6 +383,26 @@ export class StreamingMessageParser {
     }
 
     return actionAttributes as FileAction | ShellAction;
+  }
+
+  #isFileActionWithPath(action: BoltActionData): action is FileAction {
+    // filePath 是写入工作台文件的必要目标；缺失时只能跳过，避免解析流崩溃。
+    return (
+      'type' in action && action.type === 'file' && typeof action.filePath === 'string' && action.filePath.length > 0
+    );
+  }
+
+  #isRunnableAction(action: BoltActionData): action is BoltAction {
+    // 只把属性完整的 action 交给 workbench，防止不完整标签触发下游执行。
+    if (!('type' in action)) {
+      return false;
+    }
+
+    if (action.type === 'file') {
+      return this.#isFileActionWithPath(action);
+    }
+
+    return ['shell', 'start', 'build', 'supabase'].includes(action.type);
   }
 
   #extractAttribute(tag: string, attributeName: string): string | undefined {

@@ -157,6 +157,29 @@ describe('StreamingMessageParser', () => {
       runTest(input, expected);
     });
   });
+
+  describe('invalid file actions', () => {
+    it('should skip file actions without a filePath instead of throwing', () => {
+      const callbacks = {
+        onArtifactOpen: vi.fn(),
+        onArtifactClose: vi.fn(),
+        onActionOpen: vi.fn(),
+        onActionClose: vi.fn(),
+      };
+      const parser = new StreamingMessageParser({ artifactElement: () => '', callbacks });
+
+      const output = parser.parse(
+        'message_1',
+        'Before <boltArtifact title="Some title" id="artifact_1"><boltAction type="file">some content</boltAction></boltArtifact> After',
+      );
+
+      expect(output).toBe('Before  After');
+      expect(callbacks.onArtifactOpen).toHaveBeenCalledTimes(1);
+      expect(callbacks.onArtifactClose).toHaveBeenCalledTimes(1);
+      expect(callbacks.onActionOpen).not.toHaveBeenCalled();
+      expect(callbacks.onActionClose).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('EnhancedStreamingMessageParser', () => {

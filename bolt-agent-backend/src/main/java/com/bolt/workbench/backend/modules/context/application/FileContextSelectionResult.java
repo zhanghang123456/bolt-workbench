@@ -1,6 +1,7 @@
 package com.bolt.workbench.backend.modules.context.application;
 
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFile;
+import com.bolt.workbench.backend.modules.context.domain.snapshot.ContextSelectionSource;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import java.util.List;
 import lombok.AllArgsConstructor;
@@ -23,4 +24,6 @@ public class FileContextSelectionResult {
     private LlmUsage usage;
     private String promptTemplateId;
     private String promptTemplateVersion;
+    @Builder.Default
+    private ContextSelectionSource selectionSource = ContextSelectionSource.LLM_SELECTOR;
 }

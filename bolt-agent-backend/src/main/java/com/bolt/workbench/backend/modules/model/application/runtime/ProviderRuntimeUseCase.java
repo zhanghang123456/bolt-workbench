@@ -5,8 +5,15 @@ package com.bolt.workbench.backend.modules.model.application.runtime;
  */
 public enum ProviderRuntimeUseCase {
     LLM_CALL,
+    @Deprecated
     PROMPT_ENHANCEMENT,
+    @Deprecated
     CHAT_SUMMARY,
+    @Deprecated
     CONTEXT_SELECTION,
-    CHAT_STREAM
+    CHAT_STREAM,
+    PROMPT_ENHANCE,
+    CONTEXT_SUMMARY,
+    CONTEXT_FILE_SELECTION,
+    MODEL_CATALOG_LOAD
 }

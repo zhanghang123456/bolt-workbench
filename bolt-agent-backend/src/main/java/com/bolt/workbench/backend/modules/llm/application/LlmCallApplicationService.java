@@ -15,6 +15,10 @@ import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangCha
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogApplicationService;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogQuery;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityRequirement;
+import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationAttempt;
+import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationRecordCommand;
+import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationRecorder;
+import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationUsage;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionCommand;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionResult;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeResolutionService;
@@ -23,7 +27,8 @@ import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import com.bolt.workbench.backend.modules.model.domain.capability.CapabilitySupport;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
-import com.bolt.workbench.backend.modules.model.infrastructure.langchain4j.ProviderModelFactoryRouter;
+import com.bolt.workbench.backend.modules.model.infrastructure.langchain4j.LangChain4jModelFactory;
+import com.bolt.workbench.backend.modules.model.infrastructure.langchain4j.LangChain4jStreamingModelFactory;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import lombok.Builder;
@@ -36,6 +41,7 @@ import reactor.core.publisher.Flux;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import static com.bolt.workbench.backend.common.exception.BizGuards.details;
@@ -50,27 +56,53 @@ public class LlmCallApplicationService {
 
     private final ModelCatalogApplicationService modelCatalogApplicationService;
     private final ProviderRuntimeResolutionService providerRuntimeResolutionService;
-    private final ProviderModelFactoryRouter providerModelFactoryRouter;
+    private final LangChain4jModelFactory langChain4jModelFactory;
+    private final LangChain4jStreamingModelFactory langChain4jStreamingModelFactory;
     private final TokenLimitPolicy tokenLimitPolicy;
     private final ReasoningModelPolicy reasoningModelPolicy;
     private final LangChain4jLlmExecutor langChain4jLlmExecutor;
     private final LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor;
+    private final ProviderInvocationRecorder providerInvocationRecorder;
 
     public LlmCallApplicationService(
             ModelCatalogApplicationService modelCatalogApplicationService,
             ProviderRuntimeResolutionService providerRuntimeResolutionService,
-            ProviderModelFactoryRouter providerModelFactoryRouter,
+            LangChain4jModelFactory langChain4jModelFactory,
+            LangChain4jStreamingModelFactory langChain4jStreamingModelFactory,
             TokenLimitPolicy tokenLimitPolicy,
             ReasoningModelPolicy reasoningModelPolicy,
             LangChain4jLlmExecutor langChain4jLlmExecutor) {
         this(
                 modelCatalogApplicationService,
                 providerRuntimeResolutionService,
-                providerModelFactoryRouter,
+                langChain4jModelFactory,
+                langChain4jStreamingModelFactory,
                 tokenLimitPolicy,
                 reasoningModelPolicy,
                 langChain4jLlmExecutor,
-                null);
+                null,
+                ProviderInvocationRecorder.noop());
+    }
+
+    public LlmCallApplicationService(
+            ModelCatalogApplicationService modelCatalogApplicationService,
+            ProviderRuntimeResolutionService providerRuntimeResolutionService,
+            LangChain4jModelFactory langChain4jModelFactory,
+            LangChain4jStreamingModelFactory langChain4jStreamingModelFactory,
+            TokenLimitPolicy tokenLimitPolicy,
+            ReasoningModelPolicy reasoningModelPolicy,
+            LangChain4jLlmExecutor langChain4jLlmExecutor,
+            LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor) {
+        this(
+                modelCatalogApplicationService,
+                providerRuntimeResolutionService,
+                langChain4jModelFactory,
+                langChain4jStreamingModelFactory,
+                tokenLimitPolicy,
+                reasoningModelPolicy,
+                langChain4jLlmExecutor,
+                langChain4jStreamingLlmExecutor,
+                ProviderInvocationRecorder.noop());
     }
 
     /**
@@ -90,9 +122,20 @@ public class LlmCallApplicationService {
                     ErrorCodes.INVALID_REQUEST,
                     "streamOutput=true is not supported by synchronous execute()");
         }
-        return LlmExecutionResult.from(
-                langChain4jLlmExecutor.execute(prepareExecution(safeCommand, useCase)),
-                toResponseMetadata(safeCommand.getRequestContext()));
+        ProviderInvocationAttempt attempt = beginInvocation(safeCommand, useCase);
+        try {
+            PreparedExecution preparedExecution = prepareExecution(safeCommand, useCase);
+            attempt = beginInvocation(preparedExecution);
+            LlmTextResult textResult = langChain4jLlmExecutor.execute(preparedExecution);
+            providerInvocationRecorder.recordSuccess(
+                    attempt,
+                    toInvocationUsage(textResult == null ? null : textResult.getUsage()),
+                    textResult == null ? Map.of() : textResult.getProviderMetadata());
+            return LlmExecutionResult.from(textResult, toResponseMetadata(safeCommand.getRequestContext()));
+        } catch (Throwable error) {
+            providerInvocationRecorder.recordFailure(attempt, error);
+            throw error;
+        }
     }
 
     /**
@@ -126,17 +169,37 @@ public class LlmCallApplicationService {
             PreparedExecution preparedExecution,
             Consumer<LlmTextResult> completionConsumer) {
         PreparedExecution safePreparedExecution = requirePreparedExecution(preparedExecution);
-        if (!isStreaming(safePreparedExecution.getOptions())) {
-            throw new BizException(
-                    ErrorCodes.INVALID_REQUEST,
-                    "streamOutput=true is required by streaming stream()");
+        ProviderInvocationAttempt attempt = beginInvocation(safePreparedExecution);
+        try {
+            if (!isStreaming(safePreparedExecution.getOptions())) {
+                throw new BizException(
+                        ErrorCodes.INVALID_REQUEST,
+                        "streamOutput=true is required by streaming stream()");
+            }
+            if (langChain4jStreamingLlmExecutor == null) {
+                throw new BizException(ErrorCodes.INVALID_REQUEST, "Streaming executor is not configured");
+            }
+            AtomicBoolean recorded = new AtomicBoolean(false);
+            return langChain4jStreamingLlmExecutor.execute(
+                            safePreparedExecution,
+                            completion -> {
+                                safeCompletionConsumer(completionConsumer).accept(completion);
+                                if (recorded.compareAndSet(false, true)) {
+                                    providerInvocationRecorder.recordSuccess(
+                                            attempt,
+                                            toInvocationUsage(completion == null ? null : completion.getUsage()),
+                                            completion == null ? Map.of() : completion.getProviderMetadata());
+                                }
+                            })
+                    .doOnError(error -> {
+                        if (recorded.compareAndSet(false, true)) {
+                            providerInvocationRecorder.recordFailure(attempt, error);
+                        }
+                    });
+        } catch (Throwable error) {
+            providerInvocationRecorder.recordFailure(attempt, error);
+            throw error;
         }
-        if (langChain4jStreamingLlmExecutor == null) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "Streaming executor is not configured");
-        }
-        return langChain4jStreamingLlmExecutor.execute(
-                safePreparedExecution,
-                safeCompletionConsumer(completionConsumer));
     }
 
     /**
@@ -161,6 +224,8 @@ public class LlmCallApplicationService {
                 streamOutput,
                 useCase);
         return PreparedExecution.builder()
+                .requestContext(safeCommand.getRequestContext())
+                .useCase(useCase)
                 .prompt(safeCommand.getPrompt())
                 .bridge(bridge)
                 .options(resolveFinalOptions(bridge.getModelInfo(), safeCommand.getOptions(), streamOutput))
@@ -199,8 +264,8 @@ public class LlmCallApplicationService {
                 .modelSelection(resolvedSelection)
                 .modelInfo(modelInfo)
                 .runtimeProfile(runtimeProfile)
-                .chatModel(streamOutput ? null : providerModelFactoryRouter.createChatModel(runtimeProfile))
-                .streamingChatModel(streamOutput ? providerModelFactoryRouter.createStreamingChatModel(runtimeProfile) : null)
+                .chatModel(streamOutput ? null : langChain4jModelFactory.createChatModel(runtimeProfile))
+                .streamingChatModel(streamOutput ? langChain4jStreamingModelFactory.createStreamingChatModel(runtimeProfile) : null)
                 .build();
     }
 
@@ -353,6 +418,64 @@ public class LlmCallApplicationService {
     }
 
     /**
+     * preflight 前的失败只能使用请求中的 provider/model 候选，严禁读取任何明文凭据。
+     */
+    private ProviderInvocationAttempt beginInvocation(LlmExecutionCommand command, ProviderRuntimeUseCase useCase) {
+        return providerInvocationRecorder.begin(ProviderInvocationRecordCommand.builder()
+                .traceId(command.getRequestContext() == null ? null : command.getRequestContext().getTraceId())
+                .runId(command.getRequestContext() == null ? null : command.getRequestContext().getRequestId())
+                .conversationId(command.getRequestContext() == null ? null : command.getRequestContext().getConversationId())
+                .useCase(useCase)
+                .provider(firstNonBlank(
+                        command.getProviderName(),
+                        command.getModelSelection() == null ? null : command.getModelSelection().getProvider()))
+                .model(command.getModelSelection() == null ? null : command.getModelSelection().getModel())
+                .metadata("streamOutput", isStreaming(command.getOptions()))
+                .build());
+    }
+
+    /**
+     * runtime profile 是调用审计的首选事实来源，只提取安全摘要字段。
+     */
+    private ProviderInvocationAttempt beginInvocation(PreparedExecution preparedExecution) {
+        ProviderRuntimeProfile runtimeProfile = preparedExecution.getBridge() == null ? null : preparedExecution.getBridge().getRuntimeProfile();
+        return providerInvocationRecorder.begin(ProviderInvocationRecordCommand.builder()
+                .traceId(preparedExecution.getRequestContext() == null ? null : preparedExecution.getRequestContext().getTraceId())
+                .runId(preparedExecution.getRequestContext() == null ? null : preparedExecution.getRequestContext().getRequestId())
+                .conversationId(preparedExecution.getRequestContext() == null ? null : preparedExecution.getRequestContext().getConversationId())
+                .useCase(preparedExecution.getUseCase())
+                .provider(runtimeProfile == null ? null : runtimeProfile.getProvider())
+                .model(runtimeProfile == null ? null : runtimeProfile.getModel())
+                .metadata(runtimeMetadata(runtimeProfile, isStreaming(preparedExecution.getOptions())))
+                .build());
+    }
+
+    private Map<String, Object> runtimeMetadata(ProviderRuntimeProfile runtimeProfile, boolean streamOutput) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("streamOutput", streamOutput);
+        if (runtimeProfile == null) {
+            return metadata;
+        }
+        metadata.put("provider", runtimeProfile.getProvider());
+        metadata.put("model", runtimeProfile.getModel());
+        metadata.put("profileId", runtimeProfile.getProfileId() == null ? null : runtimeProfile.getProfileId().getValue());
+        metadata.put("credentialSource", runtimeProfile.getCredentialRef() == null ? null : runtimeProfile.getCredentialRef().getCredentialSource());
+        metadata.put("legacyUsed", runtimeProfile.usesLegacyResolution());
+        return metadata;
+    }
+
+    private ProviderInvocationUsage toInvocationUsage(com.bolt.workbench.backend.modules.llm.domain.LlmUsage usage) {
+        if (usage == null) {
+            return null;
+        }
+        return ProviderInvocationUsage.builder()
+                .inputTokens(usage.getInputTokens())
+                .outputTokens(usage.getOutputTokens())
+                .totalTokens(usage.getTotalTokens())
+                .build();
+    }
+
+    /**
      * legacy `/api/llmcall` 继续写回 traceId/requestId，保持旧前端错误与调试链路可见。
      */
     private CommonResponseMetadataDto toResponseMetadata(RequestContext requestContext) {
@@ -368,6 +491,8 @@ public class LlmCallApplicationService {
     @Value
     @Builder
     public static class PreparedExecution {
+        RequestContext requestContext;
+        ProviderRuntimeUseCase useCase;
         LlmPrompt prompt;
         LlmExecutionOptions options;
         ResolvedModelBridge bridge;

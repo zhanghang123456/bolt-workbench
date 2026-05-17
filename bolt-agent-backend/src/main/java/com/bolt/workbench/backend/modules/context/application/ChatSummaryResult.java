@@ -19,4 +19,5 @@ public class ChatSummaryResult {
     private LlmUsage usage;
     private String promptTemplateId;
     private String promptTemplateVersion;
+    private boolean skipped;
 }

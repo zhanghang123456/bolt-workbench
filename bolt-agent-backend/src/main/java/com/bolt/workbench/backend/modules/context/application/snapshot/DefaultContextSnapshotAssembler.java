@@ -132,6 +132,9 @@ public class DefaultContextSnapshotAssembler implements ContextSnapshotAssembler
         if (result == null || result.getSelectedFiles() == null) {
             return List.of();
         }
+        ContextSelectionSource selectionSource = result.getSelectionSource() == null
+                ? ContextSelectionSource.LLM_SELECTOR
+                : result.getSelectionSource();
         List<ContextSelectedFile> selectedFiles = new ArrayList<>();
         int rank = 0;
         for (WorkspaceFile selectedFile : result.getSelectedFiles()) {
@@ -143,9 +146,9 @@ public class DefaultContextSnapshotAssembler implements ContextSnapshotAssembler
                     .path(selectedFile.getPath().getRelativePath())
                     .normalizedPath(selectedFile.getPath().getRelativePath())
                     .fileType(selectedFile.getType())
-                    .selectionSource(ContextSelectionSource.LLM_SELECTOR)
+                    .selectionSource(selectionSource)
                     .selectionRank(rank++)
-                    .reason("selected")
+                    .reason(selectionSource == ContextSelectionSource.HEURISTIC_FALLBACK ? "heuristic-fallback" : "selected")
                     .selected(true)
                     .included(true)
                     .truncated(false)

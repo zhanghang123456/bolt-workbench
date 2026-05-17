@@ -1,12 +1,19 @@
 package com.bolt.workbench.backend.modules.context.infrastructure.llm;
 
 import com.bolt.workbench.backend.modules.context.application.FileContextSelectionCommand;
+import com.bolt.workbench.backend.modules.context.application.FileContextSelectionFallbackExhaustedException;
 import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
 import com.bolt.workbench.backend.modules.llm.application.LlmExecutionResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
+import com.bolt.workbench.backend.modules.model.application.fallback.ProviderTaskFallbackService;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
+import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import com.bolt.workbench.backend.modules.model.domain.fallback.ProviderTaskFallbackOutcome;
+import com.bolt.workbench.backend.modules.model.domain.health.ProviderFailureCategory;
+import java.util.Map;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -16,24 +23,117 @@ import org.springframework.stereotype.Component;
 public class LlmFileContextSelector {
 
     private final LlmCallApplicationService llmCallApplicationService;
+    private final ProviderTaskFallbackService providerTaskFallbackService;
+
+    @Autowired
+    public LlmFileContextSelector(
+            LlmCallApplicationService llmCallApplicationService,
+            ProviderTaskFallbackService providerTaskFallbackService) {
+        this.llmCallApplicationService = llmCallApplicationService;
+        this.providerTaskFallbackService = providerTaskFallbackService;
+    }
 
     public LlmFileContextSelector(LlmCallApplicationService llmCallApplicationService) {
-        this.llmCallApplicationService = llmCallApplicationService;
+        this(llmCallApplicationService, null);
     }
 
     /**
-     * 统一构造非流式文件选择请求，并返回原始响应文本与 usage 供上层解析。
+     * 统一构造非流式文件选择请求；主模型失败后按配置尝试备用模型。
      */
     public LlmExecutionResult select(FileContextSelectionCommand command, String systemPrompt, String userPrompt) {
-        return llmCallApplicationService.execute(LlmExecutionCommand.builder()
+        try {
+            LlmExecutionResult result = llmCallApplicationService.execute(
+                    toExecutionCommand(command, command.getModelSelection(), command.getProviderName(), systemPrompt, userPrompt),
+                    ProviderRuntimeUseCase.CONTEXT_FILE_SELECTION);
+            recordOutcome(command, null, ProviderTaskFallbackOutcome.PRIMARY_SUCCEEDED, null, "primary-succeeded");
+            return result;
+        } catch (Throwable primaryError) {
+            return selectWithBackup(command, systemPrompt, userPrompt, primaryError);
+        }
+    }
+
+    private LlmExecutionResult selectWithBackup(
+            FileContextSelectionCommand command,
+            String systemPrompt,
+            String userPrompt,
+            Throwable primaryError) {
+        ProviderFailureCategory primaryFailure = classify(primaryError);
+        ModelSelection backupSelection = resolveBackupSelection(command);
+        if (backupSelection == null) {
+            throw primaryError instanceof RuntimeException runtimeException
+                    ? runtimeException
+                    : new IllegalStateException(primaryError);
+        }
+        try {
+            LlmExecutionResult result = llmCallApplicationService.execute(
+                    toExecutionCommand(command, backupSelection, backupSelection.getProvider(), systemPrompt, userPrompt),
+                    ProviderRuntimeUseCase.CONTEXT_FILE_SELECTION);
+            recordOutcome(command, backupSelection, ProviderTaskFallbackOutcome.BACKUP_SUCCEEDED, primaryFailure, "backup-succeeded");
+            return result;
+        } catch (Throwable backupError) {
+            throw new FileContextSelectionFallbackExhaustedException(
+                    "Context file selection backup failed",
+                    backupSelection,
+                    backupError);
+        }
+    }
+
+    private LlmExecutionCommand toExecutionCommand(
+            FileContextSelectionCommand command,
+            ModelSelection modelSelection,
+            String providerName,
+            String systemPrompt,
+            String userPrompt) {
+        return LlmExecutionCommand.builder()
                 .requestContext(command.getRequestContext())
-                .modelSelection(command.getModelSelection())
-                .providerName(command.getProviderName())
+                .modelSelection(modelSelection)
+                .providerName(providerName)
                 .prompt(LlmPrompt.singleUserMessage(systemPrompt, userPrompt))
                 .options(toSelectionOptions(command.getOptions()))
                 .requestBodyApiKeys(command.getRequestBodyApiKeys())
                 .providerConfig(command.getProviderConfig())
-                .build(), ProviderRuntimeUseCase.CONTEXT_SELECTION);
+                .build();
+    }
+
+    private ModelSelection resolveBackupSelection(FileContextSelectionCommand command) {
+        if (providerTaskFallbackService == null) {
+            return null;
+        }
+        return providerTaskFallbackService.resolveBackupSelection(
+                        ProviderRuntimeUseCase.CONTEXT_FILE_SELECTION,
+                        null,
+                        command == null ? null : command.getModelSelection(),
+                        command == null ? null : command.getProviderName())
+                .orElse(null);
+    }
+
+    /**
+     * 记录主路径或备用成功 outcome，最终启发式 outcome 由上层选择服务记录。
+     */
+    private void recordOutcome(
+            FileContextSelectionCommand command,
+            ModelSelection backupSelection,
+            ProviderTaskFallbackOutcome outcome,
+            ProviderFailureCategory failureCategory,
+            String reason) {
+        if (providerTaskFallbackService == null) {
+            return;
+        }
+        providerTaskFallbackService.recordOutcome(
+                command == null ? null : command.getRequestContext(),
+                ProviderRuntimeUseCase.CONTEXT_FILE_SELECTION,
+                null,
+                command == null ? null : command.getModelSelection(),
+                command == null ? null : command.getProviderName(),
+                backupSelection,
+                outcome,
+                failureCategory,
+                reason,
+                Map.of("streamOutput", false));
+    }
+
+    private ProviderFailureCategory classify(Throwable throwable) {
+        return providerTaskFallbackService == null ? ProviderFailureCategory.UNKNOWN : providerTaskFallbackService.classify(throwable);
     }
 
     /**
