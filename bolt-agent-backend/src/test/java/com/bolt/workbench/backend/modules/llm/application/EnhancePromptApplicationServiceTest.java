@@ -97,7 +97,7 @@ class EnhancePromptApplicationServiceTest {
                         .modelContextWindow(128000)
                         .completionLimit(16384)
                         .build(),
-                new LlmExecutionOptions(null, null, null, null, null, false),
+                LlmExecutionOptions.builder().streamOutput(false).build(),
                 true);
 
         when(llmCallApplicationService.resolveBridge(any(), any(), any(), any(), any(), eq(true), eq(ProviderRuntimeUseCase.PROMPT_ENHANCE)))
@@ -111,7 +111,7 @@ class EnhancePromptApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4.1"))
                 .providerName("OpenAI")
                 .originalPrompt("polish this prompt")
-                .options(new LlmExecutionOptions(null, null, null, null, null, false))
+                .options(LlmExecutionOptions.builder().streamOutput(false).build())
                 .requestBodyApiKeys(Map.of("OpenAI", "sk-test"))
                 .build();
 

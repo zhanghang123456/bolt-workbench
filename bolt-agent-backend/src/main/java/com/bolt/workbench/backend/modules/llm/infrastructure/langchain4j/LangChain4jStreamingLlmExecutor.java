@@ -4,6 +4,7 @@ import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -13,6 +14,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -39,10 +41,23 @@ public class LangChain4jStreamingLlmExecutor {
     public Flux<String> execute(
             LlmCallApplicationService.PreparedExecution preparedExecution,
             Consumer<LlmTextResult> completionConsumer) {
+        return execute(preparedExecution, completionConsumer, null);
+    }
+
+    /**
+     * T07 Block 8 / Block B：在保留 token 流接口的前提下，额外把 LLM 在终态响应里返回的原生 tool-call 通过
+     * toolCallConsumer 派发出去，供上层组装 NativeToolCallEvent 后续接入工具调度。
+     */
+    public Flux<String> execute(
+            LlmCallApplicationService.PreparedExecution preparedExecution,
+            Consumer<LlmTextResult> completionConsumer,
+            Consumer<NativeToolCallEvent> toolCallConsumer) {
         StreamingChatModel streamingChatModel = requireStreamingChatModel(preparedExecution);
         ChatRequest request = messageMapper.toRequest(preparedExecution);
+        Consumer<LlmTextResult> safeCompletion = safeCompletionConsumer(completionConsumer);
+        Consumer<NativeToolCallEvent> safeToolCalls = safeToolCallConsumer(toolCallConsumer);
         return Flux.create(
-                sink -> startStreaming(streamingChatModel, request, sink, safeCompletionConsumer(completionConsumer)),
+                sink -> startStreaming(streamingChatModel, request, sink, safeCompletion, safeToolCalls),
                 FluxSink.OverflowStrategy.BUFFER);
     }
 
@@ -53,7 +68,8 @@ public class LangChain4jStreamingLlmExecutor {
             StreamingChatModel streamingChatModel,
             ChatRequest request,
             FluxSink<String> sink,
-            Consumer<LlmTextResult> completionConsumer) {
+            Consumer<LlmTextResult> completionConsumer,
+            Consumer<NativeToolCallEvent> toolCallConsumer) {
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicBoolean terminated = new AtomicBoolean(false);
         sink.onCancel(() -> cancelled.set(true));
@@ -67,7 +83,7 @@ public class LangChain4jStreamingLlmExecutor {
 
                 @Override
                 public void onCompleteResponse(ChatResponse completeResponse) {
-                    completeSink(sink, completeResponse, completionConsumer, cancelled, terminated);
+                    completeSink(sink, completeResponse, completionConsumer, toolCallConsumer, cancelled, terminated);
                 }
 
                 @Override
@@ -101,12 +117,14 @@ public class LangChain4jStreamingLlmExecutor {
             FluxSink<String> sink,
             ChatResponse completeResponse,
             Consumer<LlmTextResult> completionConsumer,
+            Consumer<NativeToolCallEvent> toolCallConsumer,
             AtomicBoolean cancelled,
             AtomicBoolean terminated) {
         if (cancelled.get() || terminated.get()) {
             return;
         }
         try {
+            dispatchToolCalls(completeResponse, toolCallConsumer);
             completionConsumer.accept(responseMapper.toDomain(completeResponse));
         } catch (Throwable error) {
             failSink(sink, error, cancelled, terminated);
@@ -116,6 +134,28 @@ public class LangChain4jStreamingLlmExecutor {
             return;
         }
         sink.complete();
+    }
+
+    /**
+     * T07 Block 8 / Block B：将 LLM 终态响应里的原生 tool-call 请求逐条映射为 NativeToolCallEvent。
+     * 当响应未携带 aiMessage 或 toolExecutionRequests 为空时静默跳过，避免污染既有 token / completion 行为。
+     */
+    private void dispatchToolCalls(
+            ChatResponse completeResponse,
+            Consumer<NativeToolCallEvent> toolCallConsumer) {
+        if (completeResponse == null || completeResponse.aiMessage() == null) {
+            return;
+        }
+        List<ToolExecutionRequest> requests = completeResponse.aiMessage().toolExecutionRequests();
+        if (requests == null || requests.isEmpty()) {
+            return;
+        }
+        for (ToolExecutionRequest request : requests) {
+            if (request == null) {
+                continue;
+            }
+            toolCallConsumer.accept(new NativeToolCallEvent(request.id(), request.name(), request.arguments()));
+        }
     }
 
     /**
@@ -147,5 +187,13 @@ public class LangChain4jStreamingLlmExecutor {
     private Consumer<LlmTextResult> safeCompletionConsumer(Consumer<LlmTextResult> completionConsumer) {
         return completionConsumer == null ? ignored -> {
         } : completionConsumer;
+    }
+
+    /**
+     * T07 Block 8：与 completion consumer 一致的空安全表纪，保证 toolCallConsumer 不为 null。
+     */
+    private Consumer<NativeToolCallEvent> safeToolCallConsumer(Consumer<NativeToolCallEvent> toolCallConsumer) {
+        return toolCallConsumer == null ? ignored -> {
+        } : toolCallConsumer;
     }
 }

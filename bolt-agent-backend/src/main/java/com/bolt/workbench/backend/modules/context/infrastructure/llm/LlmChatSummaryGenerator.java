@@ -139,7 +139,10 @@ public class LlmChatSummaryGenerator {
 
     private LlmExecutionOptions toSummaryOptions(LlmExecutionOptions requestedOptions) {
         if (requestedOptions == null) {
-            return new LlmExecutionOptions(null, null, null, true, null, false);
+            return LlmExecutionOptions.builder()
+                    .toolChoiceNone(true)
+                    .streamOutput(false)
+                    .build();
         }
         return LlmExecutionOptions.builder()
                 .temperature(requestedOptions.getTemperature())

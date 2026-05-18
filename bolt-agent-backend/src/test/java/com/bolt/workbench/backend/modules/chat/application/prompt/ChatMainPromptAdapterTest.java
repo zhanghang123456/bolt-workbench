@@ -9,11 +9,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
+import com.bolt.workbench.backend.common.flag.FeatureFlagService;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionValidator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
+import com.bolt.workbench.backend.modules.chat.domain.projectaction.ProjectActionValidationResult;
 import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
+import com.bolt.workbench.backend.modules.chat.infrastructure.projectaction.LegacyBoltArtifactParser;
+import com.bolt.workbench.backend.modules.chat.infrastructure.projectaction.ParsedBoltAction;
+import com.bolt.workbench.backend.modules.chat.infrastructure.projectaction.ParsedBoltArtifact;
 import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
 import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
@@ -21,6 +27,7 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptResolutionSource;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptTemplates;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -29,7 +36,22 @@ class ChatMainPromptAdapterTest {
 
     private final LowRiskPromptAdapter lowRiskPromptAdapter = mock(LowRiskPromptAdapter.class);
     private final PromptProperties promptProperties = new PromptProperties();
-    private final ChatMainPromptAdapter adapter = new ChatMainPromptAdapter(promptProperties, lowRiskPromptAdapter);
+    /**
+     * 默认所有 ProjectAction flag 返 false，保证所有旧 用例与灰度关闭时字节级一致。
+     */
+    private final FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+    /**
+     * Parser 与 Validator 默认返回 mock、不被调用；Repair 闸门关闭时应保证未产生任何交互。
+     */
+    private final LegacyBoltArtifactParser legacyBoltArtifactParser = mock(LegacyBoltArtifactParser.class);
+    private final ProjectActionValidator projectActionValidator = mock(ProjectActionValidator.class);
+    private final ChatMainPromptAdapter adapter =
+            new ChatMainPromptAdapter(
+                    promptProperties,
+                    lowRiskPromptAdapter,
+                    featureFlagService,
+                    legacyBoltArtifactParser,
+                    projectActionValidator);
 
     @Test
     void shouldReturnLegacyPromptWithoutRenderingWhenSourceIsInMemory() {
@@ -147,6 +169,169 @@ class ChatMainPromptAdapterTest {
         String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
 
         assertThat(rendered).isEqualTo("legacy");
+    }
+
+    /**
+     * 双 flag 默认关闭时 IN_MEMORY 路径输出必须与 legacy 字节级一致，不引入 ProjectAction v1 增量段。
+     */
+    @Test
+    void shouldReturnLegacyByteIdenticalWhenProjectActionFlagsDisabled() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.IN_MEMORY);
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).isEqualTo("legacy");
+        verifyNoInteractions(lowRiskPromptAdapter);
+    }
+
+    /**
+     * 双 flag 全开 + chatMode=build 下，输出必须以 legacy 为前缀保字节，并在末尾追加含稳定标识的 ProjectAction v1 增量段。
+     */
+    @Test
+    void shouldAppendProjectActionV1FragmentWhenBothFlagsEnabledAndChatModeIsBuild() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.IN_MEMORY);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
+        when(featureFlagService.useProjectActionLegacyNormalize()).thenReturn(true);
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).startsWith("legacy");
+        assertThat(rendered).contains("ProjectAction v1");
+        assertThat(rendered.length()).isGreaterThan("legacy".length());
+        verifyNoInteractions(lowRiskPromptAdapter);
+    }
+
+    /**
+     * Repair flag 开 + chatMode=build + 上下文存在路径不合法的 legacy file action→ 末尾追加含“Repair”标识的片段。
+     * 不依赖主增量双 flag，验证 Repair 闸门独立生效。
+     */
+    @Test
+    void shouldAppendProjectActionRepairFragmentWhenRepairFlagOnAndLegacyArtifactHasInvalidFilePath() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.IN_MEMORY);
+        when(featureFlagService.useProjectActionRepair()).thenReturn(true);
+        ParsedBoltAction action = ParsedBoltAction.builder()
+                .type("file")
+                .attributes(Map.of("filepath", "../etc/passwd"))
+                .content("x")
+                .complete(true)
+                .build();
+        ParsedBoltArtifact artifact = ParsedBoltArtifact.builder()
+                .artifactId("a-1")
+                .title("t")
+                .actions(List.of(action))
+                .complete(true)
+                .build();
+        when(legacyBoltArtifactParser.parse("buffer")).thenReturn(List.of(artifact));
+        when(projectActionValidator.validateFilePath("../etc/passwd"))
+                .thenReturn(ProjectActionValidationResult.rejected("PATH_TRAVERSAL", "unsafe"));
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).startsWith("legacy");
+        assertThat(rendered).contains("Repair");
+        assertThat(rendered.length()).isGreaterThan("legacy".length());
+        verifyNoInteractions(lowRiskPromptAdapter);
+    }
+
+    /**
+     * Repair flag 关 → 即使上下文存在需修复 artifact 也不追加 Repair 段；parser/validator 不应被调用。
+     */
+    @Test
+    void shouldNotAppendProjectActionRepairFragmentWhenRepairFlagDisabled() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.IN_MEMORY);
+        // Repair flag 默认 false，parser/validator 均为 mock 且未存档。
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).isEqualTo("legacy");
+        assertThat(rendered).doesNotContain("Repair");
+        verifyNoInteractions(lowRiskPromptAdapter);
+        verifyNoInteractions(legacyBoltArtifactParser);
+        verifyNoInteractions(projectActionValidator);
+    }
+
+    /**
+     * Repair flag 开但上下文未检出需修复项（解析返回空）→ 不追加 Repair 段；表明“触发检测”亦为独立闸门。
+     */
+    @Test
+    void shouldNotAppendProjectActionRepairFragmentWhenContextHasNoRepairableArtifact() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.IN_MEMORY);
+        when(featureFlagService.useProjectActionRepair()).thenReturn(true);
+        when(legacyBoltArtifactParser.parse("buffer")).thenReturn(List.of());
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).isEqualTo("legacy");
+        assertThat(rendered).doesNotContain("Repair");
+        verifyNoInteractions(lowRiskPromptAdapter);
+        verifyNoInteractions(projectActionValidator);
+    }
+
+    /**
+     * T06 第三阶段组合断言（Happy）：COMPOSITE 渲染源 × 双 flag 全开 × Repair flag 关 × chatMode=build。
+     * 期望：basePrompt 经 LowRiskPromptAdapter 渲染为 "rendered"，末尾追加 ProjectAction v1 增量段；Repair 段未追加；
+     * 验证从 PromptTemplates 版本化链路读出的增量段与原内联常量字节级一致（通过稳定标识 "ProjectAction v1" 锚定）。
+     */
+    @Test
+    void shouldAppendProjectActionV1FragmentToRenderedPromptWhenSourceCompositeAndDualFlagsEnabled() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.COMPOSITE);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
+        when(featureFlagService.useProjectActionLegacyNormalize()).thenReturn(true);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered", PromptResolutionSource.DATABASE, "hash"));
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).startsWith("rendered");
+        assertThat(rendered).contains("ProjectAction v1");
+        assertThat(rendered).doesNotContain("Repair");
+        assertThat(rendered.length()).isGreaterThan("rendered".length());
+    }
+
+    /**
+     * T06 第三阶段组合断言（Combo）：DATABASE_PRIMARY 渲染源 × 双 flag 全开 × Repair flag 全开 × chatMode=build × 上下文存在非法 file action。
+     * 期望：basePrompt 渲染为 "rendered"，末尾依次追加 ProjectAction v1 与 Repair 两个版本化片段；二者均经 PromptTemplates 透出。
+     */
+    @Test
+    void shouldAppendBothFragmentsWhenSourceDatabasePrimaryAndAllProjectActionFlagsEnabledWithRepairableContext() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.DATABASE_PRIMARY);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
+        when(featureFlagService.useProjectActionLegacyNormalize()).thenReturn(true);
+        when(featureFlagService.useProjectActionRepair()).thenReturn(true);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered", PromptResolutionSource.DATABASE, "hash"));
+        ParsedBoltAction action = ParsedBoltAction.builder()
+                .type("file")
+                .attributes(Map.of("filepath", "../etc/passwd"))
+                .content("x")
+                .complete(true)
+                .build();
+        ParsedBoltArtifact artifact = ParsedBoltArtifact.builder()
+                .artifactId("a-1")
+                .title("t")
+                .actions(List.of(action))
+                .complete(true)
+                .build();
+        when(legacyBoltArtifactParser.parse("buffer")).thenReturn(List.of(artifact));
+        when(projectActionValidator.validateFilePath("../etc/passwd"))
+                .thenReturn(ProjectActionValidationResult.rejected("PATH_TRAVERSAL", "unsafe"));
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).startsWith("rendered");
+        assertThat(rendered).contains("ProjectAction v1");
+        assertThat(rendered).contains("Repair");
+        assertThat(rendered.indexOf("ProjectAction v1")).isLessThan(rendered.indexOf("Repair"));
     }
 
     private ChatExecutionCommand command() {

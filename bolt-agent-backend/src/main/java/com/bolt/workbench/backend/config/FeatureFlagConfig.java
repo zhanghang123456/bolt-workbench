@@ -18,6 +18,12 @@ public class FeatureFlagConfig {
         return credential;
     }
 
+    private final ProjectAction projectAction = new ProjectAction();
+
+    public ProjectAction getProjectAction() {
+        return projectAction;
+    }
+
     public static class RoutePolicy {
 
         private String models = "legacy";
@@ -77,6 +83,79 @@ public class FeatureFlagConfig {
 
         public void setPriority(List<String> priority) {
             this.priority = priority;
+        }
+    }
+
+    /**
+     * ProjectAction v1 灰度子树：4 个独立布尔开关，按契约固化在 `bolt.backend.project-action.*`。
+     * 业务代码禁止直接读取本结构，统一通过 {@code FeatureFlagService.useProjectAction*()} 暴露。
+     */
+    public static class ProjectAction {
+
+        /** 是否输出 / 消费 structured projectAction 事件总开关。 */
+        private boolean enabled = false;
+
+        private final LegacyNormalize legacyNormalize = new LegacyNormalize();
+        private final Repair repair = new Repair();
+        private final NativeTools nativeTools = new NativeTools();
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
+        }
+
+        public LegacyNormalize getLegacyNormalize() {
+            return legacyNormalize;
+        }
+
+        public Repair getRepair() {
+            return repair;
+        }
+
+        public NativeTools getNativeTools() {
+            return nativeTools;
+        }
+
+        /** 是否解析 legacy {@code <boltArtifact>} 并生成 ProjectAction 结构化事件。 */
+        public static class LegacyNormalize {
+            private boolean enabled = false;
+
+            public boolean isEnabled() {
+                return enabled;
+            }
+
+            public void setEnabled(boolean enabled) {
+                this.enabled = enabled;
+            }
+        }
+
+        /** 是否启用 ProjectAction repair / extraction。 */
+        public static class Repair {
+            private boolean enabled = false;
+
+            public boolean isEnabled() {
+                return enabled;
+            }
+
+            public void setEnabled(boolean enabled) {
+                this.enabled = enabled;
+            }
+        }
+
+        /** 是否启用 native tool calling。 */
+        public static class NativeTools {
+            private boolean enabled = false;
+
+            public boolean isEnabled() {
+                return enabled;
+            }
+
+            public void setEnabled(boolean enabled) {
+                this.enabled = enabled;
+            }
         }
     }
 }

@@ -11,11 +11,7 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateVersion;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateVersionRepository;
 import com.bolt.workbench.backend.modules.llm.domain.PromptVersionStatus;
 import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.prompt.repository.MyBatisPromptTemplateRepository;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.OffsetDateTime;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -34,6 +30,8 @@ public class DatabasePromptTemplateBootstrapSeeder {
     private final MyBatisPromptTemplateRepository templateRepository;
     private final PromptTemplateVersionRepository versionRepository;
     private final PromptBindingRepository bindingRepository;
+    // T06 第四阶段：seed 写入版本 contentHash 走统一 PromptChecksumCalculator，与主 render/publication 链路同算法，便于 snapshot 比对。
+    private final PromptChecksumCalculator checksumCalculator;
 
     /**
      * 根据配置执行 seed；默认 best-effort，不因数据库不可用破坏旧内存 fallback。
@@ -86,7 +84,7 @@ public class DatabasePromptTemplateBootstrapSeeder {
                 .rendererType(PromptRendererType.SIMPLE_PLACEHOLDER)
                 .variableSchema(Map.of())
                 .outputContract(Map.of())
-                .contentHash(sha256(descriptor.content()))
+                .contentHash(checksumCalculator.sha256(descriptor.content()))
                 .status(PromptVersionStatus.PUBLISHED)
                 .changeNote("Bootstrap seed from PromptTemplates")
                 .createdBy("system")
@@ -104,15 +102,5 @@ public class DatabasePromptTemplateBootstrapSeeder {
                 .build());
         log.info("Prompt template bootstrap seeded template_key={} versionId={}",
                 descriptor.templateId().value(), version.getId());
-    }
-
-    private String sha256(String content) {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] bytes = digest.digest((content == null ? "" : content).getBytes(StandardCharsets.UTF_8));
-            return HexFormat.of().formatHex(bytes);
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 not available", exception);
-        }
     }
 }

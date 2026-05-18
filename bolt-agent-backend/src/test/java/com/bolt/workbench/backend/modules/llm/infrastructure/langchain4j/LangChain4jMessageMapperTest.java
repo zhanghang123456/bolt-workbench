@@ -5,6 +5,7 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
@@ -88,6 +89,29 @@ class LangChain4jMessageMapperTest {
         assertEquals(0D, request.temperature());
         assertEquals(512, request.parameters().maxOutputTokens());
     }
+    @Test
+    void shouldKeepToolSpecificationsOnReasoningOpenAiPath() {
+        // T07 子阶段 C / Block A：reasoning + native tool 同开时，toolSpecifications 不得丢失。
+        ToolSpecification first = ToolSpecification.builder().name("project_write_file").description("write").build();
+        ToolSpecification second = ToolSpecification.builder().name("project_run_command").description("run").build();
+
+        ChatRequest request = mapper.toRequest(
+                LlmPrompt.singleUserMessage("system", "question"),
+                LlmExecutionOptions.builder()
+                        .temperature(1D)
+                        .maxCompletionTokens(1024)
+                        .reasoningModel(true)
+                        .toolSpecifications(List.of(first, second))
+                        .build(),
+                new ModelSelection("OpenAI", "gpt-5"));
+
+        assertInstanceOf(OpenAiChatRequestParameters.class, request.parameters());
+        assertEquals(2, request.toolSpecifications().size());
+        assertEquals("project_write_file", request.toolSpecifications().get(0).name());
+        assertEquals("project_run_command", request.toolSpecifications().get(1).name());
+        assertEquals(2, request.parameters().toolSpecifications().size());
+    }
+
     @Test
     void shouldThrowBeforeLangChain4jWhenMessageContentIsBlank() {
         LlmPrompt prompt = new LlmPrompt(null, List.of(new LlmPromptMessage(LlmPromptRole.USER, " ")));

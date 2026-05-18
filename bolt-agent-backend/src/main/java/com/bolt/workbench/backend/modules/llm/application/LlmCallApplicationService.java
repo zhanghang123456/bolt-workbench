@@ -223,12 +223,17 @@ public class LlmCallApplicationService {
                 safeCommand.getProviderConfig(),
                 streamOutput,
                 useCase);
+        // T07 native tool calling 灰度阶段：仅在原 options 明示启用 native 模式时透传到 PreparedExecution，保持其他路径语义不变。
+        Boolean preparedNativeToolMode = safeCommand.getOptions() != null && safeCommand.getOptions().nativeToolModeEnabled()
+                ? Boolean.TRUE
+                : null;
         return PreparedExecution.builder()
                 .requestContext(safeCommand.getRequestContext())
                 .useCase(useCase)
                 .prompt(safeCommand.getPrompt())
                 .bridge(bridge)
                 .options(resolveFinalOptions(bridge.getModelInfo(), safeCommand.getOptions(), streamOutput))
+                .nativeToolMode(preparedNativeToolMode)
                 .build();
     }
 
@@ -496,6 +501,8 @@ public class LlmCallApplicationService {
         LlmPrompt prompt;
         LlmExecutionOptions options;
         ResolvedModelBridge bridge;
+        /** T07 native tool calling 灰度透传位：null / false 为 legacy，true 走 native 路径。 */
+        Boolean nativeToolMode;
     }
 
     @Value

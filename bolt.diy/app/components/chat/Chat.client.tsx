@@ -5,6 +5,7 @@ import { useAnimate } from 'framer-motion';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
+import { useProjectActionEvents } from '~/lib/hooks/useProjectActionEvents';
 import { description, useChatHistory } from '~/lib/persistence';
 import { chatStore } from '~/lib/stores/chat';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -193,6 +194,11 @@ export const ChatImpl = memo(
 
     const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
     const { parsedMessages, parseMessages } = useMessageParser();
+
+    // 消费 useChat.data 中的 projectAction v1 typed events（02-兼容契约索引.md §3/§6）。
+    // 与 useMessageParser 共存：structured 优先，已执行的 file/shell/start 会通过
+    // project-action-execution-registry 让 legacy 回调 no-op，避免重复执行。
+    useProjectActionEvents(chatData);
 
     const TEXTAREA_MAX_HEIGHT = chatStarted ? 400 : 200;
 

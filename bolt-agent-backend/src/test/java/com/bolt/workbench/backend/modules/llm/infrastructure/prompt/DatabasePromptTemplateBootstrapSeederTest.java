@@ -110,6 +110,7 @@ class DatabasePromptTemplateBootstrapSeederTest {
                 properties,
                 templateRepository,
                 versionRepository,
-                bindingRepository);
+                bindingRepository,
+                new PromptChecksumCalculator());
     }
 }

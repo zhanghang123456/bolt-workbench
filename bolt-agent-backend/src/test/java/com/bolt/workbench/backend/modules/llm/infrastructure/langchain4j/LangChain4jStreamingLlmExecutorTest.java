@@ -5,6 +5,7 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -106,6 +107,59 @@ class LangChain4jStreamingLlmExecutorTest {
     }
 
     /**
+     * T07 Block 8：验证新重载 同时预留 toolCallConsumer 接口，且现有 token / completion 行为不变；
+     * 本轮 toolCallConsumer 仅作占位，不被调用以防场景未接入时反向污染 chat token 路径。
+     */
+    @Test
+    void shouldExposeToolCallConsumerOverloadWithoutChangingTokenBehavior() {
+        AtomicReference<LlmTextResult> completionRef = new AtomicReference<>();
+        List<NativeToolCallEvent> toolCalls = new ArrayList<>();
+
+        Flux<String> tokens = executor.execute(
+                preparedExecution((request, handler) -> {
+                    handler.onPartialResponse("hi");
+                    handler.onCompleteResponse(completeResponse());
+                }),
+                completionRef::set,
+                toolCalls::add);
+
+        StepVerifier.create(tokens).expectNext("hi").verifyComplete();
+        assertEquals("STOP", completionRef.get().getFinishReason());
+        assertTrue(toolCalls.isEmpty());
+    }
+
+    /**
+     * T07 Block 8 / Block B：验证终态响应里的 ToolExecutionRequest 会逐条被映射为 NativeToolCallEvent
+     * 并通过 toolCallConsumer 派发，且只在 token / completion 轮面不变的前提下生效。
+     */
+    @Test
+    void shouldDispatchToolCallsFromCompleteResponse() {
+        AtomicReference<LlmTextResult> completionRef = new AtomicReference<>();
+        List<NativeToolCallEvent> toolCalls = new ArrayList<>();
+        List<ToolExecutionRequest> requests = List.of(
+                ToolExecutionRequest.builder().id("call-1").name("search").arguments("{\"q\":\"hi\"}").build(),
+                ToolExecutionRequest.builder().id("call-2").name("get_weather").arguments("{}").build());
+
+        Flux<String> tokens = executor.execute(
+                preparedExecution((request, handler) -> {
+                    handler.onPartialResponse("answer");
+                    handler.onCompleteResponse(completeResponseWithToolCalls(requests));
+                }),
+                completionRef::set,
+                toolCalls::add);
+
+        StepVerifier.create(tokens).expectNext("answer").verifyComplete();
+        assertEquals("STOP", completionRef.get().getFinishReason());
+        assertEquals(2, toolCalls.size());
+        assertEquals("call-1", toolCalls.get(0).toolCallId());
+        assertEquals("search", toolCalls.get(0).toolName());
+        assertEquals("{\"q\":\"hi\"}", toolCalls.get(0).argumentsJson());
+        assertEquals("call-2", toolCalls.get(1).toolCallId());
+        assertEquals("get_weather", toolCalls.get(1).toolName());
+        assertEquals("{}", toolCalls.get(1).argumentsJson());
+    }
+
+    /**
      * 统一构造最小 PreparedExecution，保证测试覆盖现有桥接入口。
      */
     private LlmCallApplicationService.PreparedExecution preparedExecution(StreamingScenario scenario) {
@@ -131,6 +185,17 @@ class LangChain4jStreamingLlmExecutorTest {
     private ChatResponse completeResponse() {
         return ChatResponse.builder()
                 .aiMessage(AiMessage.from(""))
+                .finishReason(FinishReason.STOP)
+                .tokenUsage(new TokenUsage(11, 22, 33))
+                .build();
+    }
+
+    /**
+     * 那套测试专用：生成携带 ToolExecutionRequest 的 ChatResponse，驱动 dispatch 路径上的分发逻辑。
+     */
+    private ChatResponse completeResponseWithToolCalls(List<ToolExecutionRequest> requests) {
+        return ChatResponse.builder()
+                .aiMessage(AiMessage.from(requests))
                 .finishReason(FinishReason.STOP)
                 .tokenUsage(new TokenUsage(11, 22, 33))
                 .build();

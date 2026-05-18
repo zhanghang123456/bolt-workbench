@@ -2,6 +2,10 @@ spring:
   config:
     activate:
       on-profile: local
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
   datasource:
     url: ${BOLT_DB_URL:jdbc:postgresql://localhost:55432/bolt_workbench_local?currentSchema=${BOLT_DB_SCHEMA:bolt_local}}
     username: ${BOLT_DB_USERNAME:bolt}
@@ -15,7 +19,7 @@ spring:
       validation-timeout: ${BOLT_DB_VALIDATION_TIMEOUT_MS:1000}
       initialization-fail-timeout: ${BOLT_DB_INIT_FAIL_TIMEOUT_MS:1}
   flyway:
-    enabled: true
+    enabled: false
     schemas: ${BOLT_DB_SCHEMA:bolt_local}
     default-schema: ${BOLT_DB_SCHEMA:bolt_local}
     create-schemas: true
@@ -27,4 +31,23 @@ spring:
       database: ${BOLT_REDIS_DATABASE:0}
       timeout: ${BOLT_REDIS_TIMEOUT:3s}
       connect-timeout: ${BOLT_REDIS_CONNECT_TIMEOUT:2s}
+      repositories:
+        enabled: false
 
+management:
+  health:
+    redis:
+      enabled: false
+
+bolt:
+  chat:
+    fake-stream:
+      enabled: false
+  persistence:
+    startup-check:
+      enabled: false
+  backend:
+    project-action:
+      enabled: true
+      legacy-normalize:
+        enabled: true

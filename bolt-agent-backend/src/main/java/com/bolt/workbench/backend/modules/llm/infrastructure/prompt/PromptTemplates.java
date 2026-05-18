@@ -5,7 +5,10 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * 固化阶段 1.3 所需模板，确保 prompt 不再散落在调用方。
@@ -17,7 +20,40 @@ public final class PromptTemplates {
     public static final PromptTemplateId CHAT_MAIN_SYSTEM_ID = PromptTemplateId.of("chat.main.system");
     public static final PromptTemplateId PROMPT_ENHANCER_ID = PromptTemplateId.of("llm.prompt-enhancer");
     public static final PromptTemplateId LLM_DIRECT_CALL_ID = PromptTemplateId.of("llm.direct-call");
+    /**
+     * ProjectAction v1 协议灰度增量段模板 id。
+     * 内容来源于 T06 第一阶段冻结的提示文案，统一进入 prompt 版本化注册表，便于后续 hash/快照追溯。
+     */
+    public static final PromptTemplateId PROJECT_ACTION_V1_FRAGMENT_ID =
+            PromptTemplateId.of("chat.main.project-action.v1-fragment");
+    /**
+     * ProjectAction Repair 提示增量段模板 id。
+     * 与 v1 增量段独立注册，避免修改时影响主增量段 hash。
+     */
+    public static final PromptTemplateId PROJECT_ACTION_REPAIR_FRAGMENT_ID =
+            PromptTemplateId.of("chat.main.project-action.repair-fragment");
     public static final String IN_MEMORY_TEMPLATE_VERSION = "in-memory-current";
+
+    /**
+     * ProjectAction v1 协议灰度增量段原文。
+     * 与 T06 第一阶段提示文案字节级一致，迁入 PromptTemplates 后由 ChatMainPromptAdapter 透出。
+     */
+    private static final String PROJECT_ACTION_V1_FRAGMENT_CONTENT =
+            "\n\n# ProjectAction v1 协议（灰度增量）\n"
+                    + "- 继续按既有约束输出 <boltArtifact> / <boltAction> 文本，不得改变 legacy artifact 结构。\n"
+                    + "- 后端会在 chatMode=build 下解析 legacy artifact 并规范化为 structured projectAction 事件，与 legacy token 并存。\n"
+                    + "- 不要假设前端已消费 typed event，亦不要单独输出 JSON 取代 legacy artifact。\n";
+
+    /**
+     * ProjectAction Repair 提示增量段原文。
+     * 与 T06 第二阶段提示文案字节级一致，迁入 PromptTemplates 后由 ChatMainPromptAdapter 透出。
+     */
+    private static final String PROJECT_ACTION_REPAIR_FRAGMENT_CONTENT =
+            "\n\n# ProjectAction Repair 提示（灰度增量）\n"
+                    + "- 检测到上一轮的 <boltArtifact>/<boltAction> 存在路径或结构问题，请重新输出一份完整的 <boltArtifact>。\n"
+                    + "- 每个 <boltAction type=\"file\"> 必须带合法的相对 filePath，禁止使用绝对路径、`..` 穿越或 .env / 凭证文件。\n"
+                    + "- 修复时继续使用 legacy artifact 文本协议，不要单独输出 JSON、也不要省略 <boltAction> 内容。\n"
+                    + "- 仅修复确有问题的 action，未受影响的 action 保持原样。\n";
 
     private PromptTemplates() {
     }
@@ -67,7 +103,47 @@ public final class PromptTemplates {
                         ContextPromptTemplateIds.BUFFER_UPDATE,
                         PromptTemplateType.CONTEXT_BUFFER_UPDATE,
                         ph("message"),
+                        IN_MEMORY_TEMPLATE_VERSION),
+                new PromptTemplate(
+                        PROJECT_ACTION_V1_FRAGMENT_ID,
+                        PromptTemplateType.CHAT_SYSTEM,
+                        PROJECT_ACTION_V1_FRAGMENT_CONTENT,
+                        IN_MEMORY_TEMPLATE_VERSION),
+                new PromptTemplate(
+                        PROJECT_ACTION_REPAIR_FRAGMENT_ID,
+                        PromptTemplateType.CHAT_SYSTEM,
+                        PROJECT_ACTION_REPAIR_FRAGMENT_CONTENT,
                         IN_MEMORY_TEMPLATE_VERSION));
+    }
+
+    /**
+     * 返回 ProjectAction v1 协议灰度增量段原文。
+     * 优先从 builtIns 注册的 PromptTemplate 取出，保证调用方与版本化链路一致；注册项缺失时回退常量，避免 NPE 影响 Chat 主链路。
+     */
+    public static String projectActionV1Fragment() {
+        return findBuiltInContent(PROJECT_ACTION_V1_FRAGMENT_ID, PROJECT_ACTION_V1_FRAGMENT_CONTENT);
+    }
+
+    /**
+     * 返回 ProjectAction Repair 提示增量段原文。
+     * 与 v1 增量段保持独立查询路径，便于后续按 id 单独替换或埋点。
+     */
+    public static String projectActionRepairFragment() {
+        return findBuiltInContent(PROJECT_ACTION_REPAIR_FRAGMENT_ID, PROJECT_ACTION_REPAIR_FRAGMENT_CONTENT);
+    }
+
+    /**
+     * 内存索引查找辅助：按 id 找 builtIns 模板内容，找不到时返回兜底常量。
+     * 不缓存索引，避免与 builtIns 后续动态扩展产生不一致；调用频率受 Chat 主链路单次 prompt 渲染限制。
+     */
+    private static String findBuiltInContent(PromptTemplateId id, String fallback) {
+        Map<String, PromptTemplate> index = new LinkedHashMap<>();
+        for (PromptTemplate template : builtIns()) {
+            index.put(template.getId().value(), template);
+        }
+        return Optional.ofNullable(index.get(id.value()))
+                .map(PromptTemplate::getContent)
+                .orElse(fallback);
     }
 
     private static String enhancerUserTemplate() {

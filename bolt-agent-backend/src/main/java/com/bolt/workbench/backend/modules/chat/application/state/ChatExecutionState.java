@@ -35,6 +35,11 @@ public class ChatExecutionState {
     private Boolean runtimeLegacyUsed;
     private boolean responseStarted;
     private boolean errorEmitted;
+    /**
+     * T07 Block 7：当主链路在 prepareStreamingExecution 中检测到 LlmExecutionOptions.nativeToolMode 启用时置位，
+     * 让后续段入口与续写判定可直接读取，避免重复查 options。
+     */
+    private boolean nativeToolModeEnabled;
 
     /**
      * 响应阶段开始写流后置位，后续异常将转成流内 error 而不是继续外抛。

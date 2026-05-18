@@ -6,6 +6,7 @@ import com.bolt.workbench.backend.contract.dto.stream.AnnotationEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.DoneEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.ErrorEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.ProgressEventDto;
+import com.bolt.workbench.backend.contract.dto.stream.ProjectActionEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.TokenEventDto;
 import com.bolt.workbench.backend.contract.dto.stream.ToolResultEventDto;
@@ -37,6 +38,8 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
                         protocolLine("2", java.util.List.of(buildProgressPayload(progressEventDto)));
                 case AnnotationEventDto annotationEventDto ->
                         protocolLine("8", java.util.List.of(buildAnnotationPayload(annotationEventDto)));
+                case ProjectActionEventDto projectActionEventDto ->
+                        protocolLine("2", java.util.List.of(buildProjectActionPayload(projectActionEventDto)));
                 case UsageEventDto usageEventDto ->
                         protocolLine("8", java.util.List.of(Map.of(
                                 "type", "usage",
@@ -86,6 +89,24 @@ public class BoltContractStreamSerializer implements StreamEventSerializer {
             annotation.putAll(credentialRedactor.sanitizeMap(event.getPayload()));
         }
         return annotation;
+    }
+
+    /**
+     * 按 ProjectAction v1 契约构造 `2:` data part payload，仅包含冻结的最小字段。
+     * 在序列化前必须调用 CredentialRedactor.sanitize 清洗嵌入凭证，避免泄露。
+     */
+    private Map<String, Object> buildProjectActionPayload(ProjectActionEventDto event) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("type", ProjectActionEventDto.TYPE);
+        payload.put("version", ProjectActionEventDto.VERSION);
+        payload.put("runId", event.getRunId());
+        payload.put("artifactId", event.getArtifactId());
+        payload.put("actionId", event.getActionId());
+        payload.put("sequence", event.getSequence());
+        payload.put("event", event.getEvent());
+        Map<String, Object> sanitized = credentialRedactor.sanitizeMap(event.getPayload());
+        payload.put("payload", sanitized == null ? new LinkedHashMap<>() : sanitized);
+        return payload;
     }
 
     private int defaultNumber(Integer value) {

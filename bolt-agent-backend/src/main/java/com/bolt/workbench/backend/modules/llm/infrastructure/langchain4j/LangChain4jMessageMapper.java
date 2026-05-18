@@ -10,6 +10,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
@@ -54,6 +55,11 @@ public class LangChain4jMessageMapper {
             }
             if (options != null && options.getMaxTokens() != null) {
                 builder.maxOutputTokens(options.getMaxTokens());
+            }
+            // T07：native tool calling 开启时，把 LlmExecutionOptions.toolSpecifications 透传给 ChatRequest。
+            List<ToolSpecification> toolSpecifications = options == null ? null : options.getToolSpecifications();
+            if (toolSpecifications != null && !toolSpecifications.isEmpty()) {
+                builder.toolSpecifications(toolSpecifications);
             }
         }
         return builder.build();
@@ -113,6 +119,11 @@ public class LangChain4jMessageMapper {
         }
         if (Boolean.TRUE.equals(options.getToolChoiceNone())) {
             builder.toolChoice(ToolChoice.NONE);
+        }
+        // T07 子阶段 C / Block A：reasoning 分支同样保留 native tool toolSpecifications，避免 reasoning + native tool 同开时丢失工具下发。
+        List<ToolSpecification> toolSpecifications = options.getToolSpecifications();
+        if (toolSpecifications != null && !toolSpecifications.isEmpty()) {
+            builder.toolSpecifications(toolSpecifications);
         }
         return builder.build();
     }

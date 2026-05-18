@@ -166,15 +166,18 @@ public class LlmApiMapper {
 
     private LlmExecutionOptions toExecutionOptions(LlmRuntimeOptionsDto options, Boolean streamOutput) {
         if (options == null) {
-            return new LlmExecutionOptions(null, null, null, null, null, normalizeStreamOutput(streamOutput));
+            return LlmExecutionOptions.builder()
+                    .streamOutput(normalizeStreamOutput(streamOutput))
+                    .build();
         }
-        return new LlmExecutionOptions(
-                options.getTemperature(),
-                options.getMaxTokens(),
-                options.getMaxCompletionTokens(),
-                options.getToolChoiceNone(),
-                options.getReasoningModel(),
-                normalizeStreamOutput(streamOutput));
+        return LlmExecutionOptions.builder()
+                .temperature(options.getTemperature())
+                .maxTokens(options.getMaxTokens())
+                .maxCompletionTokens(options.getMaxCompletionTokens())
+                .toolChoiceNone(options.getToolChoiceNone())
+                .reasoningModel(options.getReasoningModel())
+                .streamOutput(normalizeStreamOutput(streamOutput))
+                .build();
     }
 
     private Boolean normalizeStreamOutput(Boolean streamOutput) {

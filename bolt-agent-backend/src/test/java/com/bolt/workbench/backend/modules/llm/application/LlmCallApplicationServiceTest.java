@@ -101,7 +101,7 @@ class LlmCallApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
                 .providerName("OpenAI")
                 .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                .options(new LlmExecutionOptions(0.5, 256, null, null, null, false))
+                .options(LlmExecutionOptions.builder().temperature(0.5).maxTokens(256).streamOutput(false).build())
                 .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
                 .providerConfig(new ProviderConfigRefDto("OpenAI", "custom"))
                 .build());
@@ -150,7 +150,7 @@ class LlmCallApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", "dynamic-model"))
                 .providerName("OpenAI")
                 .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                .options(new LlmExecutionOptions(null, null, null, null, null, false))
+                .options(LlmExecutionOptions.builder().streamOutput(false).build())
                 .build());
 
         assertEquals("dynamic-model", preparedExecution.getBridge().getModelInfo().getName());
@@ -197,7 +197,7 @@ class LlmCallApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
                 .providerName("OpenAI")
                 .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                .options(new LlmExecutionOptions(null, 256, null, null, null, false))
+                .options(LlmExecutionOptions.builder().maxTokens(256).streamOutput(false).build())
                 .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
                 .build());
 
@@ -250,7 +250,7 @@ class LlmCallApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
                 .providerName("OpenAI")
                 .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                .options(new LlmExecutionOptions(null, 256, null, null, null, false))
+                .options(LlmExecutionOptions.builder().maxTokens(256).streamOutput(false).build())
                 .build());
 
         ArgumentCaptor<ProviderInvocationRecordCommand> commandCaptor = ArgumentCaptor.forClass(ProviderInvocationRecordCommand.class);
@@ -301,7 +301,7 @@ class LlmCallApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
                 .providerName("OpenAI")
                 .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                .options(new LlmExecutionOptions(null, 256, null, null, null, false))
+                .options(LlmExecutionOptions.builder().maxTokens(256).streamOutput(false).build())
                 .build()));
 
         assertSame(providerError, thrown);
@@ -349,7 +349,7 @@ class LlmCallApplicationServiceTest {
                         .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
                         .providerName("OpenAI")
                         .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                        .options(new LlmExecutionOptions(null, 256, null, null, null, true))
+                        .options(LlmExecutionOptions.builder().maxTokens(256).streamOutput(true).build())
                         .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
                         .build(),
                 completion -> {
@@ -398,7 +398,7 @@ class LlmCallApplicationServiceTest {
                         .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
                         .providerName("OpenAI")
                         .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                        .options(new LlmExecutionOptions(null, 256, null, null, null, true))
+                        .options(LlmExecutionOptions.builder().maxTokens(256).streamOutput(true).build())
                         .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
                         .build(),
                 ProviderRuntimeUseCase.CHAT_STREAM);
@@ -442,7 +442,7 @@ class LlmCallApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", null))
                 .providerName("OpenAI")
                 .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                .options(new LlmExecutionOptions(null, null, null, null, null, false))
+                .options(LlmExecutionOptions.builder().streamOutput(false).build())
                 .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
                 .build());
 
@@ -477,7 +477,7 @@ class LlmCallApplicationServiceTest {
                         .modelSelection(new ModelSelection("OpenAI", null))
                         .providerName("OpenAI")
                         .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                        .options(new LlmExecutionOptions(null, 256, null, null, null, true))
+                        .options(LlmExecutionOptions.builder().maxTokens(256).streamOutput(true).build())
                         .requestBodyApiKeys(Map.of("OpenAI", "sk-body"))
                         .build(),
                 ProviderRuntimeUseCase.CHAT_STREAM));
@@ -506,7 +506,7 @@ class LlmCallApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
                 .providerName("OpenAI")
                 .prompt(LlmPrompt.singleUserMessage("system", "message"))
-                .options(new LlmExecutionOptions(null, 256, null, null, null, true))
+                .options(LlmExecutionOptions.builder().maxTokens(256).streamOutput(true).build())
                 .requestBodyApiKeys(Map.of())
                 .build()));
 
