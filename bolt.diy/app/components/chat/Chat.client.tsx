@@ -32,6 +32,29 @@ import type { LlmErrorAlertType } from '~/types/actions';
 
 const logger = createScopedLogger('Chat');
 
+/**
+ * 从 AI SDK message annotations 中提取最近一次后端 ChatRun id。
+ */
+function findLatestChatRunId(messages: Message[]) {
+  for (const message of [...messages].reverse()) {
+    const annotations = [...(message.annotations || [])].reverse();
+
+    for (const annotation of annotations) {
+      if (!annotation || typeof annotation !== 'object' || Array.isArray(annotation)) {
+        continue;
+      }
+
+      const candidate = annotation as { type?: unknown; runId?: unknown };
+
+      if (candidate.type === 'chatRun' && typeof candidate.runId === 'string' && candidate.runId.trim().length > 0) {
+        return candidate.runId;
+      }
+    }
+  }
+
+  return undefined;
+}
+
 export function Chat() {
   renderLogger.trace('Chat');
 
@@ -117,6 +140,8 @@ export const ChatImpl = memo(
     const [chatMode, setChatMode] = useState<'discuss' | 'build'>('build');
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const mcpSettings = useMCPStore((state) => state.settings);
+    const currentRunIdRef = useRef<string | undefined>(undefined);
+    const cancelledRunIdsRef = useRef<Set<string>>(new Set());
 
     const {
       messages,
@@ -195,10 +220,20 @@ export const ChatImpl = memo(
     const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
     const { parsedMessages, parseMessages } = useMessageParser();
 
-    // 消费 useChat.data 中的 projectAction v1 typed events（02-兼容契约索引.md §3/§6）。
-    // 与 useMessageParser 共存：structured 优先，已执行的 file/shell/start 会通过
-    // project-action-execution-registry 让 legacy 回调 no-op，避免重复执行。
+    /*
+     * 消费 useChat.data 中的 projectAction v1 typed events（02-兼容契约索引.md §3/§6）。
+     * 与 useMessageParser 共存：structured 优先，已执行的 file/shell/start 会通过
+     * project-action-execution-registry 让 legacy 回调 no-op，避免重复执行。
+     */
     useProjectActionEvents(chatData);
+
+    useEffect(() => {
+      const runId = findLatestChatRunId(messages);
+
+      if (runId) {
+        currentRunIdRef.current = runId;
+      }
+    }, [messages]);
 
     const TEXTAREA_MAX_HEIGHT = chatStarted ? 400 : 200;
 
@@ -225,6 +260,18 @@ export const ChatImpl = memo(
     };
 
     const abort = () => {
+      const runId = currentRunIdRef.current;
+
+      // 先通知后端写入 Redis cancel 信号，再中断浏览器本地 stream。
+      if (runId && !cancelledRunIdsRef.current.has(runId)) {
+        cancelledRunIdsRef.current.add(runId);
+        fetch(`/api/chat/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', keepalive: true }).catch(
+          (error) => {
+            logger.warn('Failed to request chat run cancellation', error);
+          },
+        );
+      }
+
       stop();
       chatStore.setKey('aborted', true);
       workbenchStore.abortAllActions();
@@ -403,6 +450,8 @@ export const ChatImpl = memo(
         abort();
         return;
       }
+
+      currentRunIdRef.current = undefined;
 
       let finalMessageContent = messageContent;
 

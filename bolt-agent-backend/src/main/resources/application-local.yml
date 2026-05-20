@@ -2,10 +2,6 @@ spring:
   config:
     activate:
       on-profile: local
-  autoconfigure:
-    exclude:
-      - org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration
-      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
   datasource:
     url: ${BOLT_DB_URL:jdbc:postgresql://localhost:55432/bolt_workbench_local?currentSchema=${BOLT_DB_SCHEMA:bolt_local}}
     username: ${BOLT_DB_USERNAME:bolt}
@@ -28,7 +24,7 @@ spring:
     redis:
       host: ${BOLT_REDIS_HOST:localhost}
       port: ${BOLT_REDIS_PORT:6379}
-      database: ${BOLT_REDIS_DATABASE:0}
+      database: ${BOLT_REDIS_DATABASE:1}
       timeout: ${BOLT_REDIS_TIMEOUT:3s}
       connect-timeout: ${BOLT_REDIS_CONNECT_TIMEOUT:2s}
       repositories:

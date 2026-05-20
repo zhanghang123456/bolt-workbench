@@ -10,7 +10,7 @@ import com.bolt.workbench.backend.modules.model.infrastructure.cache.InMemoryDyn
 import com.bolt.workbench.backend.modules.model.infrastructure.cache.RedisDynamicModelCache;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -29,28 +29,26 @@ public class DynamicModelCacheConfig {
         return new InMemoryDynamicModelCache();
     }
 
-    @Bean
-    @ConditionalOnBean(StringRedisTemplate.class)
-    public RedisDynamicModelCache redisDynamicModelCache(
-            StringRedisTemplate redisTemplate,
-            CacheKeyPolicy cacheKeyPolicy,
-            RedisCacheConfig redisCacheConfig,
-            ObjectMapper objectMapper
-    ) {
-        return new RedisDynamicModelCache(redisTemplate, cacheKeyPolicy, redisCacheConfig, objectMapper);
-    }
-
+    /**
+     * 最终缓存按配置选择 Redis/Composite；Redis Bean 不可用时保持内存降级。
+     */
     @Bean
     public DynamicModelCache dynamicModelCache(
             DynamicModelCacheProperties properties,
             InMemoryDynamicModelCache memoryCache,
-            org.springframework.beans.factory.ObjectProvider<RedisDynamicModelCache> redisCacheProvider
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            CacheKeyPolicy cacheKeyPolicy,
+            RedisCacheConfig redisCacheConfig,
+            ObjectMapper objectMapper
     ) {
-        RedisDynamicModelCache redisCache = redisCacheProvider.getIfAvailable();
         DynamicModelCacheProperties.Mode mode = properties.getMode();
         if (mode == DynamicModelCacheProperties.Mode.MEMORY) {
             return memoryCache;
         }
+        StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+        RedisDynamicModelCache redisCache = redisTemplate == null
+                ? null
+                : new RedisDynamicModelCache(redisTemplate, cacheKeyPolicy, redisCacheConfig, objectMapper);
         if (redisCache == null) {
             log.warn("Dynamic model cache mode={} but Redis cache bean unavailable, fallback to memory mode.", mode);
             return memoryCache;
@@ -61,4 +59,3 @@ public class DynamicModelCacheConfig {
         return new CompositeDynamicModelCache(redisCache, memoryCache);
     }
 }
-

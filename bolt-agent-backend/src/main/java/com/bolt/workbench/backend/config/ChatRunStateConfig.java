@@ -9,7 +9,6 @@ import com.bolt.workbench.backend.modules.chat.infrastructure.state.InMemoryChat
 import com.bolt.workbench.backend.modules.chat.infrastructure.state.RedisChatRunStateGateway;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -28,26 +27,24 @@ public class ChatRunStateConfig {
         return new InMemoryChatRunStateGateway(redisCacheConfig);
     }
 
-    @Bean
-    @ConditionalOnBean(StringRedisTemplate.class)
-    public RedisChatRunStateGateway redisChatRunStateGateway(
-            StringRedisTemplate redisTemplate,
-            CacheKeyPolicy cacheKeyPolicy,
-            RedisCacheConfig redisCacheConfig
-    ) {
-        return new RedisChatRunStateGateway(redisTemplate, cacheKeyPolicy, redisCacheConfig);
-    }
-
+    /**
+     * ChatRun 状态优先使用 Redis；未装配 Redis 客户端时回退到内存网关。
+     */
     @Bean
     public ChatRunStateGateway chatRunStateGateway(
             ChatRunStateProperties properties,
             InMemoryChatRunStateGateway memoryGateway,
-            ObjectProvider<RedisChatRunStateGateway> redisGatewayProvider
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            CacheKeyPolicy cacheKeyPolicy,
+            RedisCacheConfig redisCacheConfig
     ) {
-        RedisChatRunStateGateway redisGateway = redisGatewayProvider.getIfAvailable();
         if (properties.getMode() == ChatRunStateProperties.Mode.MEMORY) {
             return memoryGateway;
         }
+        StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+        RedisChatRunStateGateway redisGateway = redisTemplate == null
+                ? null
+                : new RedisChatRunStateGateway(redisTemplate, cacheKeyPolicy, redisCacheConfig);
         if (redisGateway == null) {
             log.warn("ChatRun state mode={} but Redis gateway bean unavailable, fallback to memory mode.", properties.getMode());
             return memoryGateway;

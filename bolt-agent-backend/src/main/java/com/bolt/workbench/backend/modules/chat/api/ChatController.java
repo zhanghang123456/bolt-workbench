@@ -6,12 +6,15 @@ import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.infrastructure.web.RequestContextExtractor;
 import com.bolt.workbench.backend.infrastructure.web.SseResponseWriter;
+import com.bolt.workbench.backend.modules.chat.api.dto.ChatRunCancelResponseDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
+import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,6 +22,9 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ServerWebExchange;
 import org.springframework.core.io.buffer.DataBuffer;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
+
+import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
 
 /**
  * `/api/chat` 只负责提取上下文、映射命令并把事件流交给 legacy writer。
@@ -35,6 +41,7 @@ public class ChatController {
     private final RequestContextExtractor requestContextExtractor;
     private final ChatApiMapper chatApiMapper;
     private final SseResponseWriter sseResponseWriter;
+    private final ChatRunStateGateway chatRunStateGateway;
 
     /**
      * 保持 controller 仅做接线，不在这里展开 summary、provider 或 continuation 细节。
@@ -50,6 +57,20 @@ public class ChatController {
                 .switchIfEmpty(Mono.error(new BizException(ErrorCodes.INVALID_REQUEST, "Request body is required")))
                 .map(request -> chatApiMapper.toExecutionCommand(request, requestContext))
                 .flatMap(command -> sseResponseWriter.write(exchange.getResponse(), chatApplicationService.stream(command)));
+    }
+
+    /**
+     * 写入 ChatRun 取消信号；真正终态仍由运行中的 stream 轮询到取消后落库。
+     */
+    @PostMapping(path = "/runs/{runId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<ChatRunCancelResponseDto> cancelRun(@PathVariable String runId) {
+        if (!featureFlagService.useSpringForChat()) {
+            return Mono.error(new BizException(ErrorCodes.ROUTE_NOT_ENABLED, CHAT_ROUTE_DISABLED_MESSAGE));
+        }
+        String normalizedRunId = requireText(runId, "runId is required").trim();
+        return Mono.fromRunnable(() -> chatRunStateGateway.markCancelled(normalizedRunId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .thenReturn(new ChatRunCancelResponseDto(normalizedRunId, true));
     }
 
     /**

@@ -19,6 +19,7 @@ import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import java.time.Instant;
 import java.util.Map;
@@ -197,17 +198,55 @@ class ChatControllerTest {
         Mockito.verifyNoInteractions(service, extractor, mapper);
     }
 
+    /**
+     * 验证公开 cancel 接口只写运行态取消信号，长期终态仍交给正在运行的 stream 处理。
+     */
+    @Test
+    void shouldMarkChatRunCancelled() {
+        ChatApplicationService service = Mockito.mock(ChatApplicationService.class);
+        FeatureFlagService featureFlagService = Mockito.mock(FeatureFlagService.class);
+        RequestContextExtractor extractor = Mockito.mock(RequestContextExtractor.class);
+        ChatApiMapper mapper = Mockito.mock(ChatApiMapper.class);
+        ChatRunStateGateway stateGateway = Mockito.mock(ChatRunStateGateway.class);
+
+        Mockito.when(featureFlagService.useSpringForChat()).thenReturn(true);
+
+        WebTestClient client = client(service, featureFlagService, extractor, mapper, stateGateway);
+
+        client.post()
+                .uri("/api/chat/runs/42/cancel")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.runId").isEqualTo("42")
+                .jsonPath("$.cancellationRequested").isEqualTo(true);
+
+        Mockito.verify(stateGateway).markCancelled("42");
+        Mockito.verifyNoInteractions(service, extractor, mapper);
+    }
+
     private WebTestClient client(
             ChatApplicationService service,
             FeatureFlagService featureFlagService,
             RequestContextExtractor extractor,
             ChatApiMapper mapper) {
+        return client(service, featureFlagService, extractor, mapper, Mockito.mock(ChatRunStateGateway.class));
+    }
+
+    private WebTestClient client(
+            ChatApplicationService service,
+            FeatureFlagService featureFlagService,
+            RequestContextExtractor extractor,
+            ChatApiMapper mapper,
+            ChatRunStateGateway stateGateway) {
         return WebTestClient.bindToController(new ChatController(
                         service,
                         featureFlagService,
                         extractor,
                         mapper,
-                        new SseResponseWriter(new BoltContractStreamSerializer(new ObjectMapper(), new CredentialRedactor()))))
+                        new SseResponseWriter(new BoltContractStreamSerializer(new ObjectMapper(), new CredentialRedactor())),
+                        stateGateway))
                 .controllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

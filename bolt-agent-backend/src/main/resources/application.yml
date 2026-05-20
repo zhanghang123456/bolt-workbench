@@ -46,7 +46,8 @@ bolt:
       # 管道验证通过后改为 false 切到真实 ChatApplicationService 链路
       enabled: false
     run-state:
-      mode: memory
+      # ChatRun lock/cancel 使用 Redis 主存储，异常时由网关降级到内存实现。
+      mode: redis
       cancellation-poll-interval: 300ms
   llm:
     max-tokens: 128000
@@ -103,7 +104,8 @@ bolt:
         request-body-enabled: true
   model:
     dynamic-cache:
-      mode: memory
+      # 动态模型缓存启用 Redis + 内存双层缓存，兼顾跨实例共享与本地降级。
+      mode: composite
 
 logging:
   level:

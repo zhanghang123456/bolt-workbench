@@ -36,7 +36,6 @@ import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptVariab
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptVariableValidator;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.ApplicationListener;
@@ -97,19 +96,18 @@ public class PromptTemplateRepositoryConfig {
         return new LocalPromptCache();
     }
 
-    @Bean
-    @ConditionalOnBean(StringRedisTemplate.class)
-    public RedisPromptCache redisPromptCache(StringRedisTemplate redisTemplate, ObjectMapper objectMapper) {
-        return new RedisPromptCache(redisTemplate, objectMapper);
-    }
-
+    /**
+     * Prompt cache 默认组合 Redis 与本地缓存；Redis 缺失时保留本地缓存路径。
+     */
     @Bean
     @Primary
     public PromptCache promptCache(
             LocalPromptCache localPromptCache,
-            ObjectProvider<RedisPromptCache> redisPromptCacheProvider
+            ObjectProvider<StringRedisTemplate> redisTemplateProvider,
+            ObjectMapper objectMapper
     ) {
-        RedisPromptCache redisPromptCache = redisPromptCacheProvider.getIfAvailable();
+        StringRedisTemplate redisTemplate = redisTemplateProvider.getIfAvailable();
+        RedisPromptCache redisPromptCache = redisTemplate == null ? null : new RedisPromptCache(redisTemplate, objectMapper);
         return redisPromptCache == null ? localPromptCache : new CompositePromptCache(redisPromptCache, localPromptCache);
     }
 
