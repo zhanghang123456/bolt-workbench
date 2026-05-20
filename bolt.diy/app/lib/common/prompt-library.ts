@@ -18,7 +18,39 @@ export interface PromptOptions {
   };
 }
 
+export interface ChatPromptOption {
+  id: string;
+  label: string;
+  description: string;
+  templateKey: string;
+  isDefault: boolean;
+}
+
 export class PromptLibrary {
+  static fallbackChatOptions: ChatPromptOption[] = [
+    {
+      id: 'default',
+      label: 'Default Backend Prompt',
+      description: 'Backend-managed Bolt artifact prompt for normal build mode.',
+      templateKey: 'chat.main.system',
+      isDefault: true,
+    },
+    {
+      id: 'original',
+      label: 'Original Compatibility Prompt',
+      description: 'Backend profile that favors legacy Bolt behavior and explicit project artifacts.',
+      templateKey: 'chat.main.system.original',
+      isDefault: false,
+    },
+    {
+      id: 'optimized',
+      label: 'Optimized Backend Prompt',
+      description: 'Backend profile that keeps prose compact while preserving artifact strictness.',
+      templateKey: 'chat.main.system.optimized',
+      isDefault: false,
+    },
+  ];
+
   static library: Record<
     string,
     {
@@ -44,15 +76,17 @@ export class PromptLibrary {
     },
   };
   static getList() {
-    return Object.entries(this.library).map(([key, value]) => {
-      const { label, description } = value;
-      return {
-        id: key,
-        label,
-        description,
-      };
-    });
+    return this.fallbackChatOptions;
   }
+
+  static getFallbackChatOptions() {
+    return this.fallbackChatOptions;
+  }
+
+  /*
+   * Legacy server-side routes can still use local prompt text as a service fallback.
+   * The normal /api/chat path is a thin proxy and only sends promptId to the backend.
+   */
   static getPropmtFromLibrary(promptId: string, options: PromptOptions) {
     const prompt = this.library[promptId];
 

@@ -154,19 +154,19 @@ class DefaultPromptResolutionServiceTest {
     }
 
     @Test
-    void shouldFallbackToInMemoryWhenDatabaseMisses() {
+    void shouldFallbackToServerTemplateWhenDatabaseMisses() {
         dbTemplates.present = false;
         memoryTemplates.present = true;
         memoryTemplates.template = new PromptTemplate(TEMPLATE_KEY, PromptTemplateType.PROMPT_ENHANCER, "memory-content", "in-memory-current");
 
         PromptResolutionResult result = service.resolve(command().build());
 
-        assertThat(result.source()).isEqualTo(PromptResolutionSource.IN_MEMORY_FALLBACK);
+        assertThat(result.source()).isEqualTo(PromptResolutionSource.SERVER_FALLBACK);
         assertThat(result.template().getContent()).isEqualTo("memory-content");
     }
 
     @Test
-    void shouldFallbackToInMemoryWhenDatabaseVersionContentIsNull() {
+    void shouldFallbackToServerTemplateWhenDatabaseVersionContentIsNull() {
         seedVersion("v1", 1, null);
         bindings.items.add(binding("v1").build());
         memoryTemplates.present = true;
@@ -174,7 +174,19 @@ class DefaultPromptResolutionServiceTest {
 
         PromptResolutionResult result = service.resolve(command().build());
 
-        assertThat(result.source()).isEqualTo(PromptResolutionSource.IN_MEMORY_FALLBACK);
+        assertThat(result.source()).isEqualTo(PromptResolutionSource.SERVER_FALLBACK);
+        assertThat(result.template().getContent()).isEqualTo("memory-content");
+    }
+
+    @Test
+    void shouldFallbackToServerTemplateWhenDatabaseThrows() {
+        dbTemplates.fail = true;
+        memoryTemplates.present = true;
+        memoryTemplates.template = new PromptTemplate(TEMPLATE_KEY, PromptTemplateType.PROMPT_ENHANCER, "memory-content", "in-memory-current");
+
+        PromptResolutionResult result = service.resolve(command().build());
+
+        assertThat(result.source()).isEqualTo(PromptResolutionSource.SERVER_FALLBACK);
         assertThat(result.template().getContent()).isEqualTo("memory-content");
     }
 
@@ -221,6 +233,7 @@ class DefaultPromptResolutionServiceTest {
 
     private static class FakeTemplateRepository implements PromptTemplateRepository {
         private boolean present;
+        private boolean fail;
         private PromptTemplate template = new PromptTemplate(TEMPLATE_KEY, PromptTemplateType.PROMPT_ENHANCER, "db-current", "db-current");
 
         FakeTemplateRepository(boolean present) {
@@ -229,6 +242,9 @@ class DefaultPromptResolutionServiceTest {
 
         @Override
         public Optional<PromptTemplate> findById(PromptTemplateId id) {
+            if (fail) {
+                throw new IllegalStateException("db down");
+            }
             return present ? Optional.ofNullable(template) : Optional.empty();
         }
 

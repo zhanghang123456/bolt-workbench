@@ -23,7 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
 /**
- * 默认 Prompt resolution：DB binding/version 优先，找不到或异常时回退内存模板。
+ * 默认 Prompt resolution：DB binding/version 是正常路径，找不到或异常时仅回退服务端内置 fallback。
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -31,7 +31,7 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
 
     private final PromptProperties promptProperties;
     private final PromptTemplateRepository databaseTemplateRepository;
-    private final PromptTemplateRepository inMemoryTemplateRepository;
+    private final PromptTemplateRepository serverFallbackTemplateRepository;
     private final PromptBindingRepository bindingRepository;
     private final PromptTemplateVersionRepository versionRepository;
     private final PromptCache promptCache;
@@ -40,6 +40,9 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
     private final PromptRolloutPolicy rolloutPolicy;
     private final PromptSpecificityScorer specificityScorer;
 
+    /**
+     * 先查 resolution cache；只有 DB 事实来源写入 cache，服务端 fallback 不缓存为正常结果。
+     */
     @Override
     public PromptResolutionResult resolve(PromptResolutionCommand command) {
         String cacheKey = cacheKeyPolicy.resolutionKey(command);
@@ -63,6 +66,9 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
         return resolved;
     }
 
+    /**
+     * DB 缺失或异常统一进入服务端 fallback，避免调用方自行拼长 prompt。
+     */
     private PromptResolutionResult resolveWithoutCache(PromptResolutionCommand command) {
         try {
             Optional<PromptResolutionResult> databaseResult = resolveFromDatabase(command);
@@ -76,6 +82,9 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
         return resolveFromFallback(command);
     }
 
+    /**
+     * 基于 template、published version 与 enabled binding 解析数据库版本。
+     */
     private Optional<PromptResolutionResult> resolveFromDatabase(PromptResolutionCommand command) {
         Optional<PromptTemplate> template = databaseTemplateRepository.findById(command.templateId());
         Optional<PromptTemplateId> storageId = databaseTemplateRepository.findStorageIdByTemplateKey(command.templateId());
@@ -100,6 +109,9 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
                 .map(binding -> toDatabaseResult(command, template.get(), binding, versionsById.get(binding.getVersionId())));
     }
 
+    /**
+     * binding 排序遵循 priority、specificity、versionNo 的稳定优先级。
+     */
     private Comparator<PromptBinding> bindingComparator(Map<String, PromptTemplateVersion> versionsById) {
         return Comparator
                 .comparingInt((PromptBinding binding) -> binding.getPriority() == null ? 0 : binding.getPriority())
@@ -110,6 +122,9 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
                 });
     }
 
+    /**
+     * 用命中的 version 内容重建业务模板，source 标记为 DATABASE 供 snapshot/trace 使用。
+     */
     private PromptResolutionResult toDatabaseResult(
             PromptResolutionCommand command,
             PromptTemplate template,
@@ -129,8 +144,11 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
                 .build();
     }
 
+    /**
+     * 服务端 fallback 只来自后端内置模板；内置也缺失时才使用 emergency default。
+     */
     private PromptResolutionResult resolveFromFallback(PromptResolutionCommand command) {
-        return inMemoryTemplateRepository.findById(command.templateId())
+        return serverFallbackTemplateRepository.findById(command.templateId())
                 .map(template -> PromptResolutionResult.builder()
                         .template(template)
                         .version(PromptTemplateVersion.builder()
@@ -141,7 +159,7 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
                                 .content(template.getContent())
                                 .status(PromptVersionStatus.PUBLISHED)
                                 .build())
-                        .source(PromptResolutionSource.IN_MEMORY_FALLBACK)
+                        .source(PromptResolutionSource.SERVER_FALLBACK)
                         .build())
                 .orElseGet(() -> PromptResolutionResult.builder()
                         .template(new PromptTemplate(

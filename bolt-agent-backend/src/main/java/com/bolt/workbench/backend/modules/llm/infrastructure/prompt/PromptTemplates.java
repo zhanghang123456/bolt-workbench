@@ -19,6 +19,8 @@ public final class PromptTemplates {
     public static final PromptTemplateId ENHANCER_SYSTEM_ID = PromptTemplateId.of("enhancer.system");
     public static final PromptTemplateId ENHANCER_USER_ID = PromptTemplateId.of("enhancer.user");
     public static final PromptTemplateId CHAT_MAIN_SYSTEM_ID = PromptTemplateId.of("chat.main.system");
+    public static final PromptTemplateId CHAT_MAIN_SYSTEM_ORIGINAL_ID = PromptTemplateId.of("chat.main.system.original");
+    public static final PromptTemplateId CHAT_MAIN_SYSTEM_OPTIMIZED_ID = PromptTemplateId.of("chat.main.system.optimized");
     public static final PromptTemplateId PROMPT_ENHANCER_ID = PromptTemplateId.of("llm.prompt-enhancer");
     public static final PromptTemplateId LLM_DIRECT_CALL_ID = PromptTemplateId.of("llm.direct-call");
     /**
@@ -34,7 +36,7 @@ public final class PromptTemplates {
     public static final PromptTemplateId PROJECT_ACTION_REPAIR_FRAGMENT_ID =
             PromptTemplateId.of("chat.main.project-action.repair-fragment");
     /**
-     * Chat main 完整 WebContainer 运行时约束片段，默认关闭，仅用于 COMPOSITE 灰度追加。
+     * Chat main 完整 WebContainer 运行时约束片段，由后端 registry 渲染后按配置追加。
      */
     public static final PromptTemplateId CHAT_MAIN_RUNTIME_CONSTRAINTS_ID =
             PromptTemplateId.of("chat.main.runtime-constraints");
@@ -82,6 +84,14 @@ public final class PromptTemplates {
             <legacy_system_prompt>
             {{system}}
             </legacy_system_prompt>""";
+
+    private static final String CHAT_MAIN_SYSTEM_ORIGINAL_CONTENT = CHAT_MAIN_SYSTEM_CONTENT + "\n\n" + """
+            Compatibility profile: favor explicit, production-ready project artifacts and preserve legacy Bolt behavior.
+            Use complete files, concise explanations, and a single coherent artifact whenever possible.""";
+
+    private static final String CHAT_MAIN_SYSTEM_OPTIMIZED_CONTENT = CHAT_MAIN_SYSTEM_CONTENT + "\n\n" + """
+            Optimized profile: keep prose short, avoid repeating unchanged context, and prioritize compact complete file actions.
+            Do not reduce the strictness of the <boltArtifact>/<boltAction> contract.""";
 
     /**
      * ProjectAction v1 协议灰度增量段原文。
@@ -361,7 +371,7 @@ public final class PromptTemplates {
             </database_instructions>""";
 
     /**
-     * 脚手架策略最小片段，先用于 staging 首轮 COMPOSITE 灰度验证。
+     * 脚手架策略最小片段，作为后端 registry fragment 统一参与渲染和 snapshot。
      * 内容只覆盖 CRA 禁用、React 默认 Vite、native install 避免三条约束。
      */
     private static final String SCAFFOLD_POLICY_FRAGMENT_CONTENT = "\n\n" + """
@@ -404,6 +414,16 @@ public final class PromptTemplates {
                         CHAT_MAIN_SYSTEM_ID,
                         PromptTemplateType.CHAT_SYSTEM,
                         CHAT_MAIN_SYSTEM_CONTENT,
+                        IN_MEMORY_TEMPLATE_VERSION),
+                new PromptTemplate(
+                        CHAT_MAIN_SYSTEM_ORIGINAL_ID,
+                        PromptTemplateType.CHAT_SYSTEM,
+                        CHAT_MAIN_SYSTEM_ORIGINAL_CONTENT,
+                        IN_MEMORY_TEMPLATE_VERSION),
+                new PromptTemplate(
+                        CHAT_MAIN_SYSTEM_OPTIMIZED_ID,
+                        PromptTemplateType.CHAT_SYSTEM,
+                        CHAT_MAIN_SYSTEM_OPTIMIZED_CONTENT,
                         IN_MEMORY_TEMPLATE_VERSION),
                 new PromptTemplate(
                         ContextPromptTemplateIds.CHAT_SUMMARY,
@@ -458,6 +478,30 @@ public final class PromptTemplates {
      */
     public static String projectActionV1Fragment() {
         return findBuiltInContent(PROJECT_ACTION_V1_FRAGMENT_ID, PROJECT_ACTION_V1_FRAGMENT_CONTENT);
+    }
+
+    /**
+     * 将前端保存的 profile id 映射为后端模板 key，未知值按显式模板 key 处理。
+     */
+    public static PromptTemplateId resolveChatMainTemplateId(String promptId) {
+        if (promptId == null || promptId.isBlank() || "default".equalsIgnoreCase(promptId.trim())) {
+            return CHAT_MAIN_SYSTEM_ID;
+        }
+        String normalized = promptId.trim();
+        if ("original".equalsIgnoreCase(normalized)) {
+            return CHAT_MAIN_SYSTEM_ORIGINAL_ID;
+        }
+        if ("optimized".equalsIgnoreCase(normalized)) {
+            return CHAT_MAIN_SYSTEM_OPTIMIZED_ID;
+        }
+        return PromptTemplateId.of(normalized);
+    }
+
+    /**
+     * 提供服务端内置 fallback 内容，确保 DB 缺失或异常时不依赖前端 system prompt。
+     */
+    public static String fallbackContent(PromptTemplateId id) {
+        return findBuiltInContent(id, CHAT_MAIN_SYSTEM_CONTENT);
     }
 
     /**

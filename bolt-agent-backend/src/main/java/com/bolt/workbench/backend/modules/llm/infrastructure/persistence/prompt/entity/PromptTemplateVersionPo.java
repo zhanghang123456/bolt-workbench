@@ -26,6 +26,10 @@ public class PromptTemplateVersionPo {
     private Long templateId;
     @Column("version_no")
     private Integer versionNo;
+    /**
+     * 兼容 2.1 旧表的 NOT NULL version 列；新逻辑以 versionNo/versionName 为准。
+     */
+    private Integer version;
     @Column("version_name")
     private String versionName;
     private String content;

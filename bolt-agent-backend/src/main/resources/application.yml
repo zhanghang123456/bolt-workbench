@@ -33,7 +33,6 @@ bolt:
         - config
   prompt:
     chat-main:
-      source: COMPOSITE
       runtime-constraints:
         enabled: true
       database-instructions:

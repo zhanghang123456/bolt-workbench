@@ -1,11 +1,10 @@
-// Remove unused imports
-import React, { memo, useCallback } from 'react';
+import React, { memo, useCallback, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Switch } from '~/components/ui/Switch';
 import { useSettings } from '~/lib/hooks/useSettings';
 import { classNames } from '~/utils/classNames';
 import { toast } from 'react-toastify';
-import { PromptLibrary } from '~/lib/common/prompt-library';
+import { PromptLibrary, type ChatPromptOption } from '~/lib/common/prompt-library';
 
 interface FeatureToggle {
   id: string;
@@ -118,6 +117,7 @@ export default function FeaturesTab() {
     setPromptId,
     promptId,
   } = useSettings();
+  const [promptOptions, setPromptOptions] = useState<ChatPromptOption[]>(PromptLibrary.getFallbackChatOptions());
 
   // Enable features by default on first load
   React.useEffect(() => {
@@ -142,6 +142,38 @@ export default function FeaturesTab() {
       setEventLogs(true); // Default: ON - Enable event logging
     }
   }, []); // Only run once on component mount
+
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch('/api/prompts/chat-options')
+      .then((response) => {
+        if (!response.ok) {
+          throw new Error(`Failed to load prompt options: ${response.status}`);
+        }
+
+        return response.json() as Promise<{ options?: ChatPromptOption[] }>;
+      })
+      .then((data) => {
+        if (cancelled || !Array.isArray(data.options) || data.options.length === 0) {
+          return;
+        }
+
+        setPromptOptions(data.options);
+
+        if (promptId && !data.options.some((option) => option.id === promptId)) {
+          setPromptId(data.options.find((option) => option.isDefault)?.id || data.options[0].id);
+        }
+      })
+      .catch((error) => {
+        console.warn('Using fallback prompt options', error);
+        setPromptOptions(PromptLibrary.getFallbackChatOptions());
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [promptId, setPromptId]);
 
   const handleToggleFeature = useCallback(
     (id: string, enabled: boolean) => {
@@ -264,7 +296,7 @@ export default function FeaturesTab() {
               Prompt Library
             </h4>
             <p className="text-xs text-bolt-elements-textSecondary mt-0.5">
-              Choose a prompt from the library to use as the system prompt
+              Select the backend prompt template/profile for chat
             </p>
           </div>
           <select
@@ -282,7 +314,7 @@ export default function FeaturesTab() {
               'transition-all duration-200',
             )}
           >
-            {PromptLibrary.getList().map((x) => (
+            {promptOptions.map((x) => (
               <option key={x.id} value={x.id}>
                 {x.label}
               </option>

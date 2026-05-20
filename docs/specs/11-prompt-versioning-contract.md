@@ -2,7 +2,7 @@
 
 ## Purpose
 
-固定 Prompt 版本化长期契约：resolution、render、snapshot、cache、publication、低风险链路与 Chat 主 Prompt 灰度接入。本文只沉淀后续阶段经常需要、且做错代价高的规则；不复述一次性任务拆解或管理 API DTO 字段细节。
+固定 Prompt 版本化长期契约：resolution、render、snapshot、cache、publication、低风险链路与 Chat 主 Prompt 后端 registry 接入。本文只沉淀后续阶段经常需要、且做错代价高的规则；不复述一次性任务拆解或管理 API DTO 字段细节。
 
 ## Scope
 
@@ -26,7 +26,7 @@
 ### Resolution
 
 - Prompt resolution 输入维度固定为：`templateId`、`templateType`、`chatMode`、`provider`、`model`、`locale`、`environment`、`featureFlags`、`runId`、`conversationId`。
-- Resolution 查找顺序固定为：cache 命中优先；未命中时走 database binding/version；DB 缺失或异常时回退 in-memory；in-memory 缺失时才使用 emergency default。
+- Resolution 查找顺序固定为：cache 命中优先；未命中时走 database binding/version；DB 缺失或异常时回退服务端内置 fallback；服务端 fallback 缺失时才使用 emergency default。
 - Cache 命中返回时 source 必须标记为 `CACHE`；DB 命中写入 cache 时仍以 `DATABASE` 结果为事实来源。
 - 线上默认只允许 `PUBLISHED` version。`DRAFT` 只有在 `allowDraft=true` 且 environment 非 `prod` 时可参与 resolution。
 - Binding 匹配只考虑 `ENABLED` binding。空字段表示通配；`chatMode`、`locale`、`environment` 为大小写不敏感精确匹配；`providerPattern`、`modelPattern` 支持 `*` 通配。
@@ -67,12 +67,21 @@
 
 ### Chat main prompt adapter
 
-- Chat 主系统 Prompt 默认 source 必须是 `IN_MEMORY`，即默认直接返回 legacy system prompt，不进入 DB-only 路径。
-- `bolt.prompt.chat-main.source` 可选值为 `IN_MEMORY`、`COMPOSITE`、`DATABASE_PRIMARY`；默认不得改为 `DATABASE_PRIMARY`。
+- Chat 主系统 Prompt 正常路径必须走后端 Prompt registry；DB 缺失或异常只能使用服务端内置 fallback，不得依赖前端拼 system prompt。
+- `bolt.prompt.chat-main.source` 已废弃；Chat 主链路不得再按 `IN_MEMORY`、`COMPOSITE`、`DATABASE_PRIMARY` 分支选择行为。
+- `/api/chat` 的 `promptId` 语义是后端 chat prompt profile/template id；缺省、空值或 `default` 必须映射到 `chat.main.system`。
+- `original`、`optimized` 是后端 profile id，分别映射到 `chat.main.system.original` 与 `chat.main.system.optimized`。
 - Chat 主 Prompt 进入版本化链路时，变量至少包含 legacy `system`、`contextBuffer`、`provider`、`model`，以保证 DB Prompt 可以包装旧 system prompt 而不是替代全部旧约束。
 - Chat 主 Prompt snapshot 的 `runId` 必须优先使用真实 `ChatExecutionState.runId`；没有真实 DB runId 时才 fallback 到 requestId。
 - `contextSnapshotId` 只能作为 additive metadata/变量参与，不得要求旧前端消费。
-- Chat 主 Prompt render 任意异常必须回退 legacy system prompt，不能破坏 `/api/chat` stream。
+- Chat 主 Prompt render 任意异常必须回退服务端内置 fallback，不能破坏 `/api/chat` stream。
+- Chat 主 Prompt 与 Chat fragment 的 output contract 必须记录 legacy `<boltArtifact>/<boltAction>` 协议要求，直到 provider-native tool/schema 迁移完成。
+
+### Frontend prompt selector
+
+- 前端 Prompt Library 在正常 `/api/chat` 路径中只能作为后端 profile selector 的 metadata fallback。
+- 前端不得在正常 `/api/chat` 请求里生成或发送本地 system prompt。
+- Settings 中的 prompt 选择器应读取后端只读接口 `GET /api/prompts/chat-options`；接口不可用时只能显示静态 fallback 选项，不得退回前端 prompt 拼装路径。
 
 ### Publication and admin API
 
@@ -115,29 +124,32 @@ PromptAdminController
 PromptResolutionService
   -> PromptCache
   -> DB template / binding / version repositories
-  -> InMemoryPromptTemplateRepository fallback
+  -> Server fallback PromptTemplates / repository
   -> emergency default only as last resort
 ```
 
 ## Forbidden Patterns
 
-- 默认配置改成 DB-only prompt。
-- 删除或弱化 `PromptTemplates` / `InMemoryPromptTemplateRepository` fallback。
+- 让 Chat 主链路默认走前端本地 system prompt。
+- 重新引入 `bolt.prompt.chat-main.source` 分支控制正常路径。
+- 删除或弱化服务端 `PromptTemplates` fallback。
 - 在 controller、Chat、Context、Enhancer service 中直接访问 MyBatis mapper 或 Redis key。
 - 让 prompt 管理 API 复用 `/api/chat`、`/api/llmcall`、`/api/enhancer` 路径。
 - 通过删除历史 version 实现回滚。
 - 在 snapshot 中默认保存 rendered prompt 明文或敏感变量明文。
 - 因 Redis/cache/snapshot 写入失败中断旧前端主调用。
 - 启用 `MUSTACHE` 或其他新 renderer 而不补契约和回归测试。
+- 在正常 `/api/chat` 请求中携带前端生成的 system prompt。
 
 ## Regression Checks
 
-- Resolution 覆盖：cache hit、DB hit、DB miss、DB exception、in-memory fallback、emergency default。
+- Resolution 覆盖：cache hit、DB hit、DB miss 到 `SERVER_FALLBACK`、DB exception 到 `SERVER_FALLBACK`、emergency default。
 - Binding 覆盖：provider/model wildcard、feature flag、rollout seed、priority/specificity/versionNo 排序。
 - Render 覆盖：RAW、SIMPLE_PLACEHOLDER、optional variable、missing required variable、MUSTACHE reserved failure。
 - Snapshot 覆盖：runId 查询、敏感变量脱敏、长变量截断、storeRenderedContent=false、best-effort failure 不阻断。
 - Low-risk adapter 覆盖：render 成功、emergency default fallback、RuntimeException fallback。
-- Chat main 覆盖：默认 IN_MEMORY 不调用 low-risk adapter；COMPOSITE 传入 `chat.main.system` / `CHAT_SYSTEM`；真实 runId 优先；contextSnapshotId 传递；异常回退 legacy。
+- Chat main 覆盖：缺省 promptId 解析 `chat.main.system`；`original/optimized` 解析后端 profile；真实 runId 优先；contextSnapshotId 传递；异常回退服务端 fallback；fragment 走 registry。
+- Frontend 覆盖：Settings 拉取 `/api/prompts/chat-options`；后端失败仅用静态 metadata fallback；`/api/chat` 不发送前端生成 system prompt。
 - Publication 覆盖：create draft、publish、upsert binding、rollback binding、disable binding、cache invalidation。
 - Admin API 覆盖：feature flag disabled 返回 `PROMPT_ADMIN_DISABLED`；enabled 后只走 internal/admin 路径。
 

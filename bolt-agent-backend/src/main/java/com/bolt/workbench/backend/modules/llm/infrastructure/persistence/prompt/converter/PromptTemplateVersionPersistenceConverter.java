@@ -23,6 +23,7 @@ public class PromptTemplateVersionPersistenceConverter {
                 .id(parseLong(version.getId()))
                 .templateId(parseLong(version.getTemplateId() == null ? null : version.getTemplateId().value()))
                 .versionNo(version.getVersionNo())
+                .version(legacyVersion(version))
                 .versionName(version.getVersionName())
                 .content(version.getContent())
                 .rendererType(version.getRendererType() == null ? null : version.getRendererType().name())
@@ -42,7 +43,7 @@ public class PromptTemplateVersionPersistenceConverter {
         return PromptTemplateVersion.builder()
                 .id(stringValue(po.getId()))
                 .templateId(po.getTemplateId() == null ? null : PromptTemplateId.of(stringValue(po.getTemplateId())))
-                .versionNo(po.getVersionNo())
+                .versionNo(po.getVersionNo() == null ? po.getVersion() : po.getVersionNo())
                 .versionName(po.getVersionName())
                 .content(po.getContent())
                 .rendererType(enumValue(PromptRendererType.class, po.getRendererType()))
@@ -60,6 +61,16 @@ public class PromptTemplateVersionPersistenceConverter {
 
     private Long parseLong(String value) {
         return value == null || value.isBlank() ? null : Long.parseLong(value);
+    }
+
+    /**
+     * 旧迁移保留 version NOT NULL 列，写库时同步填充，避免本地已有库 seed 失败。
+     */
+    private Integer legacyVersion(PromptTemplateVersion version) {
+        if (version.getVersionNo() != null) {
+            return version.getVersionNo();
+        }
+        return 0;
     }
 
     private String stringValue(Long value) {

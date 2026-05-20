@@ -13,11 +13,11 @@ class PromptPropertiesTest {
             new ApplicationContextRunner().withUserConfiguration(TestPromptPropertiesConfig.class);
 
     @Test
-    void shouldBindDefaultPromptPropertiesWithoutDbOnlyChatMain() {
+    void shouldBindDefaultPromptPropertiesWithDbOnlyChatMain() {
         contextRunner.run(context -> {
             PromptProperties properties = context.getBean(PromptProperties.class);
 
-            assertThat(properties.getRepository().getPrimary()).isEqualTo(PromptProperties.RepositoryMode.COMPOSITE);
+            assertThat(properties.getRepository().getPrimary()).isEqualTo(PromptProperties.RepositoryMode.DATABASE_PRIMARY);
             assertThat(properties.getRepository().getFallback()).isEqualTo(PromptProperties.RepositoryMode.IN_MEMORY);
             assertThat(properties.getCache().isEnabled()).isTrue();
             assertThat(properties.getSnapshot().isEnabled()).isTrue();
@@ -28,7 +28,6 @@ class PromptPropertiesTest {
             assertThat(properties.getBootstrap().isEnabled()).isTrue();
             assertThat(properties.getBootstrap().isSeedOnEmpty()).isTrue();
             assertThat(properties.getBootstrap().isStrict()).isFalse();
-            assertThat(properties.getChatMain().getSource()).isEqualTo(PromptProperties.ChatMainSource.IN_MEMORY);
             assertThat(properties.getChatMain().getRuntimeConstraints().isEnabled()).isFalse();
             assertThat(properties.getChatMain().getDatabaseInstructions().isEnabled()).isFalse();
             assertThat(properties.getChatMain().getScaffoldPolicy().isEnabled()).isFalse();
@@ -47,7 +46,6 @@ class PromptPropertiesTest {
                         "bolt.prompt.resolution.allow-draft=true",
                         "bolt.prompt.bootstrap.seed-on-empty=false",
                         "bolt.prompt.bootstrap.strict=true",
-                        "bolt.prompt.chat-main.source=composite",
                         "bolt.prompt.chat-main.runtime-constraints.enabled=true",
                         "bolt.prompt.chat-main.database-instructions.enabled=true",
                         "bolt.prompt.chat-main.scaffold-policy.enabled=true")
@@ -62,21 +60,9 @@ class PromptPropertiesTest {
                     assertThat(properties.getResolution().isAllowDraft()).isTrue();
                     assertThat(properties.getBootstrap().isSeedOnEmpty()).isFalse();
                     assertThat(properties.getBootstrap().isStrict()).isTrue();
-                    assertThat(properties.getChatMain().getSource()).isEqualTo(PromptProperties.ChatMainSource.COMPOSITE);
                     assertThat(properties.getChatMain().getRuntimeConstraints().isEnabled()).isTrue();
                     assertThat(properties.getChatMain().getDatabaseInstructions().isEnabled()).isTrue();
                     assertThat(properties.getChatMain().getScaffoldPolicy().isEnabled()).isTrue();
-                });
-    }
-
-    @Test
-    void shouldBindDatabasePrimaryChatMainSource() {
-        contextRunner
-                .withPropertyValues("bolt.prompt.chat-main.source=database-primary")
-                .run(context -> {
-                    PromptProperties properties = context.getBean(PromptProperties.class);
-
-                    assertThat(properties.getChatMain().getSource()).isEqualTo(PromptProperties.ChatMainSource.DATABASE_PRIMARY);
                 });
     }
 

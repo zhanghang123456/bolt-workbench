@@ -93,9 +93,6 @@ public class EnhancePromptApplicationService {
                 true,
                 ProviderRuntimeUseCase.PROMPT_ENHANCE);
         LlmExecutionOptions options = llmCallApplicationService.resolveFinalOptions(bridge.getModelInfo(), safeCommand.getOptions(), true);
-        String systemPrompt = requireText(
-                promptTemplateApplicationService.render(PromptTemplates.ENHANCER_SYSTEM_ID, Map.of()),
-                "systemPrompt must not be empty");
         ModelSelection bridgeSelection = requireNonNull(bridge.getModelSelection(), "resolved model selection is required");
         String model = requireText(bridgeSelection.getModel(), "model is required");
         String provider = requireText(bridgeSelection.getProvider(), "provider is required");
@@ -103,6 +100,9 @@ public class EnhancePromptApplicationService {
                 "model", model,
                 "provider", provider,
                 "message", originalPrompt);
+        String systemPrompt = requireText(
+                renderEnhancerSystemPrompt(safeCommand, bridge),
+                "systemPrompt must not be empty");
         String userPrompt = renderEnhancerPrompt(safeCommand, bridge, variables);
         requireText(userPrompt, "userPrompt must not be empty");
         LlmCallApplicationService.PreparedExecution preparedExecution = LlmCallApplicationService.PreparedExecution.builder()
@@ -123,6 +123,26 @@ public class EnhancePromptApplicationService {
                 .build();
     }
 
+    /**
+     * Enhancer system prompt 也通过 registry 渲染；老构造器场景保留服务端 fallback。
+     */
+    private String renderEnhancerSystemPrompt(
+            PromptEnhancementCommand command,
+            LlmCallApplicationService.ResolvedModelBridge bridge) {
+        if (lowRiskPromptAdapter == null) {
+            return legacyEnhancerSystemPrompt();
+        }
+        return lowRiskPromptAdapter.render(
+                PromptTemplates.ENHANCER_SYSTEM_ID,
+                PromptTemplateType.SYSTEM,
+                buildPromptContext(command, bridge, "enhancer"),
+                Map.of(),
+                this::legacyEnhancerSystemPrompt).getContent();
+    }
+
+    /**
+     * Enhancer user prompt 使用 prompt-enhancer 模板，确保 DB 版本和 snapshot 可追踪。
+     */
     private String renderEnhancerPrompt(
             PromptEnhancementCommand command,
             LlmCallApplicationService.ResolvedModelBridge bridge,
@@ -130,23 +150,42 @@ public class EnhancePromptApplicationService {
         if (lowRiskPromptAdapter == null) {
             return legacyEnhancerUserPrompt(variables);
         }
-        PromptRenderContext context = PromptRenderContext.builder()
+        return lowRiskPromptAdapter.render(
+                PromptTemplates.PROMPT_ENHANCER_ID,
+                PromptTemplateType.PROMPT_ENHANCER,
+                buildPromptContext(command, bridge, "enhancer"),
+                variables,
+                () -> legacyEnhancerUserPrompt(variables)).getContent();
+    }
+
+    /**
+     * 统一构造 enhancer resolution 上下文，避免 system/user 两条链路维度不一致。
+     */
+    private PromptRenderContext buildPromptContext(
+            PromptEnhancementCommand command,
+            LlmCallApplicationService.ResolvedModelBridge bridge,
+            String chatMode) {
+        return PromptRenderContext.builder()
                 .traceId(command.getRequestContext() == null ? null : command.getRequestContext().getTraceId())
                 .runId(command.getRequestContext() == null ? null : command.getRequestContext().getRequestId())
                 .conversationId(command.getRequestContext() == null ? null : command.getRequestContext().getConversationId())
                 .provider(bridge.getModelSelection().getProvider())
                 .model(bridge.getModelSelection().getModel())
-                .chatMode("enhancer")
+                .chatMode(chatMode)
                 .environment("default")
                 .build();
-        return lowRiskPromptAdapter.render(
-                PromptTemplates.PROMPT_ENHANCER_ID,
-                PromptTemplateType.PROMPT_ENHANCER,
-                context,
-                variables,
-                () -> legacyEnhancerUserPrompt(variables)).getContent();
     }
 
+    /**
+     * 服务端 fallback system prompt 来自内置模板，不依赖前端文件。
+     */
+    private String legacyEnhancerSystemPrompt() {
+        return promptTemplateApplicationService.render(PromptTemplates.ENHANCER_SYSTEM_ID, Map.of());
+    }
+
+    /**
+     * 服务端 fallback user prompt 保留旧模板渲染行为，供 adapter 异常时使用。
+     */
     private String legacyEnhancerUserPrompt(Map<String, Object> variables) {
         return promptTemplateApplicationService.render(PromptTemplates.ENHANCER_USER_ID, variables);
     }

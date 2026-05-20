@@ -6,7 +6,7 @@ import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 /**
- * Prompt 版本化模块配置，默认保持现有内存模板路径与兼容 fallback。
+ * Prompt 版本化模块配置，默认以数据库 registry 作为正常来源，服务端内置模板只作 fallback。
  */
 @Data
 @ConfigurationProperties(prefix = "bolt.prompt")
@@ -20,7 +20,7 @@ public class PromptProperties {
 
     @Data
     public static class Repository {
-        private RepositoryMode primary = RepositoryMode.COMPOSITE;
+        private RepositoryMode primary = RepositoryMode.DATABASE_PRIMARY;
         private RepositoryMode fallback = RepositoryMode.IN_MEMORY;
     }
 
@@ -73,7 +73,6 @@ public class PromptProperties {
 
     @Data
     public static class ChatMain {
-        private ChatMainSource source = ChatMainSource.IN_MEMORY;
         private Fragment runtimeConstraints = new Fragment();
         private Fragment databaseInstructions = new Fragment();
         private Fragment scaffoldPolicy = new Fragment();
@@ -87,9 +86,4 @@ public class PromptProperties {
         private boolean enabled = false;
     }
 
-    public enum ChatMainSource {
-        IN_MEMORY,
-        COMPOSITE,
-        DATABASE_PRIMARY
-    }
 }

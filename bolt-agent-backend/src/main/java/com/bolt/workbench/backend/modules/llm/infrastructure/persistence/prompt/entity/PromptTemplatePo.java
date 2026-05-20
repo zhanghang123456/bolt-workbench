@@ -26,6 +26,10 @@ public class PromptTemplatePo {
     private String templateKey;
     @Column("template_type")
     private String templateType;
+    /**
+     * 兼容 2.1 旧表的 NOT NULL type 列；新逻辑使用 templateType。
+     */
+    private String type;
     private String name;
     private String description;
     private String status;

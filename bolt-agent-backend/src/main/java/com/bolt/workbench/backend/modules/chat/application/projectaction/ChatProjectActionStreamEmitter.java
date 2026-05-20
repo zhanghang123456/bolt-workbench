@@ -81,6 +81,13 @@ public final class ChatProjectActionStreamEmitter {
         List<ParsedBoltArtifact> artifacts;
         try {
             artifacts = parser.parse(assistantText);
+            if (artifacts.isEmpty() && containsStandaloneBoltAction(assistantText)) {
+                log.warn("Standalone boltAction detected without boltArtifact, wrapping synthetically, runId={}, traceId={}",
+                        runId, traceId);
+                artifacts = parser.parse("<boltArtifact id=\"synthetic-recovered-actions\" title=\"Recovered Project Actions\">"
+                        + assistantText
+                        + "</boltArtifact>");
+            }
         } catch (RuntimeException ex) {
             log.warn("ProjectAction parser failed, runId={}, traceId={}", runId, traceId, ex);
             return Collections.emptyList();
@@ -249,6 +256,14 @@ public final class ChatProjectActionStreamEmitter {
 
     private int nextSequence() {
         return ++sequence;
+    }
+
+    /**
+     * 识别模型输出的孤立 action 完整闭合片段，用于兼容包裹诊断。
+     */
+    private boolean containsStandaloneBoltAction(String assistantText) {
+        String normalized = assistantText.toLowerCase(java.util.Locale.ROOT);
+        return normalized.contains("<boltaction") && normalized.contains("</boltaction>");
     }
 
     public boolean isEnabled() {

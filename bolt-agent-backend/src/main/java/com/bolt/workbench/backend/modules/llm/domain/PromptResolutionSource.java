@@ -6,6 +6,6 @@ package com.bolt.workbench.backend.modules.llm.domain;
 public enum PromptResolutionSource {
     DATABASE,
     CACHE,
-    IN_MEMORY_FALLBACK,
+    SERVER_FALLBACK,
     EMERGENCY_DEFAULT
 }

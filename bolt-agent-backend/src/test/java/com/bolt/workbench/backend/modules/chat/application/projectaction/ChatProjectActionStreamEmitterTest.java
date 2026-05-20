@@ -102,6 +102,23 @@ class ChatProjectActionStreamEmitterTest {
         assertTrue(emitter.emit(text).isEmpty());
     }
 
+    /**
+     * 模型偶发输出孤立 action 时，后端应包裹为 synthetic artifact 后继续发 typed events。
+     */
+    @Test
+    void standaloneBoltActionIsWrappedAsSyntheticArtifact() {
+        ChatProjectActionStreamEmitter emitter = enabledEmitter();
+        String text = "<boltAction type=\"file\" filePath=\"a.txt\">hello</boltAction>";
+
+        List<StreamEventDto> events = emitter.emit(text);
+
+        assertEquals(5, events.size());
+        assertEquals(List.of("artifact.open", "file.open", "file.delta", "file.close", "artifact.close"),
+                projectActionEventNames(events));
+        ProjectActionEventDto artifactOpen = (ProjectActionEventDto) events.get(0);
+        assertEquals("synthetic-recovered-actions", artifactOpen.getArtifactId());
+    }
+
     @Test
     void closeOpenArtifactsEmitsCloseForUnclosedArtifactsOnly() {
         ChatProjectActionStreamEmitter emitter = enabledEmitter();

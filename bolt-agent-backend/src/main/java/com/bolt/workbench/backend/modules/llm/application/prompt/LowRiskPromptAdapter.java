@@ -24,6 +24,9 @@ public class LowRiskPromptAdapter {
     private final PromptRenderService renderService;
     private final PromptSnapshotApplicationService snapshotApplicationService;
 
+    /**
+     * 执行 resolution/render/snapshot 标准链路；异常或 emergency 时交给调用方服务端 fallback。
+     */
     public RenderedPrompt render(
             PromptTemplateId templateId,
             PromptTemplateType templateType,
@@ -55,10 +58,13 @@ public class LowRiskPromptAdapter {
             return new RenderedPrompt(renderResult.renderedContent(), resolution.source(), renderResult.renderedContentHash());
         } catch (RuntimeException exception) {
             log.warn("Low-risk prompt adapter fallback templateId={}: {}", templateId.value(), exception.getMessage());
-            return fallback(fallbackSupplier, PromptResolutionSource.IN_MEMORY_FALLBACK);
+            return fallback(fallbackSupplier, PromptResolutionSource.SERVER_FALLBACK);
         }
     }
 
+    /**
+     * 统一校验 fallback 内容，避免空模板继续进入模型调用。
+     */
     private RenderedPrompt fallback(Supplier<String> fallbackSupplier, PromptResolutionSource source) {
         if (fallbackSupplier == null) {
             throw new IllegalStateException("Prompt fallback supplier must not be null");
@@ -70,6 +76,9 @@ public class LowRiskPromptAdapter {
         return new RenderedPrompt(fallbackContent, source, null);
     }
 
+    /**
+     * 将实际变量写回 snapshot 上下文，便于排查渲染差异且仍走统一脱敏。
+     */
     private PromptRenderContext enrichContext(PromptRenderContext context, Map<String, Object> variables) {
         if (context == null) {
             return PromptRenderContext.builder().variables(variables).build();

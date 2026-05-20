@@ -10,6 +10,7 @@ import static org.mockito.Mockito.when;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
 import com.bolt.workbench.backend.modules.llm.domain.PromptBinding;
 import com.bolt.workbench.backend.modules.llm.domain.PromptBindingRepository;
+import com.bolt.workbench.backend.modules.llm.domain.PromptBindingStatus;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
@@ -39,6 +40,8 @@ class DatabasePromptTemplateBootstrapSeederTest {
         DatabasePromptTemplateBootstrapSeeder seeder = newSeeder();
         when(templateRepository.existsByTemplateKey(TEMPLATE.getId())).thenReturn(false);
         when(templateRepository.findDatabaseIdByTemplateKey(TEMPLATE.getId())).thenReturn(Optional.of(1001L));
+        when(versionRepository.findByTemplateId(PromptTemplateId.of("1001"))).thenReturn(List.of());
+        when(bindingRepository.findByTemplateId(PromptTemplateId.of("1001"))).thenReturn(List.of());
         when(versionRepository.save(any(PromptTemplateVersion.class))).thenAnswer(invocation -> {
             PromptTemplateVersion version = invocation.getArgument(0);
             version.setId("2001");
@@ -61,13 +64,51 @@ class DatabasePromptTemplateBootstrapSeederTest {
     }
 
     @Test
-    void shouldSkipExistingTemplateKeyWithoutOverwriting() {
+    void shouldRepairExistingTemplateWithoutOverwritingTemplateOrVersion() {
         DatabasePromptTemplateBootstrapSeeder seeder = newSeeder();
         when(templateRepository.existsByTemplateKey(TEMPLATE.getId())).thenReturn(true);
+        when(templateRepository.findDatabaseIdByTemplateKey(TEMPLATE.getId())).thenReturn(Optional.of(1001L));
+        when(versionRepository.findByTemplateId(PromptTemplateId.of("1001"))).thenReturn(List.of(PromptTemplateVersion.builder()
+                .id("2001")
+                .templateId(PromptTemplateId.of("1001"))
+                .versionNo(3)
+                .content("custom")
+                .status(PromptVersionStatus.PUBLISHED)
+                .build()));
+        when(bindingRepository.findByTemplateId(PromptTemplateId.of("1001"))).thenReturn(List.of());
 
-        int inserted = seeder.seed(List.of(TEMPLATE));
+        int changed = seeder.seed(List.of(TEMPLATE));
 
-        assertThat(inserted).isZero();
+        assertThat(changed).isEqualTo(1);
+        verify(templateRepository, never()).save(any(PromptTemplate.class));
+        verify(versionRepository, never()).save(any(PromptTemplateVersion.class));
+        verify(bindingRepository).save(org.mockito.ArgumentMatchers.argThat(binding ->
+                "1001".equals(binding.getTemplateId().value())
+                        && "2001".equals(binding.getVersionId())));
+    }
+
+    @Test
+    void shouldLeaveExistingEnabledBindingUntouched() {
+        DatabasePromptTemplateBootstrapSeeder seeder = newSeeder();
+        when(templateRepository.existsByTemplateKey(TEMPLATE.getId())).thenReturn(true);
+        when(templateRepository.findDatabaseIdByTemplateKey(TEMPLATE.getId())).thenReturn(Optional.of(1001L));
+        when(versionRepository.findByTemplateId(PromptTemplateId.of("1001"))).thenReturn(List.of(PromptTemplateVersion.builder()
+                .id("2001")
+                .templateId(PromptTemplateId.of("1001"))
+                .versionNo(1)
+                .content("custom")
+                .status(PromptVersionStatus.PUBLISHED)
+                .build()));
+        when(bindingRepository.findByTemplateId(PromptTemplateId.of("1001"))).thenReturn(List.of(PromptBinding.builder()
+                .id("3001")
+                .templateId(PromptTemplateId.of("1001"))
+                .versionId("2001")
+                .status(PromptBindingStatus.ENABLED)
+                .build()));
+
+        int changed = seeder.seed(List.of(TEMPLATE));
+
+        assertThat(changed).isZero();
         verify(templateRepository, never()).save(any(PromptTemplate.class));
         verify(versionRepository, never()).save(any(PromptTemplateVersion.class));
         verify(bindingRepository, never()).save(any(PromptBinding.class));

@@ -21,9 +21,10 @@ public class PromptTemplatePersistenceConverter {
     public PromptTemplate toDomain(PromptTemplatePo templatePo, PromptTemplateVersionPo versionPo) {
         String version = versionPo == null || versionPo.getVersionName() == null ? "unknown" : versionPo.getVersionName();
         String content = versionPo == null ? null : versionPo.getContent();
+        String templateType = templatePo.getTemplateType() == null ? templatePo.getType() : templatePo.getTemplateType();
         return new PromptTemplate(
                 PromptTemplateId.of(templatePo.getTemplateKey()),
-                PromptTemplateType.valueOf(templatePo.getTemplateType()),
+                PromptTemplateType.valueOf(templateType),
                 content,
                 version);
     }
@@ -33,6 +34,7 @@ public class PromptTemplatePersistenceConverter {
                 .id(id)
                 .templateKey(template.getId().value())
                 .templateType(template.getType().name())
+                .type(template.getType().name())
                 .name(template.getId().value())
                 .status("ACTIVE")
                 .metadataJson(jsonColumnMapper.toJson(null))

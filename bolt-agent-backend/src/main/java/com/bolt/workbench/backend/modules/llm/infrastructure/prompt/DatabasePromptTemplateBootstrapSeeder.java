@@ -12,8 +12,10 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateVersionReposi
 import com.bolt.workbench.backend.modules.llm.domain.PromptVersionStatus;
 import com.bolt.workbench.backend.modules.llm.infrastructure.persistence.prompt.repository.MyBatisPromptTemplateRepository;
 import java.time.OffsetDateTime;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
@@ -53,46 +55,91 @@ public class DatabasePromptTemplateBootstrapSeeder {
     }
 
     /**
-     * Seed 不覆盖已有 template_key；只为缺失模板创建默认版本与默认 binding。
+     * Seed 不覆盖已有自定义版本；会补齐缺失 template、published version 与默认 binding。
      */
     public int seed(List<PromptTemplate> templates) {
-        int inserted = 0;
+        int changed = 0;
         for (PromptTemplate template : templates) {
             PromptTemplateSeedDescriptor descriptor = PromptTemplateSeedDescriptor.from(template);
-            if (templateRepository.existsByTemplateKey(descriptor.templateId())) {
-                log.info("Prompt template seed skipped because template_key already exists: {}", descriptor.templateId().value());
-                continue;
+            if (seedOne(descriptor)) {
+                changed++;
             }
-            seedOne(descriptor);
-            inserted++;
         }
-        return inserted;
+        return changed;
     }
 
-    private void seedOne(PromptTemplateSeedDescriptor descriptor) {
-        templateRepository.save(descriptor.toTemplate());
+    /**
+     * 单模板 seed 会逐项修复 template、version、binding，避免“template 存在但不可解析”。
+     */
+    private boolean seedOne(PromptTemplateSeedDescriptor descriptor) {
+        boolean changed = false;
+        if (!templateRepository.existsByTemplateKey(descriptor.templateId())) {
+            templateRepository.save(descriptor.toTemplate());
+            changed = true;
+        }
         Long templateDbId = templateRepository.findDatabaseIdByTemplateKey(descriptor.templateId())
                 .orElseThrow(() -> new IllegalStateException("Seeded prompt template identity not found: "
                         + descriptor.templateId().value()));
-        OffsetDateTime now = OffsetDateTime.now();
         PromptTemplateId templateDbPromptId = PromptTemplateId.of(String.valueOf(templateDbId));
-        PromptTemplateVersion version = versionRepository.save(PromptTemplateVersion.builder()
+        PromptTemplateVersion version = resolvePublishedVersion(descriptor, templateDbPromptId);
+        if (version.getId() == null || version.getId().isBlank()) {
+            version = versionRepository.save(version);
+            changed = true;
+        }
+        if (bindingRepository.findByTemplateId(templateDbPromptId).stream()
+                .noneMatch(binding -> binding.getStatus() == PromptBindingStatus.ENABLED)) {
+            createDefaultBinding(templateDbPromptId, version);
+            changed = true;
+        }
+        log.info("Prompt template bootstrap checked template_key={} versionId={} changed={}",
+                descriptor.templateId().value(), version.getId(), changed);
+        return changed;
+    }
+
+    /**
+     * 优先保留已有 published 版本；只有没有可用版本时才创建内置 seed 版本。
+     */
+    private PromptTemplateVersion resolvePublishedVersion(
+            PromptTemplateSeedDescriptor descriptor,
+            PromptTemplateId templateDbPromptId) {
+        List<PromptTemplateVersion> existing = versionRepository.findByTemplateId(templateDbPromptId);
+        Optional<PromptTemplateVersion> published = existing.stream()
+                .filter(version -> version.getStatus() == PromptVersionStatus.PUBLISHED)
+                .filter(version -> version.getContent() != null && !version.getContent().isBlank())
+                .max(Comparator.comparingInt(version -> version.getVersionNo() == null ? 0 : version.getVersionNo()));
+        if (published.isPresent()) {
+            return published.get();
+        }
+        int nextVersionNo = existing.stream()
+                .map(PromptTemplateVersion::getVersionNo)
+                .filter(java.util.Objects::nonNull)
+                .max(Integer::compareTo)
+                .orElse(0) + 1;
+        OffsetDateTime now = OffsetDateTime.now();
+        return PromptTemplateVersion.builder()
                 .templateId(templateDbPromptId)
-                .versionNo(1)
-                .versionName(descriptor.versionName())
+                .versionNo(nextVersionNo)
+                .versionName(nextVersionNo == 1 ? descriptor.versionName() : "seed-v" + nextVersionNo)
                 .content(descriptor.content())
                 .rendererType(descriptor.rendererType() == null
                         ? PromptRendererType.SIMPLE_PLACEHOLDER
                         : descriptor.rendererType())
                 .variableSchema(Map.of())
-                .outputContract(Map.of())
+                .outputContract(outputContract(descriptor))
                 .contentHash(checksumCalculator.sha256(descriptor.content()))
                 .status(PromptVersionStatus.PUBLISHED)
                 .changeNote("Bootstrap seed from PromptTemplates")
                 .createdBy("system")
                 .createdAt(now)
                 .publishedAt(now)
-                .build());
+                .build();
+    }
+
+    /**
+     * 默认 binding 覆盖全量流量，后续自定义绑定可通过更高优先级替换。
+     */
+    private void createDefaultBinding(PromptTemplateId templateDbPromptId, PromptTemplateVersion version) {
+        OffsetDateTime now = OffsetDateTime.now();
         bindingRepository.save(PromptBinding.builder()
                 .templateId(templateDbPromptId)
                 .versionId(version.getId())
@@ -102,7 +149,20 @@ public class DatabasePromptTemplateBootstrapSeeder {
                 .createdAt(now)
                 .updatedAt(now)
                 .build());
-        log.info("Prompt template bootstrap seeded template_key={} versionId={}",
-                descriptor.templateId().value(), version.getId());
+    }
+
+    /**
+     * 在 chat 主模板版本中沉淀 legacy artifact 输出协议，供后续 structured output 迁移追踪。
+     */
+    private Map<String, Object> outputContract(PromptTemplateSeedDescriptor descriptor) {
+        String key = descriptor.templateId().value();
+        if (key.startsWith("chat.main")) {
+            return Map.of(
+                    "protocol", "legacy-bolt-artifact-v1",
+                    "requiresArtifactWrapper", true,
+                    "actionTags", List.of("boltArtifact", "boltAction"),
+                    "structuredEvents", "projectAction-v1-compatible");
+        }
+        return Map.of();
     }
 }
