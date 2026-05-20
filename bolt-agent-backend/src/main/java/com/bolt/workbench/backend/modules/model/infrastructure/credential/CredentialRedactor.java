@@ -33,6 +33,20 @@ public class CredentialRedactor {
             "secret",
             "credential",
             "token");
+    private static final List<String> NON_SECRET_TOKEN_METRIC_KEYS = List.of(
+            "inputtokens",
+            "outputtokens",
+            "totaltokens",
+            "estimatedtokens",
+            "estimatedinputtokens",
+            "estimatedsummarytokens",
+            "estimatedfilestokens",
+            "estimatedbuffertokens",
+            "tokenestimate",
+            "maxtokens",
+            "maxtokenallowed",
+            "maxoutputtokens",
+            "maxcompletiontokens");
 
     /**
      * 把明文 secret 压缩成固定 hint，仅保留前缀与末尾少量字符用于排查。
@@ -91,11 +105,17 @@ public class CredentialRedactor {
         return (Map<String, Object>) sanitize(value);
     }
 
+    /**
+     * 只把凭证语义的 key 视为敏感，token 统计类字段必须保留原值供持久化列解析。
+     */
     private boolean isSensitiveKey(String key) {
         if (key == null) {
             return false;
         }
         String normalized = key.toLowerCase(Locale.ROOT).replace("_", "").replace("-", "");
+        if (NON_SECRET_TOKEN_METRIC_KEYS.contains(normalized)) {
+            return false;
+        }
         return SENSITIVE_KEY_TOKENS.stream()
                 .map(token -> token.toLowerCase(Locale.ROOT).replace("_", "").replace("-", ""))
                 .anyMatch(normalized::contains);

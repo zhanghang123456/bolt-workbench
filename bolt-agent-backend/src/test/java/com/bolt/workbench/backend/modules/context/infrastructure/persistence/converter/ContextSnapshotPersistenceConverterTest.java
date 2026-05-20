@@ -57,6 +57,26 @@ class ContextSnapshotPersistenceConverterTest {
     }
 
     /**
+     * 诊断 JSON 中异常数值字符串应降级为空值，避免单个脏字段打断 snapshot 落库。
+     */
+    @Test
+    void shouldIgnoreMalformedNumericSnapshotFields() {
+        ContextSnapshotRecord record = ContextSnapshotRecord.builder()
+                .id(1L)
+                .runId(2L)
+                .snapshot(Map.of(
+                        "estimatedInputTokens", "[REDACTED]",
+                        "summaryLatencyMs", "not-a-long"))
+                .createdAt(OffsetDateTime.parse("2026-05-05T10:00:00+08:00"))
+                .build();
+
+        AgentContextSnapshotPo po = converter.toSnapshotPo(record);
+
+        assertEquals(0, po.getEstimatedInputTokens());
+        assertNull(po.getSummaryLatencyMs());
+    }
+
+    /**
      * 验证选中文件的 selected/included/truncated 等字段可完整往返。
      */
     @Test

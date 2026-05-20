@@ -276,7 +276,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 chatUsageAccumulator.accumulate(executionState.getUsage(), contextOutput.accumulatedUsage()));
         Long contextSnapshotId;
         try {
-            contextSnapshotId = tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), executionState, traceId);
+            contextSnapshotId = tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), persistenceSession, executionState, traceId);
         } catch (Exception ex) {
             persistAbnormalTerminal(command, executionState, ex);
             throw ex;
@@ -859,6 +859,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private Long tryPersistContextSnapshot(
             ChatExecutionCommand command,
             ContextPreparationResult contextPreparationResult,
+            ChatPersistenceSession persistenceSession,
             ChatExecutionState executionState,
             String traceId) {
         if (contextPreparationResult == null) {
@@ -872,7 +873,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         }
         try {
             return contextSnapshotRecorder.record(
-                    buildContextPreparationCommand(command, null, executionState),
+                    buildContextPreparationCommand(command, persistenceSession, executionState),
                     contextPreparationResult,
                     command == null ? null : command.getRequestContext(),
                     runId);

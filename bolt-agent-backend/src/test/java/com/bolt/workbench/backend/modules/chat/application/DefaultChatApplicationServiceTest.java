@@ -425,6 +425,11 @@ class DefaultChatApplicationServiceTest {
         assertEquals("3002", contextCommandCaptor.getValue().getRequestMessageId().getValue());
         assertEquals("trace-context", contextCommandCaptor.getValue().getTraceContext());
         assertEquals(0, contextCommandCaptor.getValue().getRuntimeOptions().size());
+        ArgumentCaptor<ContextPreparationCommand> snapshotCommandCaptor = ArgumentCaptor.forClass(ContextPreparationCommand.class);
+        Mockito.verify(contextSnapshotRecorder).record(snapshotCommandCaptor.capture(), any(), any(), any());
+        assertEquals(3003L, snapshotCommandCaptor.getValue().getRunId().asLong());
+        assertEquals(3001L, snapshotCommandCaptor.getValue().getConversationId().asLong());
+        assertEquals("3002", snapshotCommandCaptor.getValue().getRequestMessageId().getValue());
         var order = Mockito.inOrder(chatRunRecorder, contextSnapshotRecorder);
         order.verify(chatRunRecorder).markContextPreparing(any());
         order.verify(contextSnapshotRecorder).record(any(), any(), any(), any());

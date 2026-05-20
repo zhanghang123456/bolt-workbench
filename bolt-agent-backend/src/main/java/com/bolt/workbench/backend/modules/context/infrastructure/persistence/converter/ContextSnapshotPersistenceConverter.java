@@ -51,13 +51,13 @@ public class ContextSnapshotPersistenceConverter {
                 .contextBufferHash(asString(snapshot.get("bufferHash")))
                 .selectedFileCount(record.getSelectedFileCount())
                 .totalFileCount(record.getTotalFileCount())
-                .candidateFileCount(asInteger(snapshot.get("candidateFileCount")))
-                .includedFileCount(asInteger(snapshot.get("includedFileCount")))
+                .candidateFileCount(asIntegerOrZero(snapshot.get("candidateFileCount")))
+                .includedFileCount(asIntegerOrZero(snapshot.get("includedFileCount")))
                 .ignoredFileCount(record.getIgnoredFileCount())
                 .lockedFileCount(record.getLockedFileCount())
-                .summaryCharCount(asInteger(snapshot.get("summaryCharCount")))
-                .contextCharCount(asInteger(snapshot.get("contextCharCount")))
-                .estimatedInputTokens(asInteger(snapshot.get("estimatedInputTokens")))
+                .summaryCharCount(asIntegerOrZero(snapshot.get("summaryCharCount")))
+                .contextCharCount(asIntegerOrZero(snapshot.get("contextCharCount")))
+                .estimatedInputTokens(asIntegerOrZero(snapshot.get("estimatedInputTokens")))
                 .messagesHash(asString(snapshot.get("messagesHash")))
                 .workspaceIndexHash(asString(snapshot.get("workspaceIndexHash")))
                 .lockedFilesHash(asString(snapshot.get("lockedFilesHash")))
@@ -214,9 +214,21 @@ public class ContextSnapshotPersistenceConverter {
             return number.intValue();
         }
         if (raw instanceof String value && !value.isBlank()) {
-            return Integer.parseInt(value);
+            try {
+                return Integer.parseInt(value);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
         }
         return null;
+    }
+
+    /**
+     * NOT NULL 计数字段按 0 兜底，避免诊断字段缺失导致快照事实整行丢失。
+     */
+    private Integer asIntegerOrZero(Object raw) {
+        Integer value = asInteger(raw);
+        return value == null ? 0 : value;
     }
 
     /**
@@ -227,7 +239,11 @@ public class ContextSnapshotPersistenceConverter {
             return number.longValue();
         }
         if (raw instanceof String value && !value.isBlank()) {
-            return Long.parseLong(value);
+            try {
+                return Long.parseLong(value);
+            } catch (NumberFormatException ignored) {
+                return null;
+            }
         }
         return null;
     }
