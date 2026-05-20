@@ -29,6 +29,9 @@ class PromptPropertiesTest {
             assertThat(properties.getBootstrap().isSeedOnEmpty()).isTrue();
             assertThat(properties.getBootstrap().isStrict()).isFalse();
             assertThat(properties.getChatMain().getSource()).isEqualTo(PromptProperties.ChatMainSource.IN_MEMORY);
+            assertThat(properties.getChatMain().getRuntimeConstraints().isEnabled()).isFalse();
+            assertThat(properties.getChatMain().getDatabaseInstructions().isEnabled()).isFalse();
+            assertThat(properties.getChatMain().getScaffoldPolicy().isEnabled()).isFalse();
         });
     }
 
@@ -44,7 +47,10 @@ class PromptPropertiesTest {
                         "bolt.prompt.resolution.allow-draft=true",
                         "bolt.prompt.bootstrap.seed-on-empty=false",
                         "bolt.prompt.bootstrap.strict=true",
-                        "bolt.prompt.chat-main.source=composite")
+                        "bolt.prompt.chat-main.source=composite",
+                        "bolt.prompt.chat-main.runtime-constraints.enabled=true",
+                        "bolt.prompt.chat-main.database-instructions.enabled=true",
+                        "bolt.prompt.chat-main.scaffold-policy.enabled=true")
                 .run(context -> {
                     PromptProperties properties = context.getBean(PromptProperties.class);
 
@@ -57,6 +63,9 @@ class PromptPropertiesTest {
                     assertThat(properties.getBootstrap().isSeedOnEmpty()).isFalse();
                     assertThat(properties.getBootstrap().isStrict()).isTrue();
                     assertThat(properties.getChatMain().getSource()).isEqualTo(PromptProperties.ChatMainSource.COMPOSITE);
+                    assertThat(properties.getChatMain().getRuntimeConstraints().isEnabled()).isTrue();
+                    assertThat(properties.getChatMain().getDatabaseInstructions().isEnabled()).isTrue();
+                    assertThat(properties.getChatMain().getScaffoldPolicy().isEnabled()).isTrue();
                 });
     }
 

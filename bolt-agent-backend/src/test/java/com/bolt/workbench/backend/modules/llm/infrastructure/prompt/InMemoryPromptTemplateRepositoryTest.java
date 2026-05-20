@@ -68,7 +68,9 @@ class InMemoryPromptTemplateRepositoryTest {
 
         assertEquals("chat.main.system", template.getId().value());
         assertEquals(PromptTemplateType.CHAT_SYSTEM, template.getType());
-        assertTrue(template.getContent().contains("system"));
+        assertTrue(template.getContent().contains("{{system}}"));
+        assertTrue(template.getContent().contains("CRITICAL: For any request that creates or modifies project files"));
+        assertTrue(template.getContent().contains("Do not output standalone <boltAction> elements outside <boltArtifact>"));
         assertEquals(PromptTemplates.IN_MEMORY_TEMPLATE_VERSION, template.getVersion());
     }
 }

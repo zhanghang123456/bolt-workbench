@@ -45,8 +45,9 @@ public class ChatMainPromptAdapter {
             Long contextSnapshotId) {
         String basePrompt = renderBasePrompt(
                 command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId);
+        String withCompositeFragments = maybeAppendCompositeFragments(basePrompt);
         String chatMode = resolveChatMode(command);
-        String withV1 = maybeAppendProjectActionV1Fragment(basePrompt, chatMode);
+        String withV1 = maybeAppendProjectActionV1Fragment(withCompositeFragments, chatMode);
         return maybeAppendProjectActionRepairFragment(withV1, chatMode, contextBuffer);
     }
 
@@ -64,12 +65,12 @@ public class ChatMainPromptAdapter {
         }
         try {
             Map<String, Object> variables = new LinkedHashMap<>();
-            variables.put("system", legacySystemPrompt);
-            variables.put("contextBuffer", contextBuffer);
-            variables.put("provider", command == null ? null : command.getProviderName());
-            variables.put("model", command == null || command.getModelSelection() == null
+            variables.put("system", nullToEmpty(legacySystemPrompt));
+            variables.put("contextBuffer", nullToEmpty(contextBuffer));
+            variables.put("provider", nullToEmpty(command == null ? null : command.getProviderName()));
+            variables.put("model", nullToEmpty(command == null || command.getModelSelection() == null
                     ? null
-                    : command.getModelSelection().getModel());
+                    : command.getModelSelection().getModel()));
             PromptRenderContext context = PromptRenderContext.builder()
                     .traceId(resolveTraceId(command))
                     .runId(resolveRunId(command, executionState))
@@ -89,12 +90,68 @@ public class ChatMainPromptAdapter {
                             PromptTemplateType.CHAT_SYSTEM,
                             context,
                             variables,
-                            () -> legacySystemPrompt)
+                            () -> nullToEmpty(legacySystemPrompt))
                     .getContent();
         } catch (RuntimeException ex) {
             log.warn("Chat main prompt fallback to legacy system prompt: {}", ex.getMessage());
             return legacySystemPrompt;
         }
+    }
+
+    /**
+     * COMPOSITE 专属增量拼装：按 runtime/database/scaffold 顺序追加，flag 默认关闭。
+     * 任一片段读取异常时回退到 base prompt，ProjectAction 后续闸门仍按既有逻辑执行。
+     */
+    private String maybeAppendCompositeFragments(String basePrompt) {
+        if (!isCompositeSource() || promptProperties == null || promptProperties.getChatMain() == null) {
+            return basePrompt;
+        }
+        try {
+            // 首轮请求可能没有 legacy system prompt；COMPOSITE 片段仍必须能独立追加。
+            StringBuilder builder = new StringBuilder(nullToEmpty(basePrompt));
+            PromptProperties.ChatMain chatMain = promptProperties.getChatMain();
+            if (isFragmentEnabled(chatMain.getRuntimeConstraints())) {
+                builder.append(runtimeConstraintsFragment());
+            }
+            if (isFragmentEnabled(chatMain.getDatabaseInstructions())) {
+                builder.append(databaseInstructionsFragment());
+            }
+            if (isFragmentEnabled(chatMain.getScaffoldPolicy())) {
+                builder.append(scaffoldPolicyFragment());
+            }
+            return builder.toString();
+        } catch (RuntimeException ex) {
+            log.warn("Chat main composite fragments fallback to base prompt: {}", ex.getMessage());
+            return basePrompt;
+        }
+    }
+
+    /**
+     * Fragment 子开关判定：null 配置等同关闭，避免配置绑定缺失造成灰度误开。
+     */
+    private boolean isFragmentEnabled(PromptProperties.Fragment fragment) {
+        return fragment != null && fragment.isEnabled();
+    }
+
+    /**
+     * 读取 runtime constraints 后端模板片段，拆成可覆写方法便于覆盖异常回退。
+     */
+    protected String runtimeConstraintsFragment() {
+        return PromptTemplates.runtimeConstraintsFragment();
+    }
+
+    /**
+     * 读取 database instructions 后端模板片段，保持调用点不直接散落模板 id。
+     */
+    protected String databaseInstructionsFragment() {
+        return PromptTemplates.databaseInstructionsFragment();
+    }
+
+    /**
+     * 读取 scaffold policy 后端模板片段，作为首轮灰度默认验证对象。
+     */
+    protected String scaffoldPolicyFragment() {
+        return PromptTemplates.scaffoldPolicyFragment();
     }
 
     /**
@@ -104,7 +161,7 @@ public class ChatMainPromptAdapter {
         if (!isProjectActionPromptAugmentEnabled(chatMode)) {
             return basePrompt;
         }
-        return basePrompt + PromptTemplates.projectActionV1Fragment();
+        return nullToEmpty(basePrompt) + PromptTemplates.projectActionV1Fragment();
     }
 
     /**
@@ -134,7 +191,7 @@ public class ChatMainPromptAdapter {
         if (!hasRepairableLegacyArtifact(contextBuffer)) {
             return basePrompt;
         }
-        return basePrompt + PromptTemplates.projectActionRepairFragment();
+        return nullToEmpty(basePrompt) + PromptTemplates.projectActionRepairFragment();
     }
 
     /**
@@ -215,6 +272,15 @@ public class ChatMainPromptAdapter {
                 || promptProperties.getChatMain().getSource() == PromptProperties.ChatMainSource.IN_MEMORY;
     }
 
+    /**
+     * 仅 COMPOSITE 开启 T04 fragment 追加；DATABASE_PRIMARY 保留现有主 prompt 解析语义，不在本任务包开放。
+     */
+    private boolean isCompositeSource() {
+        return promptProperties != null
+                && promptProperties.getChatMain() != null
+                && promptProperties.getChatMain().getSource() == PromptProperties.ChatMainSource.COMPOSITE;
+    }
+
     private String sourceName() {
         return promptProperties == null || promptProperties.getChatMain() == null
                 || promptProperties.getChatMain().getSource() == null
@@ -252,5 +318,9 @@ public class ChatMainPromptAdapter {
                 || promptProperties.getResolution().getEnvironment() == null
                 ? DEFAULT_ENVIRONMENT
                 : promptProperties.getResolution().getEnvironment();
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
     }
 }

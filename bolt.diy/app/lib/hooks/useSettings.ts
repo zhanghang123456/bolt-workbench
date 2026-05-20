@@ -7,12 +7,14 @@ import {
   latestBranchStore,
   autoSelectStarterTemplate,
   enableContextOptimizationStore,
+  actionRunnerDenyListEnabled,
   tabConfigurationStore,
   resetTabConfiguration as resetTabConfig,
   updateProviderSettings as updateProviderSettingsStore,
   updateLatestBranch,
   updateAutoSelectTemplate,
   updateContextOptimization,
+  updateActionRunnerDenyList,
   updateEventLogs,
   updatePromptId,
 } from '~/lib/stores/settings';
@@ -58,6 +60,8 @@ export interface UseSettingsReturn {
   setAutoSelectTemplate: (enabled: boolean) => void;
   contextOptimizationEnabled: boolean;
   enableContextOptimization: (enabled: boolean) => void;
+  actionRunnerDenyListEnabled: boolean;
+  enableActionRunnerDenyList: (enabled: boolean) => void;
 
   // Tab configuration
   tabConfiguration: TabWindowConfig;
@@ -78,6 +82,7 @@ export function useSettings(): UseSettingsReturn {
   const autoSelectTemplate = useStore(autoSelectStarterTemplate);
   const [activeProviders, setActiveProviders] = useState<ProviderInfo[]>([]);
   const contextOptimizationEnabled = useStore(enableContextOptimizationStore);
+  const actionRunnerDenyList = useStore(actionRunnerDenyListEnabled);
   const tabConfiguration = useStore(tabConfigurationStore);
   const [settings, setSettings] = useState<Settings>(() => {
     const storedSettings = getLocalStorage('settings');
@@ -143,6 +148,12 @@ export function useSettings(): UseSettingsReturn {
     logStore.logSystem(`Context optimization ${enabled ? 'enabled' : 'disabled'}`);
   }, []);
 
+  // 暴露 ActionRunner 黑名单开关给设置层，便于异常误伤时保留可回退入口。
+  const enableActionRunnerDenyList = useCallback((enabled: boolean) => {
+    updateActionRunnerDenyList(enabled);
+    logStore.logSystem(`ActionRunner shell deny-list ${enabled ? 'enabled' : 'disabled'}`);
+  }, []);
+
   const setTheme = useCallback(
     (theme: Settings['theme']) => {
       saveSettings({ theme });
@@ -197,6 +208,8 @@ export function useSettings(): UseSettingsReturn {
     setAutoSelectTemplate,
     contextOptimizationEnabled,
     enableContextOptimization,
+    actionRunnerDenyListEnabled: actionRunnerDenyList,
+    enableActionRunnerDenyList,
     setTheme,
     setLanguage,
     setNotifications,

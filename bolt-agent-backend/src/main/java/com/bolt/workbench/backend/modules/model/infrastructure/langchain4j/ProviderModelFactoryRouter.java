@@ -10,6 +10,7 @@ import dev.langchain4j.model.anthropic.AnthropicChatModel;
 import dev.langchain4j.model.anthropic.AnthropicStreamingChatModel;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.googleai.GeminiThinkingConfig;
 import dev.langchain4j.model.googleai.GoogleAiGeminiChatModel;
 import dev.langchain4j.model.googleai.GoogleAiGeminiStreamingChatModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
@@ -24,6 +25,11 @@ import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
 
 @Component
 public class ProviderModelFactoryRouter {
+
+    private static final String GEMINI_25_FLASH_PREFIX = "gemini-2.5-flash";
+    private static final GeminiThinkingConfig GEMINI_FLASH_THINKING_DISABLED = GeminiThinkingConfig.builder()
+            .thinkingBudget(0)
+            .build();
 
     private final LocalRuntimeUrlResolver localRuntimeUrlResolver;
 
@@ -134,6 +140,7 @@ public class ProviderModelFactoryRouter {
         GoogleAiGeminiChatModel.GoogleAiGeminiChatModelBuilder builder = GoogleAiGeminiChatModel.builder()
                 .modelName(runtimeProfile.getModel())
                 .apiKey(requireApiKey(runtimeProfile));
+        configureGoogleFlashThinking(builder, runtimeProfile.getModel());
         String baseUrl = normalizeBaseUrl(resolveBaseUrl(runtimeProfile));
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
@@ -149,11 +156,37 @@ public class ProviderModelFactoryRouter {
                 .builder()
                 .modelName(runtimeProfile.getModel())
                 .apiKey(requireApiKey(runtimeProfile));
+        configureGoogleFlashThinking(builder, runtimeProfile.getModel());
         String baseUrl = normalizeBaseUrl(resolveBaseUrl(runtimeProfile));
         if (baseUrl != null) {
             builder.baseUrl(baseUrl);
         }
         return builder.build();
+    }
+
+    /**
+     * Gemini 2.5 Flash 默认启用 thinking；后端非推理调用显式关闭，避免额外思考预算影响 llmcall。
+     */
+    private void configureGoogleFlashThinking(GoogleAiGeminiChatModel.GoogleAiGeminiChatModelBuilder builder, String model) {
+        if (isGemini25Flash(model)) {
+            builder.thinkingConfig(GEMINI_FLASH_THINKING_DISABLED);
+        }
+    }
+
+    /**
+     * 流式 Chat 与同步调用保持相同 thinking 配置，避免 /api/chat 与 /api/llmcall 行为分叉。
+     */
+    private void configureGoogleFlashThinking(GoogleAiGeminiStreamingChatModel.GoogleAiGeminiStreamingChatModelBuilder builder, String model) {
+        if (isGemini25Flash(model)) {
+            builder.thinkingConfig(GEMINI_FLASH_THINKING_DISABLED);
+        }
+    }
+
+    /**
+     * 只匹配 Flash 家族，避免对不能关闭 thinking 的 Gemini 2.5 Pro 写入无效配置。
+     */
+    private boolean isGemini25Flash(String model) {
+        return model != null && model.toLowerCase().startsWith(GEMINI_25_FLASH_PREFIX);
     }
 
     /**

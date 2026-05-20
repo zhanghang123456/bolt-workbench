@@ -19,6 +19,7 @@ import com.bolt.workbench.backend.modules.model.infrastructure.credential.Creden
 import com.bolt.workbench.backend.modules.model.infrastructure.health.DefaultProviderFailureClassifier;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -79,6 +80,33 @@ class FailSafeProviderInvocationRecorderTest {
         FailSafeProviderInvocationRecorder failingRecorder = recorder(new ThrowingInvocationRepository(), healthRecorder);
         assertThatCode(() -> failingRecorder.recordFailure(attempt, new RuntimeException("boom")))
                 .doesNotThrowAnyException();
+    }
+
+    @Test
+    void shouldIgnoreNullMetadataValuesBeforeCopyingImmutableMaps() {
+        CapturingInvocationRepository repository = new CapturingInvocationRepository();
+        CapturingHealthRecorder healthRecorder = new CapturingHealthRecorder();
+        FailSafeProviderInvocationRecorder recorder = recorder(repository, healthRecorder);
+        Map<String, Object> nested = new LinkedHashMap<>();
+        nested.put("kept", "value");
+        nested.put("empty", null);
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("profileId", null);
+        metadata.put("nested", nested);
+        metadata.put("model", "gemini-2.5-flash");
+
+        var attempt = recorder.begin(ProviderInvocationRecordCommand.builder()
+                .useCase(ProviderRuntimeUseCase.LLM_CALL)
+                .provider("Google")
+                .model("gemini-2.5-flash")
+                .metadata(metadata)
+                .build());
+        recorder.recordSuccess(attempt, null, Map.of("id", "resp-1"));
+
+        ProviderInvocation saved = repository.saved.getFirst();
+        assertThat(attempt.getMetadata()).containsEntry("model", "gemini-2.5-flash").doesNotContainKey("profileId");
+        assertThat(saved.getMetadata()).containsEntry("id", "resp-1").doesNotContainKey("profileId");
+        assertThat(saved.getMetadata().get("nested").toString()).contains("kept=value").doesNotContain("empty");
     }
 
     private FailSafeProviderInvocationRecorder recorder(

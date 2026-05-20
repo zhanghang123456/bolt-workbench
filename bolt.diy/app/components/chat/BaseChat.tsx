@@ -239,7 +239,8 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       let providerModels: ModelInfo[] = [];
 
       try {
-        const response = await fetch(`/api/models/${encodeURIComponent(providerName)}`);
+        // API key 更新后强制刷新当前 provider 的动态模型目录，避免继续展示静态兜底列表。
+        const response = await fetch(`/api/models/${encodeURIComponent(providerName)}?forceRefresh=true`);
         const data = await response.json();
         providerModels = (data as { modelList?: ModelInfo[] }).modelList ?? [];
       } catch (error) {

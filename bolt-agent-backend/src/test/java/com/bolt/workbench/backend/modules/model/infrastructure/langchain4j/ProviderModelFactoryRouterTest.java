@@ -2,6 +2,7 @@ package com.bolt.workbench.backend.modules.model.infrastructure.langchain4j;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -21,7 +22,9 @@ import com.bolt.workbench.backend.modules.model.infrastructure.provider.LocalRun
 import dev.langchain4j.model.anthropic.AnthropicChatModel;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.googleai.GeminiThinkingConfig;
 import dev.langchain4j.model.googleai.GoogleAiGeminiChatModel;
+import dev.langchain4j.model.googleai.GoogleAiGeminiStreamingChatModel;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import java.lang.reflect.Field;
@@ -83,6 +86,24 @@ class ProviderModelFactoryRouterTest {
         assertEquals("OpenAI", exception.getDetails().get("provider"));
     }
 
+    /**
+     * Gemini 2.5 Flash 在非推理调用中关闭 thinking，且同步/流式两条链路保持一致。
+     */
+    @Test
+    void shouldDisableThinkingForGemini25FlashSyncAndStreamingModels() throws Exception {
+        ProviderModelFactoryRouter router = new ProviderModelFactoryRouter(new LocalRuntimeUrlResolver(new MockEnvironment()));
+
+        ChatModel flashModel = router.createChatModel(runtimeProfile("Google", "gemini-2.5-flash", "https://google.example.com/v1beta", "sk-google"));
+        StreamingChatModel flashStreamingModel = router.createStreamingChatModel(runtimeProfile("Google", "gemini-2.5-flash-preview-05-20", "https://google.example.com/v1beta", "sk-google"));
+        ChatModel proModel = router.createChatModel(runtimeProfile("Google", "gemini-2.5-pro", "https://google.example.com/v1beta", "sk-google"));
+
+        assertInstanceOf(GoogleAiGeminiChatModel.class, flashModel);
+        assertInstanceOf(GoogleAiGeminiStreamingChatModel.class, flashStreamingModel);
+        assertEquals(0, readThinkingConfig(flashModel).thinkingBudget());
+        assertEquals(0, readThinkingConfig(flashStreamingModel).thinkingBudget());
+        assertNull(readThinkingConfig(proModel));
+    }
+
     private ProviderRuntimeProfile runtimeProfile(String provider, String model, String baseUrl, String apiKey) {
         return ProviderRuntimeProfile.builder()
                 .provider(provider)
@@ -131,6 +152,13 @@ class ProviderModelFactoryRouterTest {
     private Map<String, String> readNestedMap(Object target, String firstField, String secondField) throws Exception {
         Object nested = readField(target, firstField);
         return (Map<String, String>) readField(nested, secondField);
+    }
+
+    /**
+     * 通过反射读取 LangChain4j 基类字段，验证 builder 传入的 Gemini thinking 配置。
+     */
+    private GeminiThinkingConfig readThinkingConfig(Object target) throws Exception {
+        return (GeminiThinkingConfig) readField(target, "thinkingConfig");
     }
 
     private Object readField(Object target, String fieldName) throws Exception {

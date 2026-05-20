@@ -34,6 +34,12 @@ The year is 2025.
     - Git not available
     - Cannot use Supabase CLI
     - Available commands: cat, chmod, cp, echo, hostname, kill, ln, ls, mkdir, mv, ps, pwd, rm, rmdir, xxd, alias, cd, clear, curl, env, false, getconf, head, sort, tail, touch, true, uptime, which, code, jq, loadenv, node, python, python3, wasm, xdg-open, command, exit, export, source
+
+  IMPORTANT: NEVER use \`npx create-react-app\`, \`npm create react-app\`, or any Create React App (CRA) scaffold. CRA was deprecated by the React team on 2025-02-14 and CANNOT run in WebContainer because it relies on native binaries.
+
+  IMPORTANT: When the user asks for a React project (and does not explicitly request Next.js or Remix), use \`npm create vite@latest <name> -- --template react-ts\` (or the matching Vite template) by default. Do not propose Webpack-based CLIs.
+
+  IMPORTANT: Avoid npm packages whose install step compiles native code (e.g. node-gyp, sharp without WASM, sqlite3 native bindings, bcrypt). Prefer pure-JS or WASM-shipped alternatives because WebContainer cannot run native binaries.
 </system_constraints>
 
 <technology_preferences>

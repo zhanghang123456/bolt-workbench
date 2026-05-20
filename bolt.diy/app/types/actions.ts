@@ -35,10 +35,12 @@ export type BoltAction = FileAction | ShellAction | StartAction | BuildAction | 
 export type BoltActionData = BoltAction | BaseAction;
 
 export interface ActionAlert {
-  type: string;
+  type: 'error' | 'shell-denied' | (string & {});
   title: string;
   description: string;
   content: string;
+  command?: string;
+  ruleId?: string;
   source?: 'terminal' | 'preview'; // Add source to differentiate between terminal and preview errors
 }
 

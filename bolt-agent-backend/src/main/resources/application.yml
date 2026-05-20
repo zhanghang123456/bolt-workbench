@@ -31,6 +31,15 @@ bolt:
         - request
         - cookie
         - config
+  prompt:
+    chat-main:
+      source: COMPOSITE
+      runtime-constraints:
+        enabled: true
+      database-instructions:
+        enabled: false
+      scaffold-policy:
+        enabled: false
   chat:
     fake-stream:
       # 阶段 2 切换期：先开 fake 流验证 前端→Remix proxy→Java→SSE→useChat 管道

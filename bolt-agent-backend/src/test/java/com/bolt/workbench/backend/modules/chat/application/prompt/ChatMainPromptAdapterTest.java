@@ -104,6 +104,39 @@ class ChatMainPromptAdapterTest {
                 .containsEntry("model", "gpt-4o");
     }
 
+    /**
+     * 首轮 build 请求可能没有 legacy system/contextBuffer；进入版本化链路时必须传空串，
+     * 让后端默认 chat.main.system 能正常渲染，而不是因必填变量 null 回退。
+     */
+    @Test
+    void shouldUseEmptyVariablesWhenLegacySystemAndContextAreMissing() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.COMPOSITE);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered", PromptResolutionSource.IN_MEMORY_FALLBACK, null));
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(987L), null, null, null);
+
+        assertThat(rendered).isEqualTo("rendered");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> variablesCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(lowRiskPromptAdapter).render(
+                eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                eq(PromptTemplateType.CHAT_SYSTEM),
+                any(PromptRenderContext.class),
+                variablesCaptor.capture(),
+                any());
+        assertThat(variablesCaptor.getValue())
+                .containsEntry("system", "")
+                .containsEntry("contextBuffer", "")
+                .containsEntry("provider", "openai")
+                .containsEntry("model", "gpt-4o");
+    }
+
     @Test
     void shouldFallbackToRequestIdWhenRunIdIsUnavailable() {
         promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.DATABASE_PRIMARY);
@@ -169,6 +202,140 @@ class ChatMainPromptAdapterTest {
         String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
 
         assertThat(rendered).isEqualTo("legacy");
+    }
+
+    /**
+     * IN_MEMORY 即使误开 fragment 子 flag，也必须保持 legacy 字节级输出，不进入后端片段追加。
+     */
+    @Test
+    void shouldNotAppendCompositeFragmentsWhenSourceIsInMemory() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.IN_MEMORY);
+        promptProperties.getChatMain().getScaffoldPolicy().setEnabled(true);
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).isEqualTo("legacy");
+        verifyNoInteractions(lowRiskPromptAdapter);
+    }
+
+    /**
+     * COMPOSITE + 单 scaffold flag 时追加最小脚手架片段，作为首轮灰度入口。
+     */
+    @Test
+    void shouldAppendScaffoldPolicyWhenSourceCompositeAndFlagEnabled() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.COMPOSITE);
+        promptProperties.getChatMain().getScaffoldPolicy().setEnabled(true);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered", PromptResolutionSource.DATABASE, "hash"));
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).startsWith("rendered");
+        assertThat(rendered).contains("NEVER use `npx create-react-app`");
+        assertThat(rendered).doesNotContain("<system_constraints>");
+        assertThat(rendered).doesNotContain("<database_instructions>");
+    }
+
+    /**
+     * 三个 COMPOSITE fragment 全开时，顺序必须固定为 runtime -> database -> scaffold。
+     */
+    @Test
+    void shouldAppendCompositeFragmentsInConfiguredOrder() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.COMPOSITE);
+        promptProperties.getChatMain().getRuntimeConstraints().setEnabled(true);
+        promptProperties.getChatMain().getDatabaseInstructions().setEnabled(true);
+        promptProperties.getChatMain().getScaffoldPolicy().setEnabled(true);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered", PromptResolutionSource.DATABASE, "hash"));
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered.indexOf("<system_constraints>"))
+                .isLessThan(rendered.indexOf("<database_instructions>"));
+        assertThat(rendered.indexOf("<database_instructions>"))
+                .isLessThan(rendered.lastIndexOf("NEVER use `npx create-react-app`"));
+    }
+
+    /**
+     * DATABASE_PRIMARY 不开放 T04 fragment 灰度；即使 flag 为 true，也只保留现有主 prompt 渲染结果。
+     */
+    @Test
+    void shouldNotAppendCompositeFragmentsWhenSourceIsDatabasePrimary() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.DATABASE_PRIMARY);
+        promptProperties.getChatMain().getScaffoldPolicy().setEnabled(true);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered", PromptResolutionSource.DATABASE, "hash"));
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).isEqualTo("rendered");
+    }
+
+    /**
+     * Fragment 读取异常只回退到 base prompt，不向外抛出，确保 Chat stream 不被灰度片段打断。
+     */
+    @Test
+    void shouldFallbackToBasePromptWhenCompositeFragmentThrows() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.COMPOSITE);
+        promptProperties.getChatMain().getRuntimeConstraints().setEnabled(true);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered", PromptResolutionSource.DATABASE, "hash"));
+        ChatMainPromptAdapter throwingAdapter = new ChatMainPromptAdapter(
+                promptProperties,
+                lowRiskPromptAdapter,
+                featureFlagService,
+                legacyBoltArtifactParser,
+                projectActionValidator) {
+            @Override
+            protected String runtimeConstraintsFragment() {
+                throw new IllegalStateException("fragment down");
+            }
+        };
+
+        String rendered = throwingAdapter.renderSystemPrompt(command(), executionState(123L), "legacy", "buffer", 456L);
+
+        assertThat(rendered).isEqualTo("rendered");
+    }
+
+    /**
+     * basePrompt 为空时，COMPOSITE fragment 仍要独立追加；这是首轮无 legacy system 的关键回归。
+     */
+    @Test
+    void shouldAppendRuntimeConstraintsWhenRenderedBasePromptIsNull() {
+        promptProperties.getChatMain().setSource(PromptProperties.ChatMainSource.COMPOSITE);
+        promptProperties.getChatMain().getRuntimeConstraints().setEnabled(true);
+        when(lowRiskPromptAdapter.render(
+                        eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID),
+                        eq(PromptTemplateType.CHAT_SYSTEM),
+                        any(PromptRenderContext.class),
+                        anyMap(),
+                        any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt(null, PromptResolutionSource.IN_MEMORY_FALLBACK, null));
+
+        String rendered = adapter.renderSystemPrompt(command(), executionState(123L), null, null, 456L);
+
+        assertThat(rendered).startsWith("\n\n<system_constraints>");
+        assertThat(rendered).contains("CRITICAL: You MUST always follow the <boltArtifact> format.");
     }
 
     /**

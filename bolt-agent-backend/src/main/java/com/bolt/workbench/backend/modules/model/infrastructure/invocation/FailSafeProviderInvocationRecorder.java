@@ -169,7 +169,10 @@ public class FailSafeProviderInvocationRecorder implements ProviderInvocationRec
             if (key == null || isSensitiveKey(key)) {
                 return;
             }
-            safe.put(key, safeValue(value));
+            Object safeValue = safeValue(value);
+            if (safeValue != null) {
+                safe.put(key, safeValue);
+            }
         });
         return Map.copyOf(safe);
     }
@@ -184,9 +187,13 @@ public class FailSafeProviderInvocationRecorder implements ProviderInvocationRec
         if (value instanceof Map<?, ?> map) {
             Map<String, Object> nested = new LinkedHashMap<>();
             map.forEach((key, nestedValue) -> {
+                if (key == null) {
+                    return;
+                }
                 String stringKey = String.valueOf(key);
-                if (!isSensitiveKey(stringKey)) {
-                    nested.put(stringKey, safeValue(nestedValue));
+                Object safeNestedValue = safeValue(nestedValue);
+                if (!isSensitiveKey(stringKey) && safeNestedValue != null) {
+                    nested.put(stringKey, safeNestedValue);
                 }
             });
             return Map.copyOf(nested);

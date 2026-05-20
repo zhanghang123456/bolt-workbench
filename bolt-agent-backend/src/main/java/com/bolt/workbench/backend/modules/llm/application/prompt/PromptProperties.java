@@ -74,6 +74,17 @@ public class PromptProperties {
     @Data
     public static class ChatMain {
         private ChatMainSource source = ChatMainSource.IN_MEMORY;
+        private Fragment runtimeConstraints = new Fragment();
+        private Fragment databaseInstructions = new Fragment();
+        private Fragment scaffoldPolicy = new Fragment();
+    }
+
+    @Data
+    public static class Fragment {
+        /**
+         * Chat main fragment 灰度开关，默认关闭以保持 legacy system prompt 字节不变。
+         */
+        private boolean enabled = false;
     }
 
     public enum ChatMainSource {

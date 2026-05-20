@@ -6,6 +6,8 @@ import { createScopedLogger } from '~/utils/logger';
 import { unreachable } from '~/utils/unreachable';
 import type { ActionCallbackData } from './message-parser';
 import type { BoltShell } from '~/utils/shell';
+import { actionRunnerDenyListEnabled } from '~/lib/stores/settings';
+import { validateShellCommand as validateShellDenyCommand } from './shell-deny-list';
 
 const logger = createScopedLogger('ActionRunner');
 
@@ -156,7 +158,12 @@ export class ActionRunner {
     try {
       switch (action.type) {
         case 'shell': {
-          await this.#runShellAction(action);
+          const shellResult = await this.#runShellAction(actionId, action);
+
+          if (shellResult === 'denied') {
+            return;
+          }
+
           break;
         }
         case 'file': {
@@ -247,9 +254,28 @@ export class ActionRunner {
     }
   }
 
-  async #runShellAction(action: ActionState) {
+  async #runShellAction(actionId: string, action: ActionState): Promise<'executed' | 'denied'> {
     if (action.type !== 'shell') {
       unreachable('Expected shell action');
+    }
+
+    // 在进入 WebContainer shell 前做确定性拦截，避免危险命令触达真实执行层。
+    if (actionRunnerDenyListEnabled.get()) {
+      const denied = validateShellDenyCommand(action.content);
+
+      if (denied) {
+        this.#updateAction(actionId, { status: 'failed', error: denied.reason });
+        this.onAlert?.({
+          type: 'shell-denied',
+          title: 'Command blocked',
+          description: denied.reason,
+          content: action.content,
+          command: action.content,
+          ruleId: denied.id,
+        });
+
+        return 'denied';
+      }
     }
 
     const shell = this.#shellTerminal();
@@ -277,6 +303,8 @@ export class ActionRunner {
       const enhancedError = this.#createEnhancedShellError(action.content, resp?.exitCode, resp?.output);
       throw new ActionCommandError(enhancedError.title, enhancedError.details);
     }
+
+    return 'executed';
   }
 
   async #runStartAction(action: ActionState) {

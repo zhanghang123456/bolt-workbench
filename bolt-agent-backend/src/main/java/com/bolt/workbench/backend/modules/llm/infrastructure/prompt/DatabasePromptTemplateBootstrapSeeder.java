@@ -81,7 +81,9 @@ public class DatabasePromptTemplateBootstrapSeeder {
                 .versionNo(1)
                 .versionName(descriptor.versionName())
                 .content(descriptor.content())
-                .rendererType(PromptRendererType.SIMPLE_PLACEHOLDER)
+                .rendererType(descriptor.rendererType() == null
+                        ? PromptRendererType.SIMPLE_PLACEHOLDER
+                        : descriptor.rendererType())
                 .variableSchema(Map.of())
                 .outputContract(Map.of())
                 .contentHash(checksumCalculator.sha256(descriptor.content()))

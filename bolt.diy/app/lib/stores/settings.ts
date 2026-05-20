@@ -258,6 +258,7 @@ const SETTINGS_KEYS = {
   EVENT_LOGS: 'isEventLogsEnabled',
   PROMPT_ID: 'promptId',
   DEVELOPER_MODE: 'isDeveloperMode',
+  ACTION_RUNNER_DENY_LIST: 'bolt.frontend.action-runner.deny-list.enabled',
 } as const;
 
 // Initialize settings from localStorage or defaults
@@ -285,6 +286,7 @@ const getInitialSettings = () => {
     autoSelectTemplate: getStoredBoolean(SETTINGS_KEYS.AUTO_SELECT_TEMPLATE, true),
     contextOptimization: getStoredBoolean(SETTINGS_KEYS.CONTEXT_OPTIMIZATION, true),
     eventLogs: getStoredBoolean(SETTINGS_KEYS.EVENT_LOGS, true),
+    actionRunnerDenyList: getStoredBoolean(SETTINGS_KEYS.ACTION_RUNNER_DENY_LIST, true),
     promptId: isBrowser ? localStorage.getItem(SETTINGS_KEYS.PROMPT_ID) || 'default' : 'default',
     developerMode: getStoredBoolean(SETTINGS_KEYS.DEVELOPER_MODE, false),
   };
@@ -297,6 +299,7 @@ export const latestBranchStore = atom<boolean>(initialSettings.latestBranch);
 export const autoSelectStarterTemplate = atom<boolean>(initialSettings.autoSelectTemplate);
 export const enableContextOptimizationStore = atom<boolean>(initialSettings.contextOptimization);
 export const isEventLogsEnabled = atom<boolean>(initialSettings.eventLogs);
+export const actionRunnerDenyListEnabled = atom<boolean>(initialSettings.actionRunnerDenyList);
 export const promptStore = atom<string>(initialSettings.promptId);
 
 // Helper functions to update settings with persistence
@@ -318,6 +321,12 @@ export const updateContextOptimization = (enabled: boolean) => {
 export const updateEventLogs = (enabled: boolean) => {
   isEventLogsEnabled.set(enabled);
   localStorage.setItem(SETTINGS_KEYS.EVENT_LOGS, JSON.stringify(enabled));
+};
+
+// 更新 ActionRunner 命令黑名单开关；默认开启，必要时可回退到旧执行行为。
+export const updateActionRunnerDenyList = (enabled: boolean) => {
+  actionRunnerDenyListEnabled.set(enabled);
+  localStorage.setItem(SETTINGS_KEYS.ACTION_RUNNER_DENY_LIST, JSON.stringify(enabled));
 };
 
 export const updatePromptId = (id: string) => {
