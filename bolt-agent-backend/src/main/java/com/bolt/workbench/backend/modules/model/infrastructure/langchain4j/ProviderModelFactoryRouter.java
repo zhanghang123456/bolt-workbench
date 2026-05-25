@@ -47,6 +47,7 @@ public class ProviderModelFactoryRouter {
             case "OpenAI" -> buildOpenAiChat(runtimeProfile);
             case "Anthropic" -> buildAnthropicChat(runtimeProfile);
             case "Google" -> buildGoogleChat(runtimeProfile);
+            case "Deepseek" -> buildDeepseekChat(runtimeProfile);
             case "OpenRouter" -> buildOpenRouterChat(runtimeProfile);
             case "Ollama" -> buildOllamaChat(runtimeProfile);
             case "LMStudio" -> buildLmStudioChat(runtimeProfile);
@@ -65,6 +66,7 @@ public class ProviderModelFactoryRouter {
             case "OpenAI" -> buildOpenAiStreaming(runtimeProfile);
             case "Anthropic" -> buildAnthropicStreaming(runtimeProfile);
             case "Google" -> buildGoogleStreaming(runtimeProfile);
+            case "Deepseek" -> buildDeepseekStreaming(runtimeProfile);
             case "OpenRouter" -> buildOpenRouterStreaming(runtimeProfile);
             case "Ollama" -> buildOllamaStreaming(runtimeProfile);
             case "LMStudio" -> buildLmStudioStreaming(runtimeProfile);
@@ -187,6 +189,28 @@ public class ProviderModelFactoryRouter {
      */
     private boolean isGemini25Flash(String model) {
         return model != null && model.toLowerCase().startsWith(GEMINI_25_FLASH_PREFIX);
+    }
+
+    /**
+     * DeepSeek 走 OpenAI-compatible 协议，默认使用官方根 baseUrl 而不是 OpenAI 的 `/v1` 路径。
+     */
+    private OpenAiChatModel buildDeepseekChat(ProviderRuntimeProfile runtimeProfile) {
+        return OpenAiChatModel.builder()
+                .modelName(runtimeProfile.getModel())
+                .baseUrl(resolveRequiredBaseUrl(runtimeProfile, "https://api.deepseek.com", false))
+                .apiKey(requireApiKey(runtimeProfile))
+                .build();
+    }
+
+    /**
+     * DeepSeek 流式模型与同步模型复用相同 endpoint 与 credential，保持 runtime profile 行为一致。
+     */
+    private OpenAiStreamingChatModel buildDeepseekStreaming(ProviderRuntimeProfile runtimeProfile) {
+        return OpenAiStreamingChatModel.builder()
+                .modelName(runtimeProfile.getModel())
+                .baseUrl(resolveRequiredBaseUrl(runtimeProfile, "https://api.deepseek.com", false))
+                .apiKey(requireApiKey(runtimeProfile))
+                .build();
     }
 
     /**

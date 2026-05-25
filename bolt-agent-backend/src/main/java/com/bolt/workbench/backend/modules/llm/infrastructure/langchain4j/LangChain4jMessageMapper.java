@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 将 llm 领域 prompt/options 映射为 LangChain4j 请求，隔离第三方 request 细节。
@@ -45,7 +46,9 @@ public class LangChain4jMessageMapper {
         ChatRequest.Builder builder = ChatRequest.builder()
                 .messages(toMessages(prompt));
         if (shouldUseOpenAiReasoningParameters(options, modelSelection)) {
-            builder.parameters(buildOpenAiReasoningParameters(options));
+            builder.parameters(buildOpenAiReasoningParameters(options, modelSelection));
+        } else if (shouldUseOpenAiCompatibleParameters(modelSelection)) {
+            builder.parameters(buildOpenAiCompatibleParameters(options, modelSelection));
         } else {
             if (options != null && options.getTemperature() != null) {
                 builder.temperature(options.getTemperature());
@@ -56,7 +59,7 @@ public class LangChain4jMessageMapper {
             if (options != null && options.getMaxTokens() != null) {
                 builder.maxOutputTokens(options.getMaxTokens());
             }
-            // T07：native tool calling 开启时，把 LlmExecutionOptions.toolSpecifications 透传给 ChatRequest。
+            // Native tools for non OpenAI-compatible providers stay on the generic ChatRequest parameters.
             List<ToolSpecification> toolSpecifications = options == null ? null : options.getToolSpecifications();
             if (toolSpecifications != null && !toolSpecifications.isEmpty()) {
                 builder.toolSpecifications(toolSpecifications);
@@ -111,7 +114,9 @@ public class LangChain4jMessageMapper {
                 || "OpenAILike".equals(provider);
     }
 
-    private OpenAiChatRequestParameters buildOpenAiReasoningParameters(LlmExecutionOptions options) {
+    private OpenAiChatRequestParameters buildOpenAiReasoningParameters(
+            LlmExecutionOptions options,
+            ModelSelection modelSelection) {
         OpenAiChatRequestParameters.Builder builder = OpenAiChatRequestParameters.builder()
                 .maxCompletionTokens(options.getMaxCompletionTokens());
         if (options.getTemperature() != null) {
@@ -125,7 +130,60 @@ public class LangChain4jMessageMapper {
         if (toolSpecifications != null && !toolSpecifications.isEmpty()) {
             builder.toolSpecifications(toolSpecifications);
         }
+        applyOpenRouterReasoningExclude(builder, modelSelection);
         return builder.build();
+    }
+
+
+    /**
+     * LangChain4j OpenAI-compatible adapters serialize tools from OpenAiChatRequestParameters, not the generic
+     * ChatRequest top-level field. Keep all OpenAI-compatible providers on this branch so native tools reach the
+     * actual HTTP request body as `tools`.
+     */
+    private OpenAiChatRequestParameters buildOpenAiCompatibleParameters(
+            LlmExecutionOptions options,
+            ModelSelection modelSelection) {
+        OpenAiChatRequestParameters.Builder builder = OpenAiChatRequestParameters.builder();
+        if (options != null && options.getTemperature() != null) {
+            builder.temperature(options.getTemperature());
+        }
+        if (Boolean.TRUE.equals(options == null ? null : options.getToolChoiceNone())) {
+            builder.toolChoice(ToolChoice.NONE);
+        }
+        if (options != null && options.getMaxTokens() != null) {
+            builder.maxOutputTokens(options.getMaxTokens());
+        }
+        List<ToolSpecification> toolSpecifications = options == null ? null : options.getToolSpecifications();
+        if (toolSpecifications != null && !toolSpecifications.isEmpty()) {
+            builder.toolSpecifications(toolSpecifications);
+        }
+        applyOpenRouterReasoningExclude(builder, modelSelection);
+        return builder.build();
+    }
+
+    private boolean shouldUseOpenAiCompatibleParameters(ModelSelection modelSelection) {
+        String provider = modelSelection == null ? null : modelSelection.getProvider();
+        return "OpenAI".equals(provider)
+                || "Deepseek".equals(provider)
+                || "OpenRouter".equals(provider)
+                || "LMStudio".equals(provider)
+                || "OpenAILike".equals(provider);
+    }
+
+    /**
+     * 只在 OpenRouter 请求中排除 reasoning 字段，避免影响其它 OpenAI-compatible provider。
+     */
+    private void applyOpenRouterReasoningExclude(
+            OpenAiChatRequestParameters.Builder builder,
+            ModelSelection modelSelection) {
+        if (!shouldExcludeOpenRouterReasoning(modelSelection)) {
+            return;
+        }
+        builder.customParameters(Map.of("reasoning", Map.of("exclude", true)));
+    }
+
+    private boolean shouldExcludeOpenRouterReasoning(ModelSelection modelSelection) {
+        return modelSelection != null && "OpenRouter".equals(modelSelection.getProvider());
     }
 
     private boolean hasText(String value) {

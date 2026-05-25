@@ -30,6 +30,7 @@ import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -161,7 +162,7 @@ class DefaultChatPersistenceOrchestratorTest {
                 .finishReason(new com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason("stop"))
                 .build();
         when(runRepository.findById(301L)).thenReturn(java.util.Optional.of(run));
-        when(messageRecorder.recordAssistantMessage(command, 101L, 301L, assistantMessage.getContentText()))
+        when(messageRecorder.recordAssistantMessage(eq(command), eq(101L), eq(301L), eq(assistantMessage.getContentText()), Mockito.<Map<String, Object>>any()))
                 .thenReturn(assistantMessage);
         when(usageRepository.upsertByRunId(any(ChatRunUsageRecord.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -170,7 +171,7 @@ class DefaultChatPersistenceOrchestratorTest {
         assertSame(assistantMessage, session.getAssistantMessage());
         assertEquals(401L, session.getRun().getAssistantMessageId());
         assertEquals(ChatRunStatus.COMPLETED.name(), session.getRun().getStatus());
-        verify(messageRecorder).recordAssistantMessage(command, 101L, 301L, assistantMessage.getContentText());
+        verify(messageRecorder).recordAssistantMessage(eq(command), eq(101L), eq(301L), eq(assistantMessage.getContentText()), Mockito.<Map<String, Object>>any());
         verify(runRepository).bindAssistantMessage(301L, 401L);
         ArgumentCaptor<ChatRunUsageRecord> usageCaptor = ArgumentCaptor.forClass(ChatRunUsageRecord.class);
         verify(usageRepository).upsertByRunId(usageCaptor.capture());
@@ -180,6 +181,52 @@ class DefaultChatPersistenceOrchestratorTest {
         assertEquals(8, usageCaptor.getValue().getTotalTokens());
         verify(runRepository).markCompleted(eq(301L), eq("stop"), any(OffsetDateTime.class));
         verify(conversationRepository).touch(eq(101L), any(OffsetDateTime.class));
+    }
+
+    @Test
+    void completePersistsOnlySafeNativeToolMetadata() {
+        ChatExecutionCommand command = command("101");
+        ChatRunRecord run = ChatRunRecord.builder()
+                .id(301L)
+                .conversationId(101L)
+                .status(ChatRunStatus.STREAMING.name())
+                .build();
+        ChatExecutionState executionState = ChatExecutionState.builder()
+                .runId(ChatRunId.fromLong(301L))
+                .nativeToolModeEnabled(true)
+                .nativeToolCallCount(1)
+                .nativeAcceptedActionCount(1)
+                .nativeRejectedActionCount(0)
+                .nativeToolSchemaHash("schema-hash")
+                .nativeToolSchemaVersion("project-action.v1")
+                .nativeFilePaths(List.of("src/App.tsx"))
+                .nativeContentHashes(List.of("content-hash"))
+                .build();
+        ChatMessageRecord assistantMessage = ChatMessageRecord.builder()
+                .id(401L)
+                .conversationId(101L)
+                .runId(301L)
+                .role("assistant")
+                .contentText("Generated project files via native tool calls.")
+                .build();
+        when(runRepository.findById(301L)).thenReturn(java.util.Optional.of(run));
+        when(messageRecorder.recordAssistantMessage(
+                eq(command), eq(101L), eq(301L), eq(assistantMessage.getContentText()), Mockito.<Map<String, Object>>any()))
+                .thenReturn(assistantMessage);
+
+        orchestrator.complete(command, executionState, assistantMessage.getContentText());
+
+        ArgumentCaptor<Map> metadataCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(messageRecorder).recordAssistantMessage(
+                eq(command), eq(101L), eq(301L), eq(assistantMessage.getContentText()), metadataCaptor.capture());
+        assertEquals(true, metadataCaptor.getValue().get("nativeToolMode"));
+        assertEquals(List.of("src/App.tsx"), metadataCaptor.getValue().get("filePaths"));
+        assertEquals(List.of("content-hash"), metadataCaptor.getValue().get("contentHashes"));
+        assertEquals("schema-hash", metadataCaptor.getValue().get("toolSchemaHash"));
+        org.assertj.core.api.Assertions.assertThat(metadataCaptor.getValue().toString())
+                .doesNotContain("complete file content")
+                .doesNotContain("sk-live-secret")
+                .doesNotContain("arguments_json");
     }
 
     @Test

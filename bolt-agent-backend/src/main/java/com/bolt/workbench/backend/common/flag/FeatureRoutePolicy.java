@@ -40,13 +40,6 @@ public class FeatureRoutePolicy {
     }
 
     /**
-     * 是否解析 legacy {@code <boltArtifact>} 并生成 ProjectAction 事件。
-     */
-    public boolean isProjectActionLegacyNormalizeEnabled() {
-        return featureFlagConfig.getProjectAction().getLegacyNormalize().isEnabled();
-    }
-
-    /**
      * 是否启用 ProjectAction repair / extraction。
      */
     public boolean isProjectActionRepairEnabled() {

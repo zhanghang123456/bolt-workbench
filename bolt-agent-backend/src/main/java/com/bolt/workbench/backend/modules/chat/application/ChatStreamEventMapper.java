@@ -18,7 +18,7 @@ import org.springframework.stereotype.Component;
 public class ChatStreamEventMapper {
 
     /**
-     * token 事件保持纯文本输出，确保 boltArtifact 与 boltAction 仍走 assistant token 通道。
+     * token 事件保持纯文本输出，仅承载 assistant 可见文本，不承载项目动作解析语义。
      */
     public StreamEventDto token(String traceId, String token) {
         return new TokenEventDto(traceId, Instant.now(), token);

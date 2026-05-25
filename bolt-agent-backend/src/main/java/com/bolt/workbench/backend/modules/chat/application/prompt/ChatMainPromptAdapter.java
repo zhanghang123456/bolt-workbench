@@ -1,14 +1,11 @@
 package com.bolt.workbench.backend.modules.chat.application.prompt;
 
-import com.bolt.workbench.backend.common.flag.FeatureFlagService;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionValidator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
-import com.bolt.workbench.backend.modules.chat.infrastructure.projectaction.LegacyBoltArtifactParser;
-import com.bolt.workbench.backend.modules.chat.infrastructure.projectaction.ParsedBoltAction;
-import com.bolt.workbench.backend.modules.chat.infrastructure.projectaction.ParsedBoltArtifact;
+import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptor;
+import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
 import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
 import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
@@ -16,7 +13,6 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptTemplates;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,13 +27,20 @@ import org.springframework.stereotype.Component;
 public class ChatMainPromptAdapter {
 
     private static final String DEFAULT_ENVIRONMENT = "default";
+    private static final String NATIVE_TOOL_ENFORCEMENT_FRAGMENT = """
+
+            CRITICAL BUILD MODE OVERRIDE:
+            The current request is in native project tool mode. Ignore any legacy text-protocol or XML-like instructions that may appear elsewhere in the prompt.
+            You MUST call the provided native tools (project_write_file and, when useful, project_run_command) for project creation or file changes.
+            Do NOT output project-create pseudo tags, Bolt artifact/action XML tags, markdown artifacts, or any pseudo-tool tags as normal text.
+            A build response with zero native tool calls is invalid.""";
 
     private final PromptProperties promptProperties;
     private final LowRiskPromptAdapter lowRiskPromptAdapter;
-    private final FeatureFlagService featureFlagService;
-    private final LegacyBoltArtifactParser legacyBoltArtifactParser;
-    private final ProjectActionValidator projectActionValidator;
 
+    /**
+     * 渲染 Chat 主系统 Prompt；build 模式固定使用 native tool profile，文本项目动作 repair fragment 不再参与。
+     */
     public String renderSystemPrompt(
             ChatExecutionCommand command,
             ChatExecutionState executionState,
@@ -46,17 +49,13 @@ public class ChatMainPromptAdapter {
             Long contextSnapshotId) {
         String basePrompt = renderBasePrompt(
                 command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId);
-        String withCompositeFragments = maybeAppendConfiguredFragments(
+        String rendered = maybeAppendConfiguredFragments(
                 basePrompt, command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId);
-        String chatMode = resolveChatMode(command);
-        String withV1 = maybeAppendProjectActionV1Fragment(
-                withCompositeFragments, chatMode, command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId);
-        return maybeAppendProjectActionRepairFragment(
-                withV1, chatMode, command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId);
+        return appendNativeToolEnforcementIfNeeded(rendered, command);
     }
 
     /**
-     * 渲染 Chat 主 prompt 基线。promptId 现在表示后端 chat prompt profile/template，而不是前端本地 prompt。
+     * 渲染 Chat 主 prompt 基线。build/native 模式强制使用服务端内置 native prompt，避免数据库中旧发布版本继续注入文本协议。
      */
     private String renderBasePrompt(
             ChatExecutionCommand command,
@@ -64,7 +63,10 @@ public class ChatMainPromptAdapter {
             String legacySystemPrompt,
             String contextBuffer,
             Long contextSnapshotId) {
-        PromptTemplateId templateId = PromptTemplates.resolveChatMainTemplateId(command == null ? null : command.getPromptId());
+        PromptTemplateId templateId = resolveTemplateId(command);
+        if (isBuildMode(command)) {
+            return PromptTemplates.fallbackContent(templateId);
+        }
         return renderPrompt(
                 templateId,
                 PromptTemplateType.CHAT_SYSTEM,
@@ -117,145 +119,6 @@ public class ChatMainPromptAdapter {
     }
 
     /**
-     * 三闸门：双 flag 全开且 chatMode=build 时追加 ProjectAction v1 增量段，其余情况保持 base prompt 字节一致。
-     */
-    private String maybeAppendProjectActionV1Fragment(
-            String basePrompt,
-            String chatMode,
-            ChatExecutionCommand command,
-            ChatExecutionState executionState,
-            String legacySystemPrompt,
-            String contextBuffer,
-            Long contextSnapshotId) {
-        if (!isProjectActionPromptAugmentEnabled(chatMode)) {
-            return basePrompt;
-        }
-        Map<String, Object> variables = buildVariables(command, legacySystemPrompt, contextBuffer);
-        return nullToEmpty(basePrompt) + renderFragment(
-                PromptTemplates.PROJECT_ACTION_V1_FRAGMENT_ID,
-                command,
-                executionState,
-                contextSnapshotId,
-                variables,
-                PromptTemplates::projectActionV1Fragment);
-    }
-
-    /**
-     * 灰度闸门：useProjectActionEvents + useProjectActionLegacyNormalize + chatMode=build 三者同时成立才启用。
-     */
-    private boolean isProjectActionPromptAugmentEnabled(String chatMode) {
-        if (featureFlagService == null) {
-            return false;
-        }
-        if (!featureFlagService.useProjectActionEvents()) {
-            return false;
-        }
-        if (!featureFlagService.useProjectActionLegacyNormalize()) {
-            return false;
-        }
-        return ChatMode.DEFAULT_VALUE.equalsIgnoreCase(chatMode);
-    }
-
-    /**
-     * Repair 增量段：repair flag 单独控制；仅在 build 模式且上下文存在结构未通过校验的 legacy artifact 时追加。
-     * 与 ProjectAction v1 增量段是主从关系但 flag 互相独立，避免强行耦合 events / legacy-normalize 两把主闸门。
-     */
-    private String maybeAppendProjectActionRepairFragment(
-            String basePrompt,
-            String chatMode,
-            ChatExecutionCommand command,
-            ChatExecutionState executionState,
-            String legacySystemPrompt,
-            String contextBuffer,
-            Long contextSnapshotId) {
-        if (!isProjectActionRepairFragmentEnabled(chatMode)) {
-            return basePrompt;
-        }
-        if (!hasRepairableLegacyArtifact(contextBuffer)) {
-            return basePrompt;
-        }
-        Map<String, Object> variables = buildVariables(command, legacySystemPrompt, contextBuffer);
-        return nullToEmpty(basePrompt) + renderFragment(
-                PromptTemplates.PROJECT_ACTION_REPAIR_FRAGMENT_ID,
-                command,
-                executionState,
-                contextSnapshotId,
-                variables,
-                PromptTemplates::projectActionRepairFragment);
-    }
-
-    /**
-     * Repair 闸门：useProjectActionRepair + chatMode=build 同时成立才启用，独立于主增量双 flag。
-     */
-    private boolean isProjectActionRepairFragmentEnabled(String chatMode) {
-        if (featureFlagService == null) {
-            return false;
-        }
-        if (!featureFlagService.useProjectActionRepair()) {
-            return false;
-        }
-        return ChatMode.DEFAULT_VALUE.equalsIgnoreCase(chatMode);
-    }
-
-    /**
-     * 触发判定：解析 contextBuffer，若存在未闭合 artifact/action、空 type 或 file action 路径被 validator 拒绝，视为需修复。
-     * 解析或校验抛出运行时异常视为“无可修复信号”，安全回退到 base prompt。
-     */
-    private boolean hasRepairableLegacyArtifact(String contextBuffer) {
-        if (contextBuffer == null || contextBuffer.isEmpty()) {
-            return false;
-        }
-        if (legacyBoltArtifactParser == null || projectActionValidator == null) {
-            return false;
-        }
-        List<ParsedBoltArtifact> artifacts;
-        try {
-            artifacts = legacyBoltArtifactParser.parse(contextBuffer);
-        } catch (RuntimeException ex) {
-            log.warn("Repair detection skipped: legacy artifact parse failed: {}", ex.getMessage());
-            return false;
-        }
-        if (artifacts == null || artifacts.isEmpty()) {
-            return false;
-        }
-        for (ParsedBoltArtifact artifact : artifacts) {
-            if (artifact == null) {
-                continue;
-            }
-            // 未闭合 artifact 视为需修复
-            if (!artifact.isComplete()) {
-                return true;
-            }
-            List<ParsedBoltAction> actions = artifact.getActions();
-            if (actions == null || actions.isEmpty()) {
-                continue;
-            }
-            for (ParsedBoltAction action : actions) {
-                if (action == null || !action.isComplete()) {
-                    return true;
-                }
-                String type = action.getType();
-                if (type == null || type.isBlank()) {
-                    return true;
-                }
-                if ("file".equalsIgnoreCase(type)) {
-                    Map<String, String> attributes = action.getAttributes();
-                    String filePath = attributes == null ? null : attributes.get("filepath");
-                    try {
-                        if (projectActionValidator.validateFilePath(filePath).isRejected()) {
-                            return true;
-                        }
-                    } catch (RuntimeException ex) {
-                        log.warn("Repair detection skipped: validator threw: {}", ex.getMessage());
-                        return false;
-                    }
-                }
-            }
-        }
-        return false;
-    }
-
-    /**
      * 片段模板走与主模板相同的 registry 渲染路径，避免重新引入硬编码拼接分支。
      */
     private String renderFragment(
@@ -297,6 +160,17 @@ public class ChatMainPromptAdapter {
     }
 
     /**
+     * Build/native mode must not inherit old frontend text-protocol instructions from database templates.
+     * Appending this hard override keeps existing DB prompt versions usable while making native tool calling authoritative.
+     */
+    private String appendNativeToolEnforcementIfNeeded(String rendered, ChatExecutionCommand command) {
+        if (!isBuildMode(command)) {
+            return rendered;
+        }
+        return nullToEmpty(rendered) + NATIVE_TOOL_ENFORCEMENT_FRAGMENT;
+    }
+
+    /**
      * 构造 Chat 主模板变量，保留 legacy system prompt 作为后端模板可包装的输入。
      */
     private Map<String, Object> buildVariables(
@@ -304,7 +178,7 @@ public class ChatMainPromptAdapter {
             String legacySystemPrompt,
             String contextBuffer) {
         Map<String, Object> variables = new LinkedHashMap<>();
-        variables.put("system", nullToEmpty(legacySystemPrompt));
+        variables.put("system", isBuildMode(command) ? "" : nullToEmpty(legacySystemPrompt));
         variables.put("contextBuffer", nullToEmpty(contextBuffer));
         variables.put("provider", nullToEmpty(command == null ? null : command.getProviderName()));
         variables.put("model", nullToEmpty(command == null || command.getModelSelection() == null
@@ -321,6 +195,7 @@ public class ChatMainPromptAdapter {
             ChatExecutionState executionState,
             Long contextSnapshotId,
             PromptTemplateId templateId) {
+        boolean nativeToolMode = isBuildMode(command);
         return PromptRenderContext.builder()
                 .traceId(resolveTraceId(command))
                 .runId(resolveRunId(command, executionState))
@@ -335,8 +210,40 @@ public class ChatMainPromptAdapter {
                 .metadata(Map.of(
                         "chatPromptSource", "DB_ONLY",
                         "templateKey", templateId.value(),
-                        "promptId", command == null ? "" : nullToEmpty(command.getPromptId())))
+                        "promptId", command == null ? "" : nullToEmpty(command.getPromptId()),
+                        "nativeToolMode", nativeToolMode,
+                        "toolSchemaHash", nativeToolMode ? toolSchemaHash() : "",
+                        "toolDescriptorVersion", nativeToolMode ? ProjectActionToolDescriptors.SCHEMA_VERSION : ""))
                 .build();
+    }
+
+    /**
+     * build 模式强制选择 native-tools profile；其他模式继续按后端 profile/template id 解析。
+     */
+    private PromptTemplateId resolveTemplateId(ChatExecutionCommand command) {
+        if (isBuildMode(command)) {
+            return PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID;
+        }
+        return PromptTemplates.resolveChatMainTemplateId(command == null ? null : command.getPromptId());
+    }
+
+    /**
+     * build 是项目动作唯一启用模式；空 chatMode 兼容旧请求并按 build 处理。
+     */
+    private boolean isBuildMode(ChatExecutionCommand command) {
+        return ChatMode.DEFAULT_VALUE.equalsIgnoreCase(resolveChatMode(command));
+    }
+
+    /**
+     * 生成 BASIC_SET 聚合 hash，写入 prompt snapshot metadata 便于定位一次渲染使用的工具契约。
+     */
+    private String toolSchemaHash() {
+        String hashesJson = ProjectActionToolDescriptors.BASIC_SET.stream()
+                .map(ProjectActionToolDescriptor::getSchemaHash)
+                .sorted()
+                .map(hash -> "\"" + hash + "\"")
+                .collect(java.util.stream.Collectors.joining(",", "[", "]"));
+        return ProjectActionToolDescriptors.schemaHash(hashesJson);
     }
 
     /**

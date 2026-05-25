@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.model.chat.request.json.JsonEnumSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 
 class ProjectActionToolSpecificationMapperTest {
@@ -37,8 +38,18 @@ class ProjectActionToolSpecificationMapperTest {
         JsonObjectSchema params = (JsonObjectSchema) spec.parameters();
         assertNotNull(params);
         assertTrue(params.properties().containsKey("filePath"));
+        assertTrue(params.properties().containsKey("schemaVersion"));
+        assertTrue(params.properties().containsKey("operation"));
         assertTrue(params.properties().containsKey("content"));
-        assertEquals(List.of("filePath", "content"), params.required());
+        assertEquals(List.of("schemaVersion", "filePath", "operation", "content"), params.required());
+        assertEquals(false, params.additionalProperties());
+        JsonEnumSchema schemaVersion = (JsonEnumSchema) params.properties().get("schemaVersion");
+        JsonEnumSchema operation = (JsonEnumSchema) params.properties().get("operation");
+        assertEquals(List.of(ProjectActionToolDescriptors.SCHEMA_VERSION), schemaVersion.enumValues());
+        assertEquals(List.of("write"), operation.enumValues());
+        assertEquals(ProjectActionToolDescriptors.SCHEMA_VERSION, spec.metadata().get("schemaVersion"));
+        assertEquals(ProjectActionToolDescriptors.WRITE_FILE.getSchemaHash(), spec.metadata().get("schemaHash"));
+        assertTrue(!spec.metadata().containsKey("strict") && !spec.metadata().containsKey("strictMode"));
     }
 
     @Test
@@ -48,17 +59,19 @@ class ProjectActionToolSpecificationMapperTest {
         assertEquals(ProjectActionToolDescriptors.RUN_COMMAND.getName(), spec.name());
         JsonObjectSchema params = (JsonObjectSchema) spec.parameters();
         assertNotNull(params);
+        assertTrue(params.properties().containsKey("schemaVersion"));
         assertTrue(params.properties().containsKey("command"));
-        assertEquals(List.of("command"), params.required());
+        assertEquals(List.of("schemaVersion", "command"), params.required());
+        assertEquals(false, params.additionalProperties());
     }
 
     @Test
     void shouldBatchMapMinimalSet() {
-        List<ToolSpecification> specs = mapper.toSpecifications(ProjectActionToolDescriptors.MINIMAL_SET);
+        List<ToolSpecification> specs = mapper.toSpecifications(ProjectActionToolDescriptors.BASIC_SET);
 
-        assertEquals(ProjectActionToolDescriptors.MINIMAL_SET.size(), specs.size());
+        assertEquals(ProjectActionToolDescriptors.BASIC_SET.size(), specs.size());
         assertEquals(
-                ProjectActionToolDescriptors.MINIMAL_SET.get(0).getName(),
+                ProjectActionToolDescriptors.BASIC_SET.get(0).getName(),
                 specs.get(0).name());
     }
 

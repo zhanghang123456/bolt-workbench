@@ -27,6 +27,37 @@ class PromptTemplatesFragmentsTest {
     }
 
     /**
+     * build native profile 只描述工具调用行为，不能重新要求 XML-like 文本项目动作。
+     */
+    @Test
+    void shouldRegisterNativeToolsProfileWithoutXmlLikeProjectActionTags() {
+        PromptTemplate template = findBuiltIn(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID);
+
+        assertThat(template.getContent())
+                .contains("project_write_file")
+                .contains("project_run_command")
+                .contains("MUST use native tool calls")
+                .doesNotContain("<legacy_system_prompt>")
+                .doesNotContain("<project_create>")
+                .doesNotContain("<boltArtifact>")
+                .doesNotContain("<boltAction>");
+    }
+
+    /**
+     * discuss/default profile 不包含项目动作工具要求，避免普通对话触发文件写入提示。
+     */
+    @Test
+    void shouldKeepDiscussProfileFreeFromProjectToolRequirements() {
+        PromptTemplate template = findBuiltIn(PromptTemplates.CHAT_MAIN_SYSTEM_ID);
+
+        assertThat(template.getContent())
+                .doesNotContain("project_write_file")
+                .doesNotContain("project_run_command")
+                .doesNotContain("<boltArtifact>")
+                .doesNotContain("<boltAction>");
+    }
+
+    /**
      * 静态访问器应与 builtIns 内容一致，保证 ChatMainPromptAdapter 与版本化 seed 读取同一份原文。
      */
     @Test

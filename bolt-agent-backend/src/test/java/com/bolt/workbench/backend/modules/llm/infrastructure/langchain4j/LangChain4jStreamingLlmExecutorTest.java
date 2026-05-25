@@ -6,10 +6,12 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.FinishReason;
 import dev.langchain4j.model.output.TokenUsage;
@@ -159,10 +161,52 @@ class LangChain4jStreamingLlmExecutorTest {
         assertEquals("{}", toolCalls.get(1).argumentsJson());
     }
 
+
+    /**
+     * 问题 1 观测断言：确认 executor 真实交给 StreamingChatModel 的 ChatRequest 携带 native tools。
+     */
+    @Test
+    void shouldPassNativeToolSpecificationsToStreamingModelRequest() {
+        ToolSpecification writeFile = ToolSpecification.builder().name("project_write_file").description("write").build();
+        ToolSpecification runCommand = ToolSpecification.builder().name("project_run_command").description("run").build();
+        AtomicReference<ChatRequest> requestRef = new AtomicReference<>();
+
+        Flux<String> tokens = executor.execute(preparedExecution(
+                (request, handler) -> {
+                    requestRef.set(request);
+                    handler.onCompleteResponse(completeResponse());
+                },
+                LlmExecutionOptions.builder()
+                        .streamOutput(true)
+                        .nativeToolMode(true)
+                        .toolSpecifications(List.of(writeFile, runCommand))
+                        .build(),
+                new ModelSelection("Deepseek", "deepseek-v4-flash")));
+
+        StepVerifier.create(tokens).verifyComplete();
+        assertEquals(2, requestRef.get().toolSpecifications().size());
+        assertEquals("project_write_file", requestRef.get().toolSpecifications().get(0).name());
+        assertEquals("project_run_command", requestRef.get().toolSpecifications().get(1).name());
+        OpenAiChatRequestParameters parameters = (OpenAiChatRequestParameters) requestRef.get().parameters();
+        assertEquals(2, parameters.toolSpecifications().size());
+        assertEquals("project_write_file", parameters.toolSpecifications().get(0).name());
+        assertEquals("project_run_command", parameters.toolSpecifications().get(1).name());
+    }
+
     /**
      * 统一构造最小 PreparedExecution，保证测试覆盖现有桥接入口。
      */
     private LlmCallApplicationService.PreparedExecution preparedExecution(StreamingScenario scenario) {
+        return preparedExecution(
+                scenario,
+                LlmExecutionOptions.builder().streamOutput(true).build(),
+                new ModelSelection("OpenAI", "gpt-4o"));
+    }
+
+    private LlmCallApplicationService.PreparedExecution preparedExecution(
+            StreamingScenario scenario,
+            LlmExecutionOptions options,
+            ModelSelection modelSelection) {
         StreamingChatModel streamingChatModel = new StreamingChatModel() {
             @Override
             public void chat(ChatRequest chatRequest, StreamingChatResponseHandler handler) {
@@ -171,9 +215,9 @@ class LangChain4jStreamingLlmExecutorTest {
         };
         return LlmCallApplicationService.PreparedExecution.builder()
                 .prompt(LlmPrompt.singleUserMessage("system", "hello"))
-                .options(LlmExecutionOptions.builder().streamOutput(true).build())
+                .options(options)
                 .bridge(LlmCallApplicationService.ResolvedModelBridge.builder()
-                        .modelSelection(new ModelSelection("OpenAI", "gpt-4o"))
+                        .modelSelection(modelSelection)
                         .streamingChatModel(streamingChatModel)
                         .build())
                 .build();

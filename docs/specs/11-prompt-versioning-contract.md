@@ -75,7 +75,7 @@
 - Chat 主 Prompt snapshot 的 `runId` 必须优先使用真实 `ChatExecutionState.runId`；没有真实 DB runId 时才 fallback 到 requestId。
 - `contextSnapshotId` 只能作为 additive metadata/变量参与，不得要求旧前端消费。
 - Chat 主 Prompt render 任意异常必须回退服务端内置 fallback，不能破坏 `/api/chat` stream。
-- Chat 主 Prompt 与 Chat fragment 的 output contract 必须记录 legacy `<boltArtifact>/<boltAction>` 协议要求，直到 provider-native tool/schema 迁移完成。
+- Chat 主 Prompt 的 build profile 必须使用 `chat.main.system.native-tools`，output contract 记录 native ProjectAction tools；普通 discuss/profile 模板不得要求 legacy `<boltArtifact>/<boltAction>` 输出协议。
 
 ### Frontend prompt selector
 

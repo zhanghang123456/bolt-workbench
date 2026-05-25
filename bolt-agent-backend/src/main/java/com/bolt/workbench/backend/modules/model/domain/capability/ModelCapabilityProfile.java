@@ -17,6 +17,9 @@ public class ModelCapabilityProfile {
     String model;
     CapabilitySupport streaming;
     CapabilitySupport toolCalling;
+    CapabilitySupport strictToolCalling;
+    CapabilitySupport toolCallStreaming;
+    CapabilitySupport jsonSchemaResponse;
     CapabilitySupport structuredOutput;
     CapabilitySupport jsonMode;
     CapabilitySupport vision;
@@ -47,6 +50,9 @@ public class ModelCapabilityProfile {
                 .model(model)
                 .streaming(CapabilitySupport.UNKNOWN)
                 .toolCalling(CapabilitySupport.UNKNOWN)
+                .strictToolCalling(CapabilitySupport.UNKNOWN)
+                .toolCallStreaming(CapabilitySupport.UNKNOWN)
+                .jsonSchemaResponse(CapabilitySupport.UNKNOWN)
                 .structuredOutput(CapabilitySupport.UNKNOWN)
                 .jsonMode(CapabilitySupport.UNKNOWN)
                 .vision(CapabilitySupport.UNKNOWN)
@@ -63,17 +69,23 @@ public class ModelCapabilityProfile {
     }
 
     /**
-     * Native tool calling 灰度闸门：仅当 toolCalling 严格为 SUPPORTED 时才视为支持。
-     * UNKNOWN / UNSUPPORTED / PARTIAL / EMULATED / null 一律视为不支持，避免未知被当作支持。
+     * Native tool calling 诊断判定：只有 UNSUPPORTED/null 表示不可确认支持，UNKNOWN 不再阻断 build native 主路径。
      */
     public static boolean isNativeToolCallingSupported(CapabilitySupport toolCalling) {
-        return toolCalling == CapabilitySupport.SUPPORTED;
+        return toolCalling != null && toolCalling != CapabilitySupport.UNSUPPORTED;
     }
 
     /**
-     * 便捷重载：直接基于当前 profile 的 toolCalling 字段判定 native tool calling 闸门。
+     * 便捷重载：直接基于当前 profile 的 toolCalling 字段输出诊断判定。
      */
     public boolean isNativeToolCallingSupported() {
         return isNativeToolCallingSupported(this.toolCalling);
+    }
+
+    /**
+     * strict schema 只由 strictToolCalling=SUPPORTED 开启，未知/不支持时下发普通 schema 并保留 validator。
+     */
+    public boolean isStrictToolCallingSupported() {
+        return strictToolCalling == CapabilitySupport.SUPPORTED;
     }
 }

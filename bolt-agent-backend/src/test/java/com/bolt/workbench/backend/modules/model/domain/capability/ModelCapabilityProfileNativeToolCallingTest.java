@@ -6,22 +6,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * T07 第一小阶段：native tool calling 能力闸门 focused test。
- * 严格三态：仅 SUPPORTED 视为支持；UNSUPPORTED / UNKNOWN / null 一律不支持。
+ * native tool calling 能力诊断 focused test。
+ * UNKNOWN 不再阻断 native 主路径，只有明确 UNSUPPORTED/null 不能视为支持。
  */
 class ModelCapabilityProfileNativeToolCallingTest {
 
     @Test
-    void shouldOnlyTreatSupportedAsNativeToolCallingSupported() {
-        // SUPPORTED 是唯一允许进入 native tool calling 路径的能力状态。
+    void shouldTreatSupportedAndUnknownAsNativeToolCallingUsableForDiagnostics() {
+        // SUPPORTED/UNKNOWN 都不阻断 native mode；UNKNOWN 仅作为诊断风险记录。
         assertTrue(ModelCapabilityProfile.isNativeToolCallingSupported(CapabilitySupport.SUPPORTED));
+        assertTrue(ModelCapabilityProfile.isNativeToolCallingSupported(CapabilitySupport.UNKNOWN));
     }
 
     @Test
-    void shouldRejectUnsupportedUnknownAndNullForNativeToolCalling() {
-        // UNSUPPORTED / UNKNOWN / null 一律视为不支持，避免未知被当作支持。
+    void shouldRejectUnsupportedAndNullForNativeToolCallingDiagnostic() {
+        // 明确 UNSUPPORTED 或 null 才不能被诊断为支持。
         assertFalse(ModelCapabilityProfile.isNativeToolCallingSupported(CapabilitySupport.UNSUPPORTED));
-        assertFalse(ModelCapabilityProfile.isNativeToolCallingSupported(CapabilitySupport.UNKNOWN));
         assertFalse(ModelCapabilityProfile.isNativeToolCallingSupported(null));
     }
 
@@ -33,6 +33,7 @@ class ModelCapabilityProfileNativeToolCallingTest {
         ModelCapabilityProfile unknown = ModelCapabilityProfile.unknown("openai", "gpt-test");
 
         assertTrue(supported.isNativeToolCallingSupported());
-        assertFalse(unknown.isNativeToolCallingSupported());
+        assertTrue(unknown.isNativeToolCallingSupported());
+        assertFalse(unknown.isStrictToolCallingSupported());
     }
 }

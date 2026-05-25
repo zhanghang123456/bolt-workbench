@@ -14,7 +14,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * ProjectAction v1 唯一校验入口：集中实现路径、字节数、单响应配额与高风险命令判定。
- * Mapper / Normalizer / Parser 一律调本类，不得在其他模块重复实现限制。
+ * Mapper / native adapter 一律调本类，不得在其他模块重复实现限制。
  */
 @Component
 public class ProjectActionValidator {
@@ -263,9 +263,8 @@ public class ProjectActionValidator {
     }
 
     /**
-     * T07 第三阶段出闸校验：在向 LLM gateway 真实下发 native tool descriptors 前，
-     * 一次性确认 MINIMAL_SET 完整、名称冻结且占位 schema 至少包含契约必备字段名。
-     * 任何缺失都返回拒绝；上游须改走 T05 legacy normalize，绝不允许带空白 schema 出闸。
+     * native descriptor 出闸校验：在向 LLM gateway 下发前确认 BASIC_SET 名称与严格 schema 必备字段。
+     * 任何缺失都返回拒绝；上游只能关闭 native mode，不得自动回退文本项目动作协议。
      */
     public ProjectActionValidationResult validateMinimalToolDescriptorSet(
             List<ProjectActionToolDescriptor> descriptors) {
@@ -296,17 +295,24 @@ public class ProjectActionValidator {
             }
             switch (name) {
                 case ProjectActionToolDescriptors.PROJECT_WRITE_FILE -> {
-                    if (!schema.contains("\"filePath\"") || !schema.contains("\"content\"")) {
+                    if (!schema.contains("\"schemaVersion\"")
+                            || !schema.contains("\"filePath\"")
+                            || !schema.contains("\"operation\"")
+                            || !schema.contains("\"content\"")
+                            || !schema.contains("\"additionalProperties\"")
+                            || !schema.contains("\"write\"")) {
                         return ProjectActionValidationResult.rejected(
                                 CODE_TOOL_DESCRIPTOR_INVALID,
-                                "project_write_file schema must declare filePath and content");
+                                "project_write_file schema must declare strict project-action.v1 write fields");
                     }
                 }
                 case ProjectActionToolDescriptors.PROJECT_RUN_COMMAND -> {
-                    if (!schema.contains("\"command\"")) {
+                    if (!schema.contains("\"schemaVersion\"")
+                            || !schema.contains("\"command\"")
+                            || !schema.contains("\"additionalProperties\"")) {
                         return ProjectActionValidationResult.rejected(
                                 CODE_TOOL_DESCRIPTOR_INVALID,
-                                "project_run_command schema must declare command");
+                                "project_run_command schema must declare strict project-action.v1 command fields");
                     }
                 }
                 default -> {
@@ -320,7 +326,7 @@ public class ProjectActionValidator {
                 || !seen.contains(ProjectActionToolDescriptors.PROJECT_RUN_COMMAND)) {
             return ProjectActionValidationResult.rejected(
                     CODE_TOOL_DESCRIPTOR_INVALID,
-                    "MINIMAL_SET must contain project_write_file and project_run_command");
+                    "BASIC_SET must contain project_write_file and project_run_command");
         }
         return ProjectActionValidationResult.accepted();
     }

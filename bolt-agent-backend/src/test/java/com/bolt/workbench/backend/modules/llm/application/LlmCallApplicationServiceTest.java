@@ -24,6 +24,7 @@ import com.bolt.workbench.backend.modules.llm.domain.ReasoningModelPolicy;
 import com.bolt.workbench.backend.modules.llm.domain.TokenLimitPolicy;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
+import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.NativeToolCallEvent;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogApplicationService;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogQuery;
 import com.bolt.workbench.backend.modules.model.application.invocation.ProviderInvocationAttempt;
@@ -338,7 +339,7 @@ class LlmCallApplicationServiceTest {
                 .thenReturn(new ModelListResult(List.of(new ModelInfo("gpt-4o", "GPT-4o", "OpenAI", 128000, 16384)), List.of(), null));
         when(streamingModelFactory.createStreamingChatModel(Mockito.same(runtimeProfile)))
                 .thenReturn(Mockito.mock(StreamingChatModel.class));
-        when(streamingLlmExecutor.execute(any(), any())).thenAnswer(invocation -> {
+        when(streamingLlmExecutor.execute(any(), any(), any())).thenAnswer(invocation -> {
             observerRef.set(invocation.getArgument(1));
             return Flux.just("token");
         });
@@ -511,6 +512,64 @@ class LlmCallApplicationServiceTest {
                 .build()));
 
         assertEquals(ErrorCodes.INVALID_REQUEST, exception.getCode());
+    }
+
+
+    /**
+     * Native tool mode uses synchronous OpenAI-compatible completion so DeepSeek tool calls are available to chat.
+     */
+    @Test
+    void shouldUseSynchronousExecutorForNativeToolMode() {
+        ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
+        ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
+        LangChain4jLlmExecutor langChain4jLlmExecutor = Mockito.mock(LangChain4jLlmExecutor.class);
+        LangChain4jStreamingLlmExecutor streamingLlmExecutor = Mockito.mock(LangChain4jStreamingLlmExecutor.class);
+        LlmCallApplicationService service = new LlmCallApplicationService(
+                modelCatalogApplicationService,
+                runtimeResolutionService,
+                modelFactory,
+                streamingModelFactory,
+                tokenLimitPolicy(),
+                new ReasoningModelPolicy(),
+                langChain4jLlmExecutor,
+                streamingLlmExecutor);
+        ProviderRuntimeProfile runtimeProfile = runtimeProfile("Deepseek", "deepseek-v4-flash", "https://api.deepseek.com", true);
+        ChatModel chatModel = Mockito.mock(ChatModel.class);
+
+        when(runtimeResolutionService.resolve(any())).thenReturn(ProviderRuntimeResolutionResult.builder()
+                .runtimeProfile(runtimeProfile)
+                .build());
+        when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("Deepseek"), Mockito.any(ModelCatalogQuery.class)))
+                .thenReturn(new ModelListResult(List.of(new ModelInfo("deepseek-v4-flash", "DeepSeek V4 Flash", "Deepseek", 128000, 8192)), List.of(), null));
+        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(chatModel);
+        when(streamingModelFactory.createStreamingChatModel(Mockito.same(runtimeProfile)))
+                .thenReturn(Mockito.mock(StreamingChatModel.class));
+        when(langChain4jLlmExecutor.execute(any(), any())).thenAnswer(invocation -> {
+            Consumer<NativeToolCallEvent> toolConsumer = invocation.getArgument(1);
+            toolConsumer.accept(new NativeToolCallEvent("call-1", "project_write_file", "{}"));
+            return LlmTextResult.builder().finishReason("TOOL_EXECUTION").build();
+        });
+
+        LlmCallApplicationService.PreparedExecution preparedExecution = service.prepareExecution(LlmExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-native", "req-native", null, null, null, Map.of(), Map.of()))
+                .modelSelection(new ModelSelection("Deepseek", "deepseek-v4-flash"))
+                .providerName("Deepseek")
+                .prompt(LlmPrompt.singleUserMessage("system", "message"))
+                .options(LlmExecutionOptions.builder().streamOutput(true).nativeToolMode(true).build())
+                .build(), ProviderRuntimeUseCase.CHAT_STREAM);
+        preparedExecution.getOptions().setNativeToolMode(true);
+
+        List<NativeToolCallEvent> calls = new java.util.ArrayList<>();
+        List<String> tokens = service.streamPreparedExecution(preparedExecution, ignored -> {
+        }, calls::add).collectList().block();
+
+        assertEquals(List.of(), tokens);
+        assertEquals(1, calls.size());
+        assertEquals("project_write_file", calls.get(0).toolName());
+        verify(langChain4jLlmExecutor).execute(Mockito.same(preparedExecution), any());
+        Mockito.verifyNoInteractions(streamingLlmExecutor);
     }
 
     private ProviderRuntimeProfile runtimeProfile(String provider, String model, String baseUrl, boolean legacyUsed) {

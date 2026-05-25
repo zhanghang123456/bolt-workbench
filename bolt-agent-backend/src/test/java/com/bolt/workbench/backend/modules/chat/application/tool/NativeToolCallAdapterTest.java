@@ -28,7 +28,7 @@ class NativeToolCallAdapterTest {
      */
     @Test
     void shouldEmitFileEventsForValidWriteFile() {
-        String json = "{\"filePath\":\"src/App.tsx\",\"content\":\"hello\\nworld\"}";
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"hello\\nworld\"}";
         List<ProjectActionEventDto> events = adapter.convert(
                 "trace-1", "run-1", "art-1", "act-1", 5, "project_write_file", json);
 
@@ -53,7 +53,7 @@ class NativeToolCallAdapterTest {
      */
     @Test
     void shouldOmitDeltaWhenContentIsEmpty() {
-        String json = "{\"filePath\":\"docs/empty.md\",\"content\":\"\"}";
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"docs/empty.md\",\"operation\":\"write\",\"content\":\"\"}";
         List<ProjectActionEventDto> events = adapter.convert(
                 "trace-1", "run-1", "art-1", "act-1", 1, "project_write_file", json);
 
@@ -68,7 +68,7 @@ class NativeToolCallAdapterTest {
      */
     @Test
     void shouldRejectWriteFileMissingFilePath() {
-        String json = "{\"content\":\"hi\"}";
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"operation\":\"write\",\"content\":\"hi\"}";
         List<ProjectActionEventDto> events = adapter.convert(
                 "trace-1", "run-1", "art-1", "act-1", 1, "project_write_file", json);
 
@@ -83,7 +83,7 @@ class NativeToolCallAdapterTest {
      */
     @Test
     void shouldRejectWriteFileAbsolutePath() {
-        String json = "{\"filePath\":\"/etc/passwd\",\"content\":\"x\"}";
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"/etc/passwd\",\"operation\":\"write\",\"content\":\"x\"}";
         List<ProjectActionEventDto> events = adapter.convert(
                 "trace-1", "run-1", "art-1", "act-1", 9, "project_write_file", json);
 
@@ -99,7 +99,7 @@ class NativeToolCallAdapterTest {
      */
     @Test
     void shouldRejectWriteFileBinaryContent() {
-        String json = "{\"filePath\":\"src/bin.txt\",\"content\":\"ok\\u0000bad\"}";
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/bin.txt\",\"operation\":\"write\",\"content\":\"ok\\u0000bad\"}";
         List<ProjectActionEventDto> events = adapter.convert(
                 "trace-1", "run-1", "art-1", "act-1", 1, "project_write_file", json);
 
@@ -109,11 +109,53 @@ class NativeToolCallAdapterTest {
     }
 
     /**
+     * 缺 schemaVersion → TOOL_ARGUMENTS_INVALID，不允许绕过冻结 schema。
+     */
+    @Test
+    void shouldRejectWriteFileMissingSchemaVersion() {
+        String json = "{\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"x\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_write_file", json);
+
+        assertEquals(1, events.size());
+        assertEquals(ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
+     * operation 非 write → TOOL_ARGUMENTS_INVALID，第一阶段不支持 append/patch。
+     */
+    @Test
+    void shouldRejectWriteFileUnsupportedOperation() {
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"append\",\"content\":\"x\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_write_file", json);
+
+        assertEquals(1, events.size());
+        assertEquals(ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
+     * 缺 content → TOOL_ARGUMENTS_INVALID，native write 必须提供完整文件内容。
+     */
+    @Test
+    void shouldRejectWriteFileMissingContent() {
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_write_file", json);
+
+        assertEquals(1, events.size());
+        assertEquals(ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
      * 正常 project_run_command 参数 → 单个 shell.action，requiresApproval=true。
      */
     @Test
     void shouldEmitShellActionForValidRunCommand() {
-        String json = "{\"command\":\"npm install\"}";
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"command\":\"npm install\"}";
         List<ProjectActionEventDto> events = adapter.convert(
                 "trace-1", "run-1", "art-1", "act-1", 3, "project_run_command", json);
 
@@ -130,7 +172,7 @@ class NativeToolCallAdapterTest {
      */
     @Test
     void shouldRejectRunCommandHighRisk() {
-        String json = "{\"command\":\"rm -rf /\"}";
+        String json = "{\"schemaVersion\":\"project-action.v1\",\"command\":\"rm -rf /\"}";
         List<ProjectActionEventDto> events = adapter.convert(
                 "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
 
@@ -145,7 +187,7 @@ class NativeToolCallAdapterTest {
      */
     @Test
     void shouldRejectRunCommandMissingCommand() {
-        String json = "{}";
+        String json = "{\"schemaVersion\":\"project-action.v1\"}";
         List<ProjectActionEventDto> events = adapter.convert(
                 "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
 

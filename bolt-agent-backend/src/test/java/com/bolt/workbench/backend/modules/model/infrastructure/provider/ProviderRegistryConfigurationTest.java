@@ -22,9 +22,10 @@ class ProviderRegistryConfigurationTest {
                 fakeProvider("OpenAI"),
                 fakeProvider("LMStudio"),
                 fakeProvider("Anthropic"),
+                fakeProvider("Deepseek"),
                 fakeProvider("OpenRouter")));
 
-        assertEquals(List.of("Anthropic", "OpenAI", "OpenRouter", "LMStudio"),
+        assertEquals(List.of("Anthropic", "Deepseek", "OpenAI", "OpenRouter", "LMStudio"),
                 registry.allProviders().stream().map(ModelProvider::name).toList());
         assertEquals("Anthropic", registry.defaultProvider().name());
     }

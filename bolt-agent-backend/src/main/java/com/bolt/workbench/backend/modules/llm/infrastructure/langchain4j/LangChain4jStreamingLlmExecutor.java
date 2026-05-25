@@ -5,11 +5,13 @@ import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
@@ -23,6 +25,7 @@ import java.util.function.Consumer;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class LangChain4jStreamingLlmExecutor {
 
     private final LangChain4jMessageMapper messageMapper;
@@ -54,6 +57,7 @@ public class LangChain4jStreamingLlmExecutor {
             Consumer<NativeToolCallEvent> toolCallConsumer) {
         StreamingChatModel streamingChatModel = requireStreamingChatModel(preparedExecution);
         ChatRequest request = messageMapper.toRequest(preparedExecution);
+        logRequestSummary(preparedExecution, request);
         Consumer<LlmTextResult> safeCompletion = safeCompletionConsumer(completionConsumer);
         Consumer<NativeToolCallEvent> safeToolCalls = safeToolCallConsumer(toolCallConsumer);
         return Flux.create(
@@ -124,6 +128,7 @@ public class LangChain4jStreamingLlmExecutor {
             return;
         }
         try {
+            logCompleteResponseSummary(completeResponse);
             dispatchToolCalls(completeResponse, toolCallConsumer);
             completionConsumer.accept(responseMapper.toDomain(completeResponse));
         } catch (Throwable error) {
@@ -182,6 +187,47 @@ public class LangChain4jStreamingLlmExecutor {
             throw new BizException(ErrorCodes.INVALID_REQUEST, "Streaming chat model is required");
         }
         return preparedExecution.getBridge().getStreamingChatModel();
+    }
+
+
+    /**
+     * 输出真实交给 LangChain4j provider adapter 的 request 摘要，只记录 provider/model/tool 名称，不记录 prompt 或参数内容。
+     */
+    private void logRequestSummary(LlmCallApplicationService.PreparedExecution preparedExecution, ChatRequest request) {
+        if (!log.isDebugEnabled()) {
+            return;
+        }
+        String provider = preparedExecution == null || preparedExecution.getBridge() == null
+                || preparedExecution.getBridge().getModelSelection() == null
+                ? null
+                : preparedExecution.getBridge().getModelSelection().getProvider();
+        String model = preparedExecution == null || preparedExecution.getBridge() == null
+                || preparedExecution.getBridge().getModelSelection() == null
+                ? null
+                : preparedExecution.getBridge().getModelSelection().getModel();
+        List<ToolSpecification> toolSpecifications = request == null ? null : request.toolSpecifications();
+        log.debug(
+                "LLM streaming request prepared: provider={}, model={}, toolCount={}, toolNames={}",
+                provider,
+                model,
+                toolSpecifications == null ? 0 : toolSpecifications.size(),
+                toolSpecifications == null ? List.of() : toolSpecifications.stream().map(ToolSpecification::name).toList());
+    }
+
+    /**
+     * 输出 provider 终态响应里的 native tool-call 数量和名称，不记录 arguments，避免泄露文件内容或凭证。
+     */
+    private void logCompleteResponseSummary(ChatResponse completeResponse) {
+        if (!log.isDebugEnabled()) {
+            return;
+        }
+        List<ToolExecutionRequest> requests = completeResponse == null || completeResponse.aiMessage() == null
+                ? null
+                : completeResponse.aiMessage().toolExecutionRequests();
+        log.debug(
+                "LLM streaming complete response observed: toolCallCount={}, toolNames={}",
+                requests == null ? 0 : requests.size(),
+                requests == null ? List.of() : requests.stream().map(ToolExecutionRequest::name).toList());
     }
 
     private Consumer<LlmTextResult> safeCompletionConsumer(Consumer<LlmTextResult> completionConsumer) {

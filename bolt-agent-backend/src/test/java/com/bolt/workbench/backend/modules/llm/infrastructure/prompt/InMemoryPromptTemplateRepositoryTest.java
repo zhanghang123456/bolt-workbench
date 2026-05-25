@@ -69,8 +69,22 @@ class InMemoryPromptTemplateRepositoryTest {
         assertEquals("chat.main.system", template.getId().value());
         assertEquals(PromptTemplateType.CHAT_SYSTEM, template.getType());
         assertTrue(template.getContent().contains("{{system}}"));
-        assertTrue(template.getContent().contains("CRITICAL: For any request that creates or modifies project files"));
-        assertTrue(template.getContent().contains("Do not output standalone <boltAction> elements outside <boltArtifact>"));
+        assertTrue(template.getContent().contains("Do not create or modify project files in this profile."));
+        assertFalse(template.getContent().contains("<boltArtifact>"));
+        assertFalse(template.getContent().contains("<boltAction>"));
+        assertEquals(PromptTemplates.IN_MEMORY_TEMPLATE_VERSION, template.getVersion());
+    }
+
+    @Test
+    void shouldContainNativeToolsChatMainSystemFallbackTemplate() {
+        PromptTemplate template = repository.getRequired(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID);
+
+        assertEquals("chat.main.system.native-tools", template.getId().value());
+        assertEquals(PromptTemplateType.CHAT_SYSTEM, template.getType());
+        assertTrue(template.getContent().contains("project_write_file"));
+        assertTrue(template.getContent().contains("project_run_command"));
+        assertFalse(template.getContent().contains("<boltArtifact>"));
+        assertFalse(template.getContent().contains("<boltAction>"));
         assertEquals(PromptTemplates.IN_MEMORY_TEMPLATE_VERSION, template.getVersion());
     }
 }

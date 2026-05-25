@@ -41,13 +41,6 @@ public class FeatureFlagService {
     }
 
     /**
-     * 是否解析 legacy {@code <boltArtifact>} 产出 ProjectAction 事件，需同时满足 {@link #useProjectActionEvents()}。
-     */
-    public boolean useProjectActionLegacyNormalize() {
-        return featureRoutePolicy.isProjectActionLegacyNormalizeEnabled();
-    }
-
-    /**
      * 是否启用 ProjectAction repair / extraction 路径。
      */
     public boolean useProjectActionRepair() {

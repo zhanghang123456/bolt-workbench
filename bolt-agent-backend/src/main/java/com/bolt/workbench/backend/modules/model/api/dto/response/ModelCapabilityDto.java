@@ -18,6 +18,9 @@ public class ModelCapabilityDto {
 
     private CapabilitySupport streaming;
     private CapabilitySupport toolCalling;
+    private CapabilitySupport strictToolCalling;
+    private CapabilitySupport toolCallStreaming;
+    private CapabilitySupport jsonSchemaResponse;
     private CapabilitySupport structuredOutput;
     private CapabilitySupport jsonMode;
     private CapabilitySupport vision;

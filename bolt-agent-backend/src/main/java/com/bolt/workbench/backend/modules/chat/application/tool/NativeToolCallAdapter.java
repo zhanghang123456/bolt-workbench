@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * T07 第三阶段第一环：将 LLM 返回的单个 native tool-call 归一为 ProjectAction v1 事件序列。
- * 与 T05 legacy normalize 路径等价：同样走 ProjectActionValidator，同样走该 mapper，仅跳过 boltArtifact 文本解析。
+ * 与旧文本协议解耦：native tool-call 同样走 ProjectActionValidator 和结构化事件 mapper。
  * 任何被拒绝的参数只能产出 action.error，不得下发文件写入或命令动作。
  */
 @Component
@@ -81,6 +81,19 @@ public class NativeToolCallAdapter {
             String actionId,
             int sequenceStart,
             JsonNode arguments) {
+        ProjectActionValidationResult schemaResult = validateSchemaVersion(arguments);
+        if (schemaResult.isRejected()) {
+            return Collections.singletonList(eventMapper.actionError(
+                    traceId, runId, artifactId, actionId, sequenceStart,
+                    schemaResult.getCode(), schemaResult.getMessage()));
+        }
+        String operation = textOrNull(arguments, "operation");
+        if (!"write".equals(operation)) {
+            return Collections.singletonList(eventMapper.actionError(
+                    traceId, runId, artifactId, actionId, sequenceStart,
+                    ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                    "project_write_file operation must be write"));
+        }
         String filePath = textOrNull(arguments, "filePath");
         ProjectActionValidationResult pathResult = validator.validateFilePath(filePath);
         if (pathResult.isRejected()) {
@@ -88,7 +101,13 @@ public class NativeToolCallAdapter {
                     traceId, runId, artifactId, actionId, sequenceStart,
                     pathResult.getCode(), pathResult.getMessage()));
         }
-        String content = textOrEmpty(arguments, "content");
+        String content = textOrNull(arguments, "content");
+        if (content == null) {
+            return Collections.singletonList(eventMapper.actionError(
+                    traceId, runId, artifactId, actionId, sequenceStart,
+                    ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                    "project_write_file content is required"));
+        }
         ProjectActionValidationResult contentResult = validator.validateFileContent(content);
         if (contentResult.isRejected()) {
             return Collections.singletonList(eventMapper.actionError(
@@ -117,6 +136,12 @@ public class NativeToolCallAdapter {
             String actionId,
             int sequenceStart,
             JsonNode arguments) {
+        ProjectActionValidationResult schemaResult = validateSchemaVersion(arguments);
+        if (schemaResult.isRejected()) {
+            return Collections.singletonList(eventMapper.actionError(
+                    traceId, runId, artifactId, actionId, sequenceStart,
+                    schemaResult.getCode(), schemaResult.getMessage()));
+        }
         String command = textOrNull(arguments, "command");
         ProjectActionValidationResult commandResult = validator.validateCommand(command);
         if (commandResult.isRejected()) {
@@ -126,6 +151,19 @@ public class NativeToolCallAdapter {
         }
         return Collections.singletonList(eventMapper.shellAction(
                 traceId, runId, artifactId, actionId, sequenceStart, command, true));
+    }
+
+    /**
+     * native tool 参数必须携带冻结 schemaVersion；缺失或不匹配统一视为参数无效。
+     */
+    private ProjectActionValidationResult validateSchemaVersion(JsonNode arguments) {
+        String schemaVersion = textOrNull(arguments, "schemaVersion");
+        if (!ProjectActionToolDescriptors.SCHEMA_VERSION.equals(schemaVersion)) {
+            return ProjectActionValidationResult.rejected(
+                    ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                    "schemaVersion must be " + ProjectActionToolDescriptors.SCHEMA_VERSION);
+        }
+        return ProjectActionValidationResult.accepted();
     }
 
     /**
@@ -169,11 +207,4 @@ public class NativeToolCallAdapter {
         return value.asText();
     }
 
-    /**
-     * 读取 content 字段：存在但非文本视为空串下发，避免上游补 null。
-     */
-    private String textOrEmpty(JsonNode node, String field) {
-        String value = textOrNull(node, field);
-        return value == null ? "" : value;
-    }
 }

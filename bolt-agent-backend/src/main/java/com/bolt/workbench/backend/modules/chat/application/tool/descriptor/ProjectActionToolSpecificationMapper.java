@@ -2,9 +2,7 @@ package com.bolt.workbench.backend.modules.chat.application.tool.descriptor;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
 import org.springframework.stereotype.Component;
 
@@ -19,7 +17,7 @@ import lombok.extern.slf4j.Slf4j;
 
 /**
  * 将内部 ProjectActionToolDescriptor 映射为 LangChain4j ToolSpecification。
- * 仅涉及纯函数映射，不产生任何外部调用或状态，供灰度闸门下发 native tool spec 使用。
+ * 仅做 schema 子集映射，不产生外部调用，供 native tool mode 下发工具规格。
  */
 @Slf4j
 @Component
@@ -60,21 +58,27 @@ public class ProjectActionToolSpecificationMapper {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("descriptor.name is required");
         }
-        // 底层 ToolSpecification builder 仅需名称 + 可选 description + parameters，这里统一结构。
+        // 底层 ToolSpecification builder 接收 description/parameters/metadata，schema hash 只放 metadata 供观测。
         ToolSpecification.Builder builder = ToolSpecification.builder().name(name);
         JsonObjectSchema parameters = buildParameters(descriptor);
-        String description = resolveDescription(parameters, name);
+        String description = resolveDescription(descriptor, parameters, name);
         if (description != null && !description.isBlank()) {
             builder.description(description);
         }
         if (parameters != null) {
             builder.parameters(parameters);
         }
+        if (descriptor.getSchemaVersion() != null) {
+            builder.addMetadata("schemaVersion", descriptor.getSchemaVersion());
+        }
+        if (descriptor.getSchemaHash() != null) {
+            builder.addMetadata("schemaHash", descriptor.getSchemaHash());
+        }
         return builder.build();
     }
 
     /**
-     * 解析最小 JSON Schema：仅识别 object/properties/required/description，不支持复杂嵌套以避免越界。
+     * 解析 ProjectAction JSON Schema 子集：object、string、enum、required、description 与 additionalProperties。
      */
     private JsonObjectSchema buildParameters(ProjectActionToolDescriptor descriptor) {
         String schemaJson = descriptor.getParameterSchemaJson();
@@ -96,15 +100,7 @@ public class ProjectActionToolSpecificationMapper {
         if (descriptionNode != null && descriptionNode.isTextual()) {
             paramsBuilder.description(descriptionNode.asText());
         }
-        Map<String, JsonNode> propertyNodes = collectProperties(root);
-        Map<String, JsonStringSchema> stringProperties = new LinkedHashMap<>();
-        for (Map.Entry<String, JsonNode> entry : propertyNodes.entrySet()) {
-            stringProperties.put(entry.getKey(), buildStringProperty(entry.getValue()));
-        }
-        if (!stringProperties.isEmpty()) {
-            // langchain4j 1.13: addProperties(Map<String, JsonSchemaElement>) 保持插入顺序。
-            paramsBuilder.addProperties(new LinkedHashMap<>(stringProperties));
-        }
+        addProperties(paramsBuilder, root);
         JsonNode requiredNode = root.get("required");
         if (requiredNode != null && requiredNode.isArray()) {
             List<String> required = new ArrayList<>();
@@ -117,40 +113,77 @@ public class ProjectActionToolSpecificationMapper {
                 paramsBuilder.required(required);
             }
         }
+        JsonNode additionalProperties = root.get("additionalProperties");
+        if (additionalProperties != null && additionalProperties.isBoolean()) {
+            paramsBuilder.additionalProperties(additionalProperties.asBoolean());
+        }
         return paramsBuilder.build();
     }
 
     /**
-     * 以插入顺序提取 properties 节点下的字段，便于后续生成稳定的 schema 顺序。
+     * 以 schema 声明顺序映射 properties；enum 字符串走 LangChain4j enum property，其余字符串走 string property。
      */
-    private Map<String, JsonNode> collectProperties(JsonNode root) {
-        Map<String, JsonNode> properties = new LinkedHashMap<>();
+    private void addProperties(JsonObjectSchema.Builder paramsBuilder, JsonNode root) {
         JsonNode propsNode = root.get("properties");
         if (propsNode == null || !propsNode.isObject()) {
-            return properties;
+            return;
         }
-        propsNode.fields().forEachRemaining(entry -> properties.put(entry.getKey(), entry.getValue()));
-        return properties;
+        propsNode.fields().forEachRemaining(entry -> addProperty(paramsBuilder, entry.getKey(), entry.getValue()));
     }
 
     /**
-     * 灰度阶段只支持字符串参数；如果 schema 为其他类型也先降级为 string 以避免上游调用中断。
+     * 映射单个字符串字段；非 string 类型当前不在契约内，显式拒绝避免误下发错误 schema。
      */
-    private JsonStringSchema buildStringProperty(JsonNode propertyNode) {
+    private void addProperty(JsonObjectSchema.Builder paramsBuilder, String name, JsonNode propertyNode) {
+        if (propertyNode == null || !propertyNode.isObject()) {
+            throw new IllegalArgumentException("tool property schema must be object: " + name);
+        }
+        JsonNode typeNode = propertyNode.get("type");
+        if (typeNode != null && typeNode.isTextual() && !"string".equals(typeNode.asText())) {
+            throw new IllegalArgumentException("only string tool properties are supported: " + name);
+        }
+        String description = null;
+        JsonNode descriptionNode = propertyNode.get("description");
+        if (descriptionNode != null && descriptionNode.isTextual()) {
+            description = descriptionNode.asText();
+        }
+        List<String> enumValues = enumValues(propertyNode);
+        if (!enumValues.isEmpty()) {
+            paramsBuilder.addEnumProperty(name, enumValues, description);
+            return;
+        }
         JsonStringSchema.Builder builder = JsonStringSchema.builder();
+        if (description != null && !description.isBlank()) {
+            builder.description(description);
+        }
+        paramsBuilder.addProperty(name, builder.build());
+    }
+
+    /**
+     * 提取字符串 enum 值，保持 schema 中的枚举顺序供 provider 约束参数。
+     */
+    private List<String> enumValues(JsonNode propertyNode) {
+        List<String> values = new ArrayList<>();
         if (propertyNode != null && propertyNode.isObject()) {
-            JsonNode description = propertyNode.get("description");
-            if (description != null && description.isTextual()) {
-                builder.description(description.asText());
+            JsonNode enumNode = propertyNode.get("enum");
+            if (enumNode != null && enumNode.isArray()) {
+                enumNode.forEach(node -> {
+                    if (node != null && node.isTextual()) {
+                        values.add(node.asText());
+                    }
+                });
             }
         }
-        return builder.build();
+        return values;
     }
 
     /**
      * 优先复用 schema description，仅在为空时才后退到占位语义。
      */
-    private String resolveDescription(JsonObjectSchema parameters, String name) {
+    private String resolveDescription(ProjectActionToolDescriptor descriptor, JsonObjectSchema parameters, String name) {
+        if (descriptor.getDescription() != null && !descriptor.getDescription().isBlank()) {
+            return descriptor.getDescription();
+        }
         if (parameters != null) {
             String fromSchema = parameters.description();
             if (fromSchema != null && !fromSchema.isBlank()) {

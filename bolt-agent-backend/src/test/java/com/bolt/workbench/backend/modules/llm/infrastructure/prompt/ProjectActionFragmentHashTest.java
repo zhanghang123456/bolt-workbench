@@ -21,8 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 /**
- * T06 第四阶段 focused tests：验证 ProjectAction v1 / Repair 增量段进入 prompt hash 落库链路，
- * 且 seed 阶段异常不阻断 Chat 主链路（PromptTemplates 静态访问器仍返回完整原文）。
+ * Native ProjectAction Prompt hash 回归：build profile 通过 native tools 表达项目动作契约。
  */
 class ProjectActionFragmentHashTest {
 
@@ -33,17 +32,14 @@ class ProjectActionFragmentHashTest {
     private final PromptBindingRepository bindingRepository = mock(PromptBindingRepository.class);
 
     /**
-     * Snapshot 比对：两段增量模板写入版本时的 contentHash 必须等于 PromptChecksumCalculator.sha256(content)，
-     * 与主 render/publication 链路同算法、同字节，证明已纳入统一 prompt hash 链路。
+     * Snapshot 比对：native tools 模板写入版本时的 contentHash 必须等于 PromptChecksumCalculator.sha256(content)。
      */
     @Test
-    void shouldPersistBothProjectActionFragmentChecksumsViaPromptChecksumCalculator() {
+    void shouldPersistNativeToolsProfileChecksumViaPromptChecksumCalculator() {
         DatabasePromptTemplateBootstrapSeeder seeder = newSeeder();
-        PromptTemplate v1 = findBuiltIn(PromptTemplates.PROJECT_ACTION_V1_FRAGMENT_ID);
-        PromptTemplate repair = findBuiltIn(PromptTemplates.PROJECT_ACTION_REPAIR_FRAGMENT_ID);
+        PromptTemplate nativeTools = findBuiltIn(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID);
         when(templateRepository.existsByTemplateKey(any(PromptTemplateId.class))).thenReturn(false);
-        when(templateRepository.findDatabaseIdByTemplateKey(v1.getId())).thenReturn(Optional.of(9001L));
-        when(templateRepository.findDatabaseIdByTemplateKey(repair.getId())).thenReturn(Optional.of(9002L));
+        when(templateRepository.findDatabaseIdByTemplateKey(nativeTools.getId())).thenReturn(Optional.of(9002L));
         // seeder.seedOne 取 version.getId() 写入 binding，故 mock save 时回填 id。
         when(versionRepository.save(any(PromptTemplateVersion.class))).thenAnswer(invocation -> {
             PromptTemplateVersion saved = invocation.getArgument(0);
@@ -51,24 +47,22 @@ class ProjectActionFragmentHashTest {
             return saved;
         });
 
-        int inserted = seeder.seed(List.of(v1, repair));
+        int inserted = seeder.seed(List.of(nativeTools));
 
-        assertThat(inserted).isEqualTo(2);
+        assertThat(inserted).isEqualTo(1);
         ArgumentCaptor<PromptTemplateVersion> versions = ArgumentCaptor.forClass(PromptTemplateVersion.class);
-        verify(versionRepository, times(2)).save(versions.capture());
+        verify(versionRepository, times(1)).save(versions.capture());
         assertThat(versions.getAllValues())
                 .extracting(PromptTemplateVersion::getContentHash)
-                .containsExactly(
-                        checksumCalculator.sha256(v1.getContent()),
-                        checksumCalculator.sha256(repair.getContent()));
+                .containsExactly(checksumCalculator.sha256(nativeTools.getContent()));
     }
 
     /**
      * 异常回退不阻断 stream：seed 写库抛 RuntimeException 时 seedIfConfigured 默认 best-effort 不外抛，
-     * 且 Chat 主链路直接读取的 PromptTemplates 静态访问器仍返回完整两段原文，不受 DB 失败影响。
+     * 且 Chat 主链路直接读取的 PromptTemplates fallback 仍返回 native profile 原文，不受 DB 失败影响。
      */
     @Test
-    void shouldNotBreakStreamWhenFragmentHashPersistenceFails() {
+    void shouldNotBreakStreamWhenNativeProfileHashPersistenceFails() {
         DatabasePromptTemplateBootstrapSeeder seeder = newSeeder();
         when(templateRepository.existsByTemplateKey(any(PromptTemplateId.class))).thenReturn(false);
         when(templateRepository.findDatabaseIdByTemplateKey(any(PromptTemplateId.class)))
@@ -78,12 +72,9 @@ class ProjectActionFragmentHashTest {
 
         assertThatCode(seeder::seedIfConfigured).doesNotThrowAnyException();
 
-        // 即便 seed 抛错，Chat 主链路所用静态访问器必须仍返回完整两段原文，stream 不被中断。
-        assertThat(PromptTemplates.projectActionV1Fragment())
-                .contains("ProjectAction v1")
-                .isNotEmpty();
-        assertThat(PromptTemplates.projectActionRepairFragment())
-                .contains("Repair")
+        // 即便 seed 抛错，Chat 主链路所用服务端 fallback 必须仍返回 native tools profile，stream 不被中断。
+        assertThat(PromptTemplates.fallbackContent(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID))
+                .contains("project_write_file")
                 .isNotEmpty();
     }
 

@@ -10,23 +10,23 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * T07 第二阶段：Chat 主链路 native tool calling 灰度闸门 focused test。
- * 验证 SUPPORTED + flag 开 → native；UNSUPPORTED/UNKNOWN/null → 回退；flag 关 → 回退。
+ * ChatNativeToolGate 兼容门面 focused test。
+ * gate 只委托 native-only resolver，UNKNOWN 能力不再触发文本协议 fallback。
  */
 class ChatNativeToolGateTest {
 
     /**
-     * SUPPORTED 且 flag 开 → 闸门打开，输出 MINIMAL_SET 占位 descriptors。
+     * build 默认 native：总开关与 native-tools 开启时输出 BASIC_SET descriptors。
      */
     @Test
     void shouldOpenGateWhenFlagEnabledAndCapabilitySupported() {
         FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService);
 
@@ -36,18 +36,19 @@ class ChatNativeToolGateTest {
         ChatNativeToolSelection selection = gate.select(profile);
 
         assertTrue(selection.isNativeEnabled());
-        assertEquals(ProjectActionToolDescriptors.MINIMAL_SET.size(), selection.getToolDescriptors().size());
+        assertEquals(ProjectActionToolDescriptors.BASIC_SET.size(), selection.getToolDescriptors().size());
         assertEquals(
-                ProjectActionToolDescriptors.MINIMAL_SET.get(0).getName(),
+                ProjectActionToolDescriptors.BASIC_SET.get(0).getName(),
                 selection.getToolDescriptors().get(0).getName());
     }
 
     /**
-     * UNSUPPORTED 能力下 flag 即使开启也必须回退，避免下发不被支持的 tool schema。
+     * UNSUPPORTED 能力只作为诊断字段，不阻断 build native 主路径。
      */
     @Test
-    void shouldFallbackWhenCapabilityUnsupportedEvenIfFlagEnabled() {
+    void shouldNotFallbackWhenCapabilityUnsupportedBecauseCapabilityIsDiagnosticOnly() {
         FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService);
 
@@ -56,17 +57,17 @@ class ChatNativeToolGateTest {
 
         ChatNativeToolSelection selection = gate.select(profile);
 
-        assertFalse(selection.isNativeEnabled());
-        assertTrue(selection.getToolDescriptors().isEmpty());
-        assertSame(ChatNativeToolSelection.disabled(), selection);
+        assertTrue(selection.isNativeEnabled());
+        assertEquals("UNSUPPORTED", selection.getCapabilitySummary().get("toolCalling"));
     }
 
     /**
-     * UNKNOWN 严禁被当作 SUPPORTED 补位，以防未知能力默认走 native 路径。
+     * UNKNOWN 能力不阻断 native，resolver 会把 UNKNOWN 留在 capabilitySummary 中。
      */
     @Test
-    void shouldFallbackWhenCapabilityUnknown() {
+    void shouldEnableWhenCapabilityUnknown() {
         FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService);
 
@@ -74,31 +75,33 @@ class ChatNativeToolGateTest {
 
         ChatNativeToolSelection selection = gate.select(profile);
 
-        assertFalse(selection.isNativeEnabled());
-        assertTrue(selection.getToolDescriptors().isEmpty());
+        assertTrue(selection.isNativeEnabled());
+        assertEquals("UNKNOWN", selection.getCapabilitySummary().get("toolCalling"));
     }
 
     /**
-     * profile 为 null 时同样必须回退，保证主链路异常不会误启闸门。
+     * profile 为 null 时按 UNKNOWN 诊断处理，不阻断 build native 默认路径。
      */
     @Test
-    void shouldFallbackWhenProfileNull() {
+    void shouldEnableWhenProfileNull() {
         FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService);
 
         ChatNativeToolSelection selection = gate.select((ModelCapabilityProfile) null);
 
-        assertFalse(selection.isNativeEnabled());
-        assertTrue(selection.getToolDescriptors().isEmpty());
+        assertTrue(selection.isNativeEnabled());
+        assertEquals("UNKNOWN", selection.getCapabilitySummary().get("toolCalling"));
     }
 
     /**
-     * flag 关闭时，即使 SUPPORTED 也必须回退，灰度闸门优先级高于能力画像。
+     * project-action 总开关关闭时必须 disabled。
      */
     @Test
     void shouldFallbackWhenFlagDisabledEvenIfSupported() {
         FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(false);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(false);
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService);
 
@@ -109,14 +112,16 @@ class ChatNativeToolGateTest {
 
         assertFalse(selection.isNativeEnabled());
         assertTrue(selection.getToolDescriptors().isEmpty());
+        assertEquals("project_action_disabled", selection.getReasonCode());
     }
 
     /**
-     * CapabilitySupport 重载与 profile 重载裁决结果必须一致，避免两个入口产生语义偏差。
+     * CapabilitySupport 重载只影响诊断摘要，不改变 native 默认启用规则。
      */
     @Test
     void shouldDelegateConsistentlyAcrossOverloads() {
         FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService);
 
@@ -126,20 +131,21 @@ class ChatNativeToolGateTest {
         ChatNativeToolSelection nullSupport = gate.select((CapabilitySupport) null);
 
         assertTrue(supported.isNativeEnabled());
-        assertFalse(unsupported.isNativeEnabled());
-        assertFalse(unknown.isNativeEnabled());
-        assertFalse(nullSupport.isNativeEnabled());
+        assertTrue(unsupported.isNativeEnabled());
+        assertTrue(unknown.isNativeEnabled());
+        assertTrue(nullSupport.isNativeEnabled());
     }
 
     /**
-     * T07 第三阶段：validator 拒绝 MINIMAL_SET 时闸门必须强制退为 disabled，避免下发不完整 descriptors。
+     * validator 拒绝 BASIC_SET 时 native mode 必须 disabled，避免下发不完整 descriptors。
      */
     @Test
     void shouldFallbackWhenValidatorRejectsDescriptors() {
         FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ProjectActionValidator validator = mock(ProjectActionValidator.class);
-        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.MINIMAL_SET))
+        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.BASIC_SET))
                 .thenReturn(ProjectActionValidationResult.rejected("TOOL_DESCRIPTOR_INVALID", "forced reject"));
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService, validator);
 
@@ -150,23 +156,25 @@ class ChatNativeToolGateTest {
 
         assertFalse(selection.isNativeEnabled());
         assertTrue(selection.getToolDescriptors().isEmpty());
+        assertEquals("native_tool_descriptor_invalid", selection.getReasonCode());
     }
 
     /**
-     * validator 接受 MINIMAL_SET 时闸门仍然走 native 路径，与未注入 validator 的 legacy 语义对齐。
+     * validator 接受 BASIC_SET 时 gate 仍委托 resolver 输出 native 路径。
      */
     @Test
     void shouldOpenGateWhenValidatorAccepts() {
         FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
+        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ProjectActionValidator validator = mock(ProjectActionValidator.class);
-        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.MINIMAL_SET))
+        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.BASIC_SET))
                 .thenReturn(ProjectActionValidationResult.accepted());
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService, validator);
 
         ChatNativeToolSelection selection = gate.select(CapabilitySupport.SUPPORTED);
 
         assertTrue(selection.isNativeEnabled());
-        assertEquals(ProjectActionToolDescriptors.MINIMAL_SET.size(), selection.getToolDescriptors().size());
+        assertEquals(ProjectActionToolDescriptors.BASIC_SET.size(), selection.getToolDescriptors().size());
     }
 }

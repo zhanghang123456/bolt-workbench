@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
 /**
- * 生成 T06 协议回放所需的固定假流，专门用于验证 legacy + ProjectAction v1 wire format 并存。
+ * 生成本地协议回放所需的固定假流，专门用于验证 structured ProjectAction wire format。
  */
 @Component
 @RequiredArgsConstructor
@@ -32,8 +32,7 @@ public class FakeChatStreamFactory {
     private final ProjectActionStreamEventMapper projectActionStreamEventMapper;
 
     /**
-     * 输出最小必需事件序列：保留 legacy <boltArtifact>/<boltAction> token 以依赖 T06 回放测试，
-     * 同时补充 ProjectAction v1 结构化事件（artifact.open → file.open → file.delta → file.close → artifact.close）。
+     * 输出最小必需事件序列：ProjectAction v1 结构化事件（artifact.open → file.open → file.delta → file.close → artifact.close）。
      */
     public Flux<StreamEventDto> create(ChatExecutionCommand command) {
         String traceId = command == null || command.getRequestContext() == null
@@ -42,10 +41,6 @@ public class FakeChatStreamFactory {
         long byteLength = FAKE_FILE_CONTENT.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         List<StreamEventDto> events = List.of(
                 chatProgressCoordinator.createProgressEvent(traceId, RESPONSE_PHASE, "in-progress", 5, RESPONSE_IN_PROGRESS),
-                chatStreamEventMapper.token(traceId, "<boltArtifact id=\"fake-artifact\" title=\"Fake Replay\">"),
-                chatStreamEventMapper.token(traceId, "<boltAction type=\"file\" filePath=\"src/App.tsx\">"),
-                chatStreamEventMapper.token(traceId, FAKE_FILE_CONTENT),
-                chatStreamEventMapper.token(traceId, "</boltAction></boltArtifact>"),
                 projectActionStreamEventMapper.artifactOpen(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, 1, "Fake Replay"),
                 projectActionStreamEventMapper.fileOpen(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 2, FAKE_FILE_PATH, "write"),
                 projectActionStreamEventMapper.fileDelta(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 3, FAKE_FILE_CONTENT),

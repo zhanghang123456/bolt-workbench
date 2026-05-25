@@ -45,6 +45,7 @@ class ProviderModelFactoryRouterTest {
         ChatModel openRouterModel = router.createChatModel(runtimeProfile("OpenRouter", "openai/gpt-4o", "https://openrouter.ai/api/v1", "sk-router"));
         ChatModel anthropicModel = router.createChatModel(runtimeProfile("Anthropic", "claude-sonnet-4-20250514", "https://anthropic.example.com/v1", "sk-anthropic"));
         ChatModel googleModel = router.createChatModel(runtimeProfile("Google", "gemini-2.0-flash", "https://google.example.com/v1beta", "sk-google"));
+        ChatModel deepseekModel = router.createChatModel(runtimeProfile("DeepSeek", "deepseek-v4-flash", "https://api.deepseek.com", "sk-deepseek"));
         ChatModel ollamaModel = router.createChatModel(runtimeProfile("Ollama", "llama3.1:8b", "http://localhost:11434", null));
         ChatModel lmStudioModel = router.createChatModel(runtimeProfile("LMStudio", "local-model", "http://localhost:1234", null));
         StreamingChatModel streamingModel = router.createStreamingChatModel(runtimeProfile("OpenAILike", "foo/bar-model", "https://compatible.example.com/v1", "sk-compatible"));
@@ -52,6 +53,7 @@ class ProviderModelFactoryRouterTest {
         assertInstanceOf(OpenAiChatModel.class, openRouterModel);
         assertInstanceOf(AnthropicChatModel.class, anthropicModel);
         assertInstanceOf(GoogleAiGeminiChatModel.class, googleModel);
+        assertInstanceOf(OpenAiChatModel.class, deepseekModel);
         assertInstanceOf(OllamaChatModel.class, ollamaModel);
         assertEquals("https://openrouter.ai/api/v1", readNestedString(openRouterModel, "client", "baseUrl"));
         assertTrue(readNestedMap(openRouterModel, "client", "defaultHeaders").toString().contains("Authorization=Bearer sk-router"));
@@ -59,6 +61,8 @@ class ProviderModelFactoryRouterTest {
         assertEquals("sk-anthropic", readNestedString(anthropicModel, "client", "apiKey"));
         assertEquals("https://google.example.com/v1beta", readNestedString(googleModel, "geminiService", "baseUrl"));
         assertEquals("sk-google", readNestedString(googleModel, "geminiService", "apiKey"));
+        assertEquals("https://api.deepseek.com", readNestedString(deepseekModel, "client", "baseUrl"));
+        assertTrue(readNestedMap(deepseekModel, "client", "defaultHeaders").toString().contains("Authorization=Bearer sk-deepseek"));
         assertEquals("http://host.docker.internal:11434", readNestedString(ollamaModel, "client", "baseUrl"));
         assertEquals("http://host.docker.internal:1234/v1", readNestedString(lmStudioModel, "client", "baseUrl"));
         assertEquals("https://compatible.example.com/v1", readNestedString(streamingModel, "client", "baseUrl"));

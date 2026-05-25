@@ -152,16 +152,21 @@ public class DatabasePromptTemplateBootstrapSeeder {
     }
 
     /**
-     * 在 chat 主模板版本中沉淀 legacy artifact 输出协议，供后续 structured output 迁移追踪。
+     * 在 chat 主模板版本中记录当前输出契约；build profile 使用 native ProjectAction tools。
      */
     private Map<String, Object> outputContract(PromptTemplateSeedDescriptor descriptor) {
         String key = descriptor.templateId().value();
+        if (PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID.value().equals(key)) {
+            return Map.of(
+                    "protocol", "native-project-action-tools-v1",
+                    "nativeToolMode", true,
+                    "toolDescriptorVersion", "project-action.v1",
+                    "tools", List.of("project_write_file", "project_run_command"));
+        }
         if (key.startsWith("chat.main")) {
             return Map.of(
-                    "protocol", "legacy-bolt-artifact-v1",
-                    "requiresArtifactWrapper", true,
-                    "actionTags", List.of("boltArtifact", "boltAction"),
-                    "structuredEvents", "projectAction-v1-compatible");
+                    "protocol", "assistant-visible-text",
+                    "nativeToolMode", false);
         }
         return Map.of();
     }

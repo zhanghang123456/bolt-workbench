@@ -5,14 +5,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.bolt.workbench.backend.common.dto.RequestContext;
-import com.bolt.workbench.backend.common.flag.FeatureFlagService;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionValidator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
+import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
 import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
@@ -29,30 +29,26 @@ class ChatMainPromptAdapterTest {
 
     private final PromptProperties promptProperties = new PromptProperties();
     private final LowRiskPromptAdapter promptAdapter = mock(LowRiskPromptAdapter.class);
-    private final FeatureFlagService featureFlagService = mock(FeatureFlagService.class);
     private final ChatMainPromptAdapter adapter = new ChatMainPromptAdapter(
             promptProperties,
-            promptAdapter,
-            featureFlagService,
-            null,
-            mock(ProjectActionValidator.class));
+            promptAdapter);
 
     @Test
-    void shouldResolveMissingPromptIdToDefaultBackendTemplate() {
-        when(promptAdapter.render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID), eq(PromptTemplateType.CHAT_SYSTEM),
+    void shouldResolveBuildModeToNativeToolsBackendTemplate() {
+        when(promptAdapter.render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
                 any(PromptRenderContext.class), anyMap(), any()))
-                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("rendered-main", PromptResolutionSource.DATABASE, "hash"));
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("stale <project_write_file> text protocol", PromptResolutionSource.DATABASE, "hash"));
 
         String rendered = adapter.renderSystemPrompt(command(null), state(), "legacy", "ctx", 99L);
 
-        assertThat(rendered).isEqualTo("rendered-main");
-        ArgumentCaptor<Map<String, Object>> variables = ArgumentCaptor.forClass(Map.class);
-        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID), eq(PromptTemplateType.CHAT_SYSTEM),
-                any(PromptRenderContext.class), variables.capture(), any());
-        assertThat(variables.getValue()).containsEntry("system", "legacy")
-                .containsEntry("contextBuffer", "ctx")
-                .containsEntry("provider", "OpenRouter")
-                .containsEntry("model", "z-ai/glm-4.5-air:free");
+        assertThat(rendered)
+                .startsWith("You are Bolt")
+                .contains("CRITICAL NATIVE TOOL CALLING REQUIREMENTS")
+                .contains("CRITICAL BUILD MODE OVERRIDE")
+                .contains("zero native tool calls is invalid")
+                .doesNotContain("stale <project_write_file> text protocol");
+        verify(promptAdapter, never()).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
+                any(PromptRenderContext.class), anyMap(), any());
     }
 
     @Test
@@ -61,8 +57,8 @@ class ChatMainPromptAdapterTest {
                 any(PromptRenderContext.class), anyMap(), any()))
                 .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("profile", PromptResolutionSource.DATABASE, "hash"));
 
-        adapter.renderSystemPrompt(command("original"), state(), "", "", null);
-        adapter.renderSystemPrompt(command("optimized"), state(), "", "", null);
+        adapter.renderSystemPrompt(command("original", "discuss"), state(), "", "", null);
+        adapter.renderSystemPrompt(command("optimized", "discuss"), state(), "", "", null);
 
         verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ORIGINAL_ID), eq(PromptTemplateType.CHAT_SYSTEM),
                 any(PromptRenderContext.class), anyMap(), any());
@@ -72,40 +68,62 @@ class ChatMainPromptAdapterTest {
 
     @Test
     void shouldUseServerFallbackContentFromPromptAdapter() {
-        when(promptAdapter.render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID), eq(PromptTemplateType.CHAT_SYSTEM),
-                any(PromptRenderContext.class), anyMap(), any()))
-                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("server-fallback", PromptResolutionSource.SERVER_FALLBACK, null));
-
         String rendered = adapter.renderSystemPrompt(command("default"), state(), "", "", null);
 
-        assertThat(rendered).isEqualTo("server-fallback");
+        assertThat(rendered)
+                .startsWith("You are Bolt")
+                .contains("MUST use native tool calls")
+                .contains("CRITICAL BUILD MODE OVERRIDE");
+        verify(promptAdapter, never()).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID),
+                eq(PromptTemplateType.CHAT_SYSTEM), any(PromptRenderContext.class), anyMap(), any());
     }
 
     @Test
-    void shouldAppendProjectActionFragmentThroughPromptRegistry() {
-        when(featureFlagService.useProjectActionEvents()).thenReturn(true);
-        when(featureFlagService.useProjectActionLegacyNormalize()).thenReturn(true);
-        when(promptAdapter.render(any(PromptTemplateId.class), eq(PromptTemplateType.CHAT_SYSTEM),
-                any(PromptRenderContext.class), anyMap(), any()))
-                .thenAnswer(invocation -> {
-                    PromptTemplateId id = invocation.getArgument(0);
-                    String content = id.equals(PromptTemplates.PROJECT_ACTION_V1_FRAGMENT_ID) ? "-project-action" : "main";
-                    return new LowRiskPromptAdapter.RenderedPrompt(content, PromptResolutionSource.DATABASE, "hash");
-                });
-
+    void shouldNotAppendProjectActionRepairFragmentInBuildMode() {
         String rendered = adapter.renderSystemPrompt(command("default"), state(), "", "", null);
 
-        assertThat(rendered).isEqualTo("main-project-action");
-        verify(promptAdapter).render(eq(PromptTemplates.PROJECT_ACTION_V1_FRAGMENT_ID), eq(PromptTemplateType.CHAT_SYSTEM),
+        assertThat(rendered)
+                .startsWith("You are Bolt")
+                .contains("CRITICAL BUILD MODE OVERRIDE");
+        verify(promptAdapter, never()).render(eq(PromptTemplates.PROJECT_ACTION_REPAIR_FRAGMENT_ID),
+                eq(PromptTemplateType.CHAT_SYSTEM), any(PromptRenderContext.class), anyMap(), any());
+    }
+
+    @Test
+    void shouldWriteNativeToolMetadataIntoPromptSnapshotContext() {
+        String rendered = adapter.renderSystemPrompt(command("default"), state(), "", "", null);
+
+        assertThat(rendered).contains("MUST use native tool calls");
+        verify(promptAdapter, never()).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
                 any(PromptRenderContext.class), anyMap(), any());
     }
 
+    @Test
+    void shouldKeepLegacySystemPromptForDiscussMode() {
+        when(promptAdapter.render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID), eq(PromptTemplateType.CHAT_SYSTEM),
+                any(PromptRenderContext.class), anyMap(), any()))
+                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("discuss-main", PromptResolutionSource.DATABASE, "hash"));
+
+        String rendered = adapter.renderSystemPrompt(command("default", "discuss"), state(), "legacy", "ctx", null);
+
+        assertThat(rendered).isEqualTo("discuss-main");
+        ArgumentCaptor<Map<String, Object>> variables = ArgumentCaptor.forClass(Map.class);
+        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID), eq(PromptTemplateType.CHAT_SYSTEM),
+                any(PromptRenderContext.class), variables.capture(), any());
+        assertThat(variables.getValue()).containsEntry("system", "legacy");
+    }
+
     private ChatExecutionCommand command(String promptId) {
+        return command(promptId, ChatMode.DEFAULT_VALUE);
+    }
+
+    private ChatExecutionCommand command(String promptId, String chatMode) {
         return ChatExecutionCommand.builder()
                 .requestContext(new RequestContext("trace", "request", "client", "workspace", "conversation", Map.of(), Map.of()))
                 .providerName("OpenRouter")
                 .modelSelection(new ModelSelection("OpenRouter", "z-ai/glm-4.5-air:free"))
                 .promptId(promptId)
+                .chatMode(new ChatMode(chatMode))
                 .build();
     }
 

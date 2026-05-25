@@ -7,11 +7,13 @@ import com.bolt.workbench.backend.modules.chat.application.command.ChatExecution
 import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.ChatProjectActionStreamEmitter;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.ChatProjectActionStreamEmitterFactory;
 import com.bolt.workbench.backend.modules.chat.application.prompt.ChatMainPromptAdapter;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolGate;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolSelection;
+import com.bolt.workbench.backend.modules.chat.application.tool.NativeProjectActionEmissionResult;
+import com.bolt.workbench.backend.modules.chat.application.tool.NativeProjectActionEmitter;
+import com.bolt.workbench.backend.modules.chat.application.tool.ProjectActionNativeModeResolver;
+import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolSpecificationMapper;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
@@ -45,6 +47,7 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.NativeToolCallEvent;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
 import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
@@ -56,6 +59,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
@@ -95,16 +99,15 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ChatMainPromptAdapter chatMainPromptAdapter;
     private final boolean fakeStreamEnabled;
     private final Duration cancellationPollInterval;
-    /**
-     * ProjectAction v1 发射器工厂：T05 主链路接入点。
-     * 关闭全部 feature flag 或非 build 模式时，工厂返回 disabled 发射器，行为与旧链路一致。
-     */
-    private final ChatProjectActionStreamEmitterFactory chatProjectActionStreamEmitterFactory;
+    /** native tool calls 到 ProjectAction SSE 的主链路发射器；未注入时仅保留 token/usage 兼容路径。 */
+    private NativeProjectActionEmitter nativeProjectActionEmitter;
     /**
      * T07 第二阶段：native tool calling 灰度闸门。
-     * setter 注入，未注入或 flag 关闭时维持 T05 legacy normalize 行为。
+     * setter 注入，未注入或 flag 关闭时仅关闭 native tools，不再自动回退文本项目动作协议。
      */
     private ChatNativeToolGate chatNativeToolGate;
+    /** native-only 模式解析器：按 chatMode/feature/capability 决定是否下发项目工具。 */
+    private ProjectActionNativeModeResolver projectActionNativeModeResolver;
 
     /**
      * T07 第三阶段子阶段 B：将 native tool 描述符映射为 LangChain4j ToolSpecification 的适配器。
@@ -113,7 +116,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private ProjectActionToolSpecificationMapper projectActionToolSpecificationMapper;
 
     /**
-     * T05：保留 16 参重载供现有测试使用；不传入 ProjectAction 工厂时 emitter 走 disabled 分支，与旧链路等价。
+     * 保留 15 参重载供现有测试与旧装配入口使用；真实主链路统一走 native tool calls。
      */
     public DefaultChatApplicationService(
             FakeChatStreamFactory fakeChatStreamFactory,
@@ -147,46 +150,9 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 contextProperties,
                 fakeStreamEnabled,
                 cancellationPollInterval,
-                null);
+                (ObjectProvider<ChatMainPromptAdapter>) null);
     }
 
-    public DefaultChatApplicationService(
-            FakeChatStreamFactory fakeChatStreamFactory,
-            ContextPreparationApplicationService contextPreparationApplicationService,
-            LlmCallApplicationService llmCallApplicationService,
-            ChatStreamEventMapper chatStreamEventMapper,
-            ChatProgressCoordinator chatProgressCoordinator,
-            ChatContinuationOrchestrator chatContinuationOrchestrator,
-            ChatPersistenceOrchestrator chatPersistenceOrchestrator,
-            ChatRunRecorder chatRunRecorder,
-            ChatRunStateGateway chatRunStateGateway,
-            ContextSnapshotRecorder contextSnapshotRecorder,
-            ChatUsageAccumulator chatUsageAccumulator,
-            ChatExceptionMapper chatExceptionMapper,
-            com.bolt.workbench.backend.modules.context.application.ContextProperties contextProperties,
-            @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled,
-            @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval,
-            ChatProjectActionStreamEmitterFactory chatProjectActionStreamEmitterFactory) {
-        // T05：测试使用构造器补上 ProjectAction 工厂；其他参数全部透传给完整构造器，不动 prompt adapter。
-        this(
-                fakeChatStreamFactory,
-                contextPreparationApplicationService,
-                llmCallApplicationService,
-                chatStreamEventMapper,
-                chatProgressCoordinator,
-                chatContinuationOrchestrator,
-                chatPersistenceOrchestrator,
-                chatRunRecorder,
-                chatRunStateGateway,
-                contextSnapshotRecorder,
-                chatUsageAccumulator,
-                chatExceptionMapper,
-                contextProperties,
-                fakeStreamEnabled,
-                cancellationPollInterval,
-                null,
-                chatProjectActionStreamEmitterFactory);
-    }
 
     @Autowired
     public DefaultChatApplicationService(
@@ -205,8 +171,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             com.bolt.workbench.backend.modules.context.application.ContextProperties contextProperties,
             @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled,
             @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval,
-            ObjectProvider<ChatMainPromptAdapter> chatMainPromptAdapterProvider,
-            ChatProjectActionStreamEmitterFactory chatProjectActionStreamEmitterFactory) {
+            ObjectProvider<ChatMainPromptAdapter> chatMainPromptAdapterProvider) {
         this.fakeChatStreamFactory = fakeChatStreamFactory;
         this.contextPreparationApplicationService = contextPreparationApplicationService;
         this.llmCallApplicationService = llmCallApplicationService;
@@ -223,17 +188,23 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         this.chatMainPromptAdapter = chatMainPromptAdapterProvider == null ? null : chatMainPromptAdapterProvider.getIfAvailable();
         this.fakeStreamEnabled = fakeStreamEnabled;
         this.cancellationPollInterval = cancellationPollInterval;
-        // T05：ProjectAction 发射器工厂为可选注入，为空时退化为 disabled 发射器，与旧链路等价。
-        this.chatProjectActionStreamEmitterFactory = chatProjectActionStreamEmitterFactory;
     }
 
     /**
      * T07 第二阶段：setter 注入 native tool calling 灰度闸门，避免改动现有 3 个构造器签名。
-     * 未注入时 selectNativeTools 强制返回 disabled，与 T05 legacy normalize 路径一致。
+     * 未注入时 selectNativeTools 强制返回 disabled，只保留普通 token/usage 兼容路径。
      */
     @Autowired(required = false)
     public void setChatNativeToolGate(ChatNativeToolGate chatNativeToolGate) {
         this.chatNativeToolGate = chatNativeToolGate;
+    }
+
+    /**
+     * 注入 native mode resolver；存在时优先使用它，确保 discuss 模式禁用项目动作。
+     */
+    @Autowired(required = false)
+    public void setProjectActionNativeModeResolver(ProjectActionNativeModeResolver projectActionNativeModeResolver) {
+        this.projectActionNativeModeResolver = projectActionNativeModeResolver;
     }
 
     /**
@@ -243,6 +214,14 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     @Autowired(required = false)
     public void setProjectActionToolSpecificationMapper(ProjectActionToolSpecificationMapper projectActionToolSpecificationMapper) {
         this.projectActionToolSpecificationMapper = projectActionToolSpecificationMapper;
+    }
+
+    /**
+     * 注入 native ProjectAction emitter；测试未注入时主链路不会回退到文本项目动作协议。
+     */
+    @Autowired(required = false)
+    public void setNativeProjectActionEmitter(NativeProjectActionEmitter nativeProjectActionEmitter) {
+        this.nativeProjectActionEmitter = nativeProjectActionEmitter;
     }
 
     /**
@@ -289,8 +268,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         } catch (Exception ex) {
             return emitPreflightError(traceId, command, executionState, ex);
         }
-        // T05：创建 ProjectAction 发射器，为该次请求全程复用；flag/chatMode 不满足时工厂返回 disabled 发射器。
-        ChatProjectActionStreamEmitter projectActionEmitter = createProjectActionEmitter(traceId, executionState, command);
         Flux<StreamEventDto> stream = Flux.concat(
                         Flux.fromIterable(contextOutput.prefixEvents()),
                         Flux.fromIterable(buildBeginMetadataEvents(traceId, persistenceSession, executionState)),
@@ -301,35 +278,10 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                                 contextOutput.withContextSnapshotId(contextSnapshotId),
                                 executionState,
                                 contextOutput.messages(),
-                                preparedExecution,
-                                projectActionEmitter),
-                        Flux.defer(() -> {
-                            // 成功尾部先补发任何未关闭的 artifact close，保证不出现悬挂 open。
-                            java.util.List<StreamEventDto> tail = new java.util.ArrayList<>(projectActionEmitter.closeOpenArtifacts());
-                            tail.addAll(buildSuccessTailEvents(traceId, command, executionState));
-                            return Flux.fromIterable(tail);
-                        }))
-                .onErrorResume(error -> handleStreamingError(traceId, command, executionState, projectActionEmitter, error));
+                                preparedExecution),
+                        Flux.defer(() -> Flux.fromIterable(buildSuccessTailEvents(traceId, command, executionState))))
+                .onErrorResume(error -> handleStreamingError(traceId, command, executionState, error));
         return withRunLock(executionState, stream);
-    }
-
-    /**
-     * T05：依据 traceId/runId/chatMode 创建 ProjectAction 发射器；工厂未注入时退化为 disabled。
-     */
-    private ChatProjectActionStreamEmitter createProjectActionEmitter(
-            String traceId,
-            ChatExecutionState executionState,
-            ChatExecutionCommand command) {
-        if (chatProjectActionStreamEmitterFactory == null) {
-            return ChatProjectActionStreamEmitter.disabled();
-        }
-        String emitterRunId = resolveRunId(executionState);
-        if (emitterRunId == null) {
-            emitterRunId = traceId;
-        }
-        String chatModeValue = com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode
-                .resolveValue(command == null ? null : command.getChatMode());
-        return chatProjectActionStreamEmitterFactory.create(traceId, emitterRunId, chatModeValue);
     }
 
     /**
@@ -341,37 +293,58 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ContextOutput contextOutput,
             ChatExecutionState executionState,
             List<ChatMessage> messages,
-            LlmCallApplicationService.PreparedExecution preparedExecution,
-            ChatProjectActionStreamEmitter projectActionEmitter) {
+            LlmCallApplicationService.PreparedExecution preparedExecution) {
         Flux<Long> cancellationSignal = createCancellationPollingSignal(executionState);
         StringBuilder assistantResponse = new StringBuilder();
-        return llmCallApplicationService.streamPreparedExecution(
-                        preparedExecution,
-                        result -> recordSegmentCompletion(executionState, result))
+        List<NativeToolCallEvent> nativeToolCalls = new ArrayList<>();
+        Consumer<LlmTextResult> completionConsumer = result -> recordSegmentCompletion(executionState, result);
+        Flux<String> tokenFlux = isNativeToolModeEnabled(executionState)
+                ? llmCallApplicationService.streamPreparedExecution(preparedExecution, completionConsumer, nativeToolCalls::add)
+                : llmCallApplicationService.streamPreparedExecution(preparedExecution, completionConsumer);
+        return tokenFlux
                 .map(token -> mapTokenEvent(traceId, token, executionState, assistantResponse))
                 .takeUntilOther(cancellationSignal)
-                // T05：本段 token 输出后、续写之前，基于 executionState 累计文本补发本段的 ProjectAction 事件（同一 emitter 跨段去重）。
-                .concatWith(Flux.defer(() -> Flux.fromIterable(
-                        projectActionEmitter.emit(safeAssistantContent(executionState)))))
+                // T06：本段完成后只消费 native tool calls，不再解析 assistant 文本中的 XML-like 项目动作协议。
+                .concatWith(Flux.defer(() -> emitNativeProjectActions(traceId, executionState, nativeToolCalls)))
                 .concatWith(Flux.defer(() -> continueIfNecessary(
                         traceId,
                         command,
                         contextOutput,
                         executionState,
                         messages,
-                        assistantResponse.toString(),
-                        projectActionEmitter)));
+                        assistantResponse.toString())));
     }
 
     /**
-     * 读取 executionState 的 assistant 累计文本；未提供时退化为空串，避免 NPE。
+     * 将本段 native tool calls 转为 ProjectAction SSE；无调用时留给终态 no-call 判定处理。
      */
-    private static String safeAssistantContent(ChatExecutionState executionState) {
-        if (executionState == null) {
-            return "";
+    private Flux<StreamEventDto> emitNativeProjectActions(
+            String traceId,
+            ChatExecutionState executionState,
+            List<NativeToolCallEvent> nativeToolCalls) {
+        if (!isNativeToolModeEnabled(executionState) || nativeToolCalls == null || nativeToolCalls.isEmpty()) {
+            return Flux.empty();
         }
-        String content = executionState.getAssistantContent();
-        return content == null ? "" : content;
+        executionState.recordNativeToolCalls(nativeToolCalls.size());
+        if (nativeProjectActionEmitter == null) {
+            executionState.recordNativeFailureCode("native_tool_schema_error");
+            return Flux.error(nativeToolFailure("native_tool_schema_error", "Native ProjectAction emitter is not configured"));
+        }
+        String runId = resolveRunId(executionState);
+        NativeProjectActionEmissionResult result = nativeProjectActionEmitter.emit(
+                traceId,
+                runId == null ? traceId : runId,
+                nativeToolCalls);
+        executionState.recordNativeEmission(
+                result.getAcceptedActionCount(),
+                result.getRejectedActionCount(),
+                result.getFilePaths(),
+                result.getContentHashes(),
+                result.getValidationCodes());
+        if (result.getRejectedActionCount() > 0) {
+            executionState.recordNativeFailureCode("native_tool_validation_failed");
+        }
+        return Flux.fromIterable(result.getEvents());
     }
 
     /**
@@ -468,7 +441,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 ProviderRuntimeUseCase.CHAT_STREAM);
         applyRuntimeMetadata(executionState, preparedExecution);
         // T07：在主链路准备点选路 native vs legacy normalize，并在闸门开启时把 ToolSpecification 写回 LlmExecutionOptions。
-        ChatNativeToolSelection nativeToolSelection = selectNativeToolSelection(preparedExecution);
+        ChatNativeToolSelection nativeToolSelection = selectNativeToolSelection(command, preparedExecution);
         applyNativeToolWiring(preparedExecution, nativeToolSelection);
         // T07 Block 7：将 LlmExecutionOptions.nativeToolMode 同步到 ChatExecutionState，供后续 segment 直接判定。
         syncNativeToolModeToState(executionState, preparedExecution.getOptions());
@@ -478,7 +451,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     /**
      * T07 第三阶段子阶段 B：闸门开启时将描述符映射为 ToolSpecification 写回 LlmExecutionOptions，
      * 并把 nativeToolMode 置为 true 供下游 LangChain4jMessageMapper 透传给 LLM。
-     * mapper 未注入、options 为空或 specs 为空时都降级为不写回，保持 legacy normalize 路径可用。
+     * mapper 未注入、options 为空或 specs 为空时都降级为不写回，不重新接回文本项目动作协议。
      */
     private void applyNativeToolWiring(
             LlmCallApplicationService.PreparedExecution preparedExecution,
@@ -500,11 +473,29 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         }
         options.setToolSpecifications(specs);
         options.setNativeToolMode(true);
+        options.setNativeToolSchemaHash(selection.getToolSchemaHash());
+        options.setNativeToolStrictStatus(selection.isStrictMode() ? "strict_supported" : strictStatus(selection));
+        if (preparedExecution.getNativeToolMode() == null || !preparedExecution.getNativeToolMode()) {
+            log.debug("PreparedExecution nativeToolMode remains immutable; options carry effective native mode");
+        }
+    }
+
+    /**
+     * strictToolCalling 只用于观测，UNKNOWN/UNSUPPORTED 均按普通 schema 下发并继续依赖 validator。
+     */
+    private String strictStatus(ChatNativeToolSelection selection) {
+        String strict = selection == null || selection.getCapabilitySummary() == null
+                ? null
+                : selection.getCapabilitySummary().get("strictToolCalling");
+        if (strict == null || strict.isBlank()) {
+            return "strict_unknown";
+        }
+        return "SUPPORTED".equalsIgnoreCase(strict) ? "strict_supported" : "strict_" + strict.toLowerCase(java.util.Locale.ROOT);
     }
 
     /**
      * T07 Block 7：将 native tool calling 启用状态从 options 同步到 ChatExecutionState，
-     * 仅在 enabled=true 时置位，避免覆盖已启用的状态；null / legacy 路径保持不变。
+     * 仅在 enabled=true 时置位，避免覆盖已启用的状态；null / disabled 路径保持不变。
      * 提升为包可见静态以便单测独立验证，不拼拼依赖主服务实例。
      */
     static boolean syncNativeToolModeToState(ChatExecutionState executionState, LlmExecutionOptions options) {
@@ -514,28 +505,37 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         boolean enabled = options != null && options.nativeToolModeEnabled();
         if (enabled) {
             executionState.setNativeToolModeEnabled(true);
+            executionState.recordNativeToolSchema(options.getNativeToolSchemaHash(), ProjectActionToolDescriptors.SCHEMA_VERSION);
         }
         return enabled;
     }
 
     /**
      * 从 PreparedExecution 中取出 capability profile，交由 ChatNativeToolGate 裁决；
-     * 未注入 gate、profile 缺失或非 SUPPORTED 时统一回退到 T05 legacy normalize 路径。
+     * 未注入 gate 或命中 disabled 条件时统一关闭 native tools，不再消费 legacy 文本项目动作 emitter。
      */
-    private ChatNativeToolSelection selectNativeToolSelection(LlmCallApplicationService.PreparedExecution preparedExecution) {
-        if (chatNativeToolGate == null) {
-            return ChatNativeToolSelection.disabled();
-        }
+    private ChatNativeToolSelection selectNativeToolSelection(
+            ChatExecutionCommand command,
+            LlmCallApplicationService.PreparedExecution preparedExecution) {
         ModelCapabilityProfile capability = preparedExecution == null
                 || preparedExecution.getBridge() == null
                 || preparedExecution.getBridge().getRuntimeProfile() == null
                 ? null
                 : preparedExecution.getBridge().getRuntimeProfile().getCapability();
-        ChatNativeToolSelection selection = chatNativeToolGate.select(capability);
+        ChatNativeToolSelection selection;
+        if (projectActionNativeModeResolver != null) {
+            selection = projectActionNativeModeResolver.resolve(
+                    ChatMode.resolveValue(command == null ? null : command.getChatMode()),
+                    capability);
+        } else if (chatNativeToolGate != null) {
+            selection = chatNativeToolGate.select(capability);
+        } else {
+            selection = ChatNativeToolSelection.disabled();
+        }
         if (selection.isNativeEnabled()) {
             log.info("ProjectAction native tool calling gate=open, descriptors={}", selection.getToolDescriptors().size());
         } else if (log.isDebugEnabled()) {
-            log.debug("ProjectAction native tool calling gate=closed, falling back to legacy normalize");
+            log.debug("ProjectAction native tool calling gate=closed, reason={}", selection.getReasonCode());
         }
         return selection;
     }
@@ -949,8 +949,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ContextOutput contextOutput,
             ChatExecutionState executionState,
             List<ChatMessage> messages,
-            String assistantResponse,
-            ChatProjectActionStreamEmitter projectActionEmitter) {
+            String assistantResponse) {
         ChatContinuationOrchestrator.ContinuationPlan continuationPlan = chatContinuationOrchestrator.planNextSegment(
                 command,
                 executionState,
@@ -963,6 +962,10 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                     "Cannot continue message: Maximum segments reached"));
         }
         if (!continuationPlan.shouldContinue()) {
+            if (isNativeToolModeEnabled(executionState) && executionState.getNativeToolCallCount() <= 0) {
+                executionState.recordNativeFailureCode("native_tool_no_call");
+                return Flux.error(nativeToolFailure("native_tool_no_call", "Provider did not return native project tool calls"));
+            }
             return Flux.empty();
         }
         LlmCallApplicationService.PreparedExecution continuationExecution = prepareStreamingExecution(
@@ -970,15 +973,30 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 contextOutput,
                 executionState,
                 continuationPlan.nextMessages());
-        // T05：续写复用同一个 ProjectAction 发射器，保证跨段去重 / sequence 连续。
         return streamResponseSegments(
                 traceId,
                 command,
                 contextOutput,
                 executionState,
                 continuationPlan.nextMessages(),
-                continuationExecution,
-                projectActionEmitter);
+                continuationExecution);
+    }
+
+    /**
+     * native tool 模式下的主链路故障统一带上契约 code，且绝不回退到文本项目动作协议。
+     */
+    private BizException nativeToolFailure(String code, String message) {
+        return new BizException(
+                ErrorCodes.INVALID_REQUEST,
+                message,
+                details("nativeFailureCode", code));
+    }
+
+    /**
+     * native 模式判定只读取执行态，避免完成阶段再次解析 provider 或 capability。
+     */
+    private boolean isNativeToolModeEnabled(ChatExecutionState executionState) {
+        return executionState != null && executionState.isNativeToolModeEnabled();
     }
 
     /**
@@ -1016,17 +1034,12 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             String traceId,
             ChatExecutionCommand command,
             ChatExecutionState executionState,
-            ChatProjectActionStreamEmitter projectActionEmitter,
             Throwable error) {
         if (executionState == null || !executionState.isResponseStarted() || !executionState.markErrorEmitted()) {
             return Flux.error(error);
         }
         ChatPersistenceSession terminalSession = persistAbnormalTerminal(command, executionState, error);
-        // T05：失败/取消/timeout 不得出现悬挂 ProjectAction open，在终态 metadata + error 事件之前补发 close。
         java.util.List<StreamEventDto> events = new java.util.ArrayList<>();
-        if (projectActionEmitter != null) {
-            events.addAll(projectActionEmitter.closeOpenArtifacts());
-        }
         events.add(buildTerminalMetadataEvent(traceId, terminalSession, executionState, error));
         events.add(chatExceptionMapper.toErrorEvent(traceId, error));
         return Flux.fromIterable(events);
@@ -1058,7 +1071,20 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         return chatPersistenceOrchestrator.complete(
                 command,
                 executionState,
-                executionState == null ? null : executionState.getAssistantContent());
+                assistantContentForPersistence(executionState));
+    }
+
+    /**
+     * native tools 可只返回 tool calls；无可见说明时按契约保存短摘要而不是空 assistant message。
+     */
+    private String assistantContentForPersistence(ChatExecutionState executionState) {
+        String content = executionState == null ? null : executionState.getAssistantContent();
+        if ((content == null || content.isBlank())
+                && isNativeToolModeEnabled(executionState)
+                && executionState.getNativeToolCallCount() > 0) {
+            return "Generated project files via native tool calls.";
+        }
+        return content;
     }
 
     /**
@@ -1108,6 +1134,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             Throwable error) {
         Map<String, Object> metadata = new LinkedHashMap<>(buildChatRunMetadata(session, executionState));
         putIfPresent(metadata, "terminalStatus", resolveTerminalStatus(error));
+        putIfPresent(metadata, "nativeFailureCode", resolveNativeFailureCode(error));
         return chatStreamEventMapper.chatRunMetadata(traceId, metadata);
     }
 
@@ -1149,6 +1176,18 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         return ChatRunStatus.FAILED.name();
     }
 
+    /**
+     * 从受控业务异常 details 中提取 native failure code，供 T06 主流程观测。
+     */
+    private String resolveNativeFailureCode(Throwable error) {
+        if (error instanceof BizException bizException
+                && bizException.getDetails() != null
+                && bizException.getDetails().get("nativeFailureCode") != null) {
+            return String.valueOf(bizException.getDetails().get("nativeFailureCode"));
+        }
+        return null;
+    }
+
     private void putIfPresent(Map<String, Object> target, String key, Object value) {
         if (value != null) {
             target.put(key, String.valueOf(value));
@@ -1156,7 +1195,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * runtime metadata 只记录 provider/model/profileId/source/legacyUsed，供旧前端忽略、新链路审计。
+     * runtime metadata 只记录 provider/model/profileId/source 与 native tool 摘要，不再向 chatRun 暴露 legacy credential 细节。
      */
     private void appendRuntimeMetadata(Map<String, Object> metadata, ChatExecutionState executionState) {
         if (executionState == null) {
@@ -1167,7 +1206,12 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         putIfPresent(metadata, "profileId", executionState.getRuntimeProfileId());
         CredentialSource credentialSource = executionState.getRuntimeCredentialSource();
         putIfPresent(metadata, "credentialSource", credentialSource == null ? null : credentialSource.name());
-        putIfPresent(metadata, "legacyUsed", executionState.getRuntimeLegacyUsed());
+        putIfPresent(metadata, "nativeToolMode", executionState.isNativeToolModeEnabled());
+        putIfPresent(metadata, "toolCallCount", executionState.getNativeToolCallCount());
+        putIfPresent(metadata, "acceptedActionCount", executionState.getNativeAcceptedActionCount());
+        putIfPresent(metadata, "rejectedActionCount", executionState.getNativeRejectedActionCount());
+        putIfPresent(metadata, "toolSchemaHash", executionState.getNativeToolSchemaHash());
+        putIfPresent(metadata, "nativeFailureCode", executionState.getNativeFailureCode());
     }
 
     /**
@@ -1187,8 +1231,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 runtimeProfile == null || runtimeProfile.getProfileId() == null
                         ? null
                         : runtimeProfile.getProfileId().getValue(),
-                resolutionTrace == null ? null : resolutionTrace.getCredentialSource(),
-                resolutionTrace == null ? null : resolutionTrace.isLegacyUsed());
+                resolutionTrace == null ? null : resolutionTrace.getCredentialSource());
     }
 
     private boolean isTimeout(Throwable error) {

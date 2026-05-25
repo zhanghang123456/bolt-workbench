@@ -20,6 +20,7 @@ import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunUsageRecord;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -77,7 +78,8 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
                 command,
                 conversationId,
                 runId,
-                assistantContent);
+                assistantContent,
+                assistantMetadata(executionState, Map.of()));
         chatRunRepository.bindAssistantMessage(runId, assistantMessage.getId());
         persistUsage(runId, executionState == null ? null : executionState.getUsage(), now);
         chatRunRepository.markCompleted(
@@ -175,7 +177,7 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         Long conversationId = run.getConversationId();
         OffsetDateTime now = dbTimeProvider.now();
         ChatMessageRecord assistantMessage = persistPartialAssistantMessage(
-                command, conversationId, runId, assistantContent, terminalStatus);
+                command, conversationId, runId, assistantContent, terminalStatus, executionState);
         if (assistantMessage != null) {
             chatRunRepository.bindAssistantMessage(runId, assistantMessage.getId());
             run.setAssistantMessageId(assistantMessage.getId());
@@ -207,7 +209,8 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
             Long conversationId,
             Long runId,
             String assistantContent,
-            ChatRunStatus reason) {
+            ChatRunStatus reason,
+            ChatExecutionState executionState) {
         if (assistantContent == null || assistantContent.isBlank() || conversationId == null) {
             return null;
         }
@@ -216,7 +219,7 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
                 conversationId,
                 runId,
                 assistantContent,
-                Map.of("partial", true, "reason", reason.name()));
+                assistantMetadata(executionState, Map.of("partial", true, "reason", reason.name())));
     }
 
     private boolean isTerminal(ChatRunRecord run) {
@@ -278,6 +281,43 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
                 .runtimeOptions(toRuntimeOptions(command))
                 .extra(Map.of())
                 .build());
+    }
+
+    /**
+     * assistant message metadata 只保存 native tool 安全摘要，不写入 file content、arguments 或 credential。
+     */
+    private Map<String, Object> assistantMetadata(ChatExecutionState executionState, Map<String, Object> baseMetadata) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (baseMetadata != null) {
+            metadata.putAll(baseMetadata);
+        }
+        if (executionState == null || !executionState.isNativeToolModeEnabled()) {
+            return metadata;
+        }
+        putIfPresent(metadata, "nativeToolMode", true);
+        putIfPresent(metadata, "toolCallCount", executionState.getNativeToolCallCount());
+        putIfPresent(metadata, "acceptedActionCount", executionState.getNativeAcceptedActionCount());
+        putIfPresent(metadata, "rejectedActionCount", executionState.getNativeRejectedActionCount());
+        putIfPresent(metadata, "filePaths", safeList(executionState.getNativeFilePaths()));
+        putIfPresent(metadata, "contentHashes", safeList(executionState.getNativeContentHashes()));
+        putIfPresent(metadata, "validationCodes", safeList(executionState.getNativeValidationCodes()));
+        putIfPresent(metadata, "schemaVersion", executionState.getNativeToolSchemaVersion());
+        putIfPresent(metadata, "toolSchemaHash", executionState.getNativeToolSchemaHash());
+        putIfPresent(metadata, "nativeFailureCode", executionState.getNativeFailureCode());
+        return metadata;
+    }
+
+    /**
+     * 复制 list 避免调用方后续修改，同时过滤空摘要字段。
+     */
+    private List<String> safeList(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return List.of();
+        }
+        return values.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .distinct()
+                .toList();
     }
 
     /**

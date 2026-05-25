@@ -60,6 +60,9 @@ class ModelApiMapperTest {
         assertEquals("gpt-4o-mini", responseDto.getModelList().getFirst().getName());
         assertEquals(16384, responseDto.getModelList().getFirst().getMaxCompletionTokens());
         assertEquals(CapabilitySupport.SUPPORTED, responseDto.getModelList().getFirst().getCapability().getToolCalling());
+        assertEquals(CapabilitySupport.SUPPORTED, responseDto.getModelList().getFirst().getCapability().getStrictToolCalling());
+        assertEquals(CapabilitySupport.UNKNOWN, responseDto.getModelList().getFirst().getCapability().getToolCallStreaming());
+        assertEquals(CapabilitySupport.UNSUPPORTED, responseDto.getModelList().getFirst().getCapability().getJsonSchemaResponse());
         assertEquals("model.capability.unknown", responseDto.getModelList().getFirst().getValidation().getWarnings().getFirst().getCode());
         assertEquals(1, responseDto.getProviders().size());
         assertEquals("OpenAI", responseDto.getProviders().getFirst().getName());
@@ -75,6 +78,9 @@ class ModelApiMapperTest {
         assertTrue(body.startsWith("{\"modelList\":"));
         assertTrue(body.contains("\"maxCompletionTokens\":16384"));
         assertTrue(body.contains("\"capability\""));
+        assertTrue(body.contains("\"strictToolCalling\":\"SUPPORTED\""));
+        assertTrue(body.contains("\"toolCallStreaming\":\"UNKNOWN\""));
+        assertTrue(body.contains("\"jsonSchemaResponse\":\"UNSUPPORTED\""));
         assertTrue(body.contains("\"validation\""));
         assertTrue(body.contains("\"providerDiscovery\""));
         assertTrue(body.contains("\"getApiKeyLink\":\"https://platform.openai.com/api-keys\""));
@@ -103,6 +109,9 @@ class ModelApiMapperTest {
                 .model("gpt-4o-mini")
                 .streaming(CapabilitySupport.SUPPORTED)
                 .toolCalling(CapabilitySupport.SUPPORTED)
+                .strictToolCalling(CapabilitySupport.SUPPORTED)
+                .toolCallStreaming(CapabilitySupport.UNKNOWN)
+                .jsonSchemaResponse(CapabilitySupport.UNSUPPORTED)
                 .structuredOutput(CapabilitySupport.SUPPORTED)
                 .jsonMode(CapabilitySupport.SUPPORTED)
                 .vision(CapabilitySupport.UNKNOWN)

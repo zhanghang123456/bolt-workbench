@@ -21,6 +21,10 @@ mybatis-flex:
 
 bolt:
   backend:
+    project-action:
+      enabled: true
+      native-tools:
+        enabled: true
     route-policy:
       models: legacy
       llmcall: legacy
@@ -32,6 +36,9 @@ bolt:
         - cookie
         - config
   prompt:
+    snapshot:
+      # 默认不保存渲染后的 Prompt 明文，避免把上下文或敏感变量写入快照。
+      store-rendered-content: false
     chat-main:
       runtime-constraints:
         enabled: true
@@ -40,6 +47,10 @@ bolt:
       scaffold-policy:
         enabled: false
   chat:
+    native-tools:
+      snapshot:
+        # 默认不保存完整 tool arguments；debug 快照必须另行显式启用并先脱敏截断。
+        store-arguments-json: false
     fake-stream:
       # 阶段 2 切换期：先开 fake 流验证 前端→Remix proxy→Java→SSE→useChat 管道
       # 管道验证通过后改为 false 切到真实 ChatApplicationService 链路

@@ -5,6 +5,8 @@ import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
 import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
+import java.util.ArrayList;
+import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -32,7 +34,6 @@ public class ChatExecutionState {
     private String runtimeModel;
     private String runtimeProfileId;
     private CredentialSource runtimeCredentialSource;
-    private Boolean runtimeLegacyUsed;
     private boolean responseStarted;
     private boolean errorEmitted;
     /**
@@ -40,6 +41,19 @@ public class ChatExecutionState {
      * 让后续段入口与续写判定可直接读取，避免重复查 options。
      */
     private boolean nativeToolModeEnabled;
+    /** native tool calls 累计数量，用于终态 no-call 判定，不依赖 assistant 文本内容。 */
+    private int nativeToolCallCount;
+    private int nativeAcceptedActionCount;
+    private int nativeRejectedActionCount;
+    private String nativeToolSchemaHash;
+    private String nativeToolSchemaVersion;
+    private String nativeFailureCode;
+    @Builder.Default
+    private List<String> nativeFilePaths = new ArrayList<>();
+    @Builder.Default
+    private List<String> nativeContentHashes = new ArrayList<>();
+    @Builder.Default
+    private List<String> nativeValidationCodes = new ArrayList<>();
 
     /**
      * 响应阶段开始写流后置位，后续异常将转成流内 error 而不是继续外抛。
@@ -84,19 +98,61 @@ public class ChatExecutionState {
     }
 
     /**
+     * 记录本次 run 已收到的 native tool call 数量，供 Chat 主链路判断 provider no-call。
+     */
+    public void recordNativeToolCalls(int count) {
+        if (count <= 0) {
+            return;
+        }
+        this.nativeToolCallCount += count;
+    }
+
+    /**
+     * 记录 native tool schema 摘要，供 message/provider metadata 定位本次下发契约。
+     */
+    public void recordNativeToolSchema(String schemaHash, String schemaVersion) {
+        this.nativeToolSchemaHash = schemaHash;
+        this.nativeToolSchemaVersion = schemaVersion;
+    }
+
+    /**
+     * 累计 native ProjectAction 发射结果，只保存路径、hash 与 validation code 等安全摘要。
+     */
+    public void recordNativeEmission(int acceptedCount, int rejectedCount, List<String> filePaths, List<String> contentHashes, List<String> validationCodes) {
+        this.nativeAcceptedActionCount += Math.max(acceptedCount, 0);
+        this.nativeRejectedActionCount += Math.max(rejectedCount, 0);
+        if (filePaths != null) {
+            this.nativeFilePaths.addAll(filePaths);
+        }
+        if (contentHashes != null) {
+            this.nativeContentHashes.addAll(contentHashes);
+        }
+        if (validationCodes != null) {
+            this.nativeValidationCodes.addAll(validationCodes);
+        }
+    }
+
+    /**
+     * 记录 native 主链路失败码，便于 no-call / validation / schema 错误在终态 metadata 中可查。
+     */
+    public void recordNativeFailureCode(String failureCode) {
+        if (failureCode != null && !failureCode.isBlank()) {
+            this.nativeFailureCode = failureCode;
+        }
+    }
+
+    /**
      * 记录 runtime profile 的安全摘要，供 stream metadata 与持久化链路复用。
      */
     public void recordRuntimeResolution(
             String provider,
             String model,
             String profileId,
-            CredentialSource credentialSource,
-            Boolean legacyUsed) {
+            CredentialSource credentialSource) {
         this.runtimeProvider = provider;
         this.runtimeModel = model;
         this.runtimeProfileId = profileId;
         this.runtimeCredentialSource = credentialSource;
-        this.runtimeLegacyUsed = legacyUsed;
     }
 
     /**

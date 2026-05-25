@@ -91,6 +91,27 @@ class ProviderAdapterTest {
         }
     }
 
+    /**
+     * 验证 DeepSeek `/models` 响应只补充静态目录外的动态模型，避免重复展示。
+     */
+    @Test
+    void shouldMapDeepseekDynamicModels() throws Exception {
+        try (TestServer server = new TestServer(
+                "/models",
+                "{\"object\":\"list\",\"data\":[{\"id\":\"deepseek-v4-pro\",\"object\":\"model\"},{\"id\":\"deepseek-coder\",\"object\":\"model\"}]}")) {
+            DeepseekProviderAdapter adapter = new DeepseekProviderAdapter(objectMapper);
+
+            var models = adapter.fetchDynamicModels(ProviderCredentialContext.builder()
+                    .providerName("Deepseek")
+                    .apiKey("sk-test")
+                    .baseUrl(server.baseUrl())
+                    .build(), false);
+
+            assertEquals(1, models.size());
+            assertEquals("deepseek-coder", models.getFirst().getName());
+        }
+    }
+
     @Test
     void shouldMapOllamaAndLmStudioDynamicModels() throws Exception {
         try (TestServer ollamaServer = new TestServer(

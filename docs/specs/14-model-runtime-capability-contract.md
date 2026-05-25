@@ -33,6 +33,10 @@ DB Override
 
 - `DB Override` 一旦把 `lifecycleStatus` 设为 `DISABLED`，最终结果必须保持 `DISABLED`。
 - 未知能力必须显式使用 `CapabilitySupport.UNKNOWN`；不得用 `null` 或 `UNSUPPORTED` 代替未知语义。
+- `toolCalling` 只作为 native tool calling 诊断字段；`UNKNOWN` 不阻断 build native ProjectAction 主路径。
+- `strictToolCalling=SUPPORTED` 才表示可下发 strict schema；`UNKNOWN` / `UNSUPPORTED` 下发普通 schema，并继续依赖 validator。
+- `toolCallStreaming` 仅用于评估后续 streaming tool-call delta 能力，不作为第一阶段 native tool 启用条件。
+- `jsonSchemaResponse` 不参与项目文件写入路径选择，不得把 assistant content JSON schema 当作项目文件主协议。
 - provider adapter 可以提供启发式或静态能力事实，但不得让业务模块在 adapter 外散落 capability 分支判断。
 
 ### Model catalog API compatibility
@@ -46,6 +50,10 @@ DB Override
 - 能力相关输出只能以 additive 字段追加到模型项：
   - `capability`
   - `validation`
+- native ProjectAction 迁移后，`capability` 内新增字段只能 additive 输出：
+  - `strictToolCalling`
+  - `toolCallStreaming`
+  - `jsonSchemaResponse`
 - 当模型只存在于 capability catalog / override 中时，目录层可以合成最小兼容 `ModelInfo`，但仍必须输出 legacy 字段。
 - 目录接口不得因为动态模型发现缺少 credential 而整体失败；应退化为静态模型与 capability catalog 已知模型。
 - `/api/models/{provider}` 遇到旧前端可能传入但后端未实现的 provider 时，返回兼容空目录，不返回 400。

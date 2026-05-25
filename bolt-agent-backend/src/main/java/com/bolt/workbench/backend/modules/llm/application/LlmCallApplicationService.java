@@ -12,6 +12,7 @@ import com.bolt.workbench.backend.modules.llm.domain.ReasoningModelPolicy;
 import com.bolt.workbench.backend.modules.llm.domain.TokenLimitPolicy;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
+import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.NativeToolCallEvent;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogApplicationService;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogQuery;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityRequirement;
@@ -42,6 +43,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static com.bolt.workbench.backend.common.exception.BizGuards.details;
@@ -168,6 +170,16 @@ public class LlmCallApplicationService {
     public Flux<String> streamPreparedExecution(
             PreparedExecution preparedExecution,
             Consumer<LlmTextResult> completionConsumer) {
+        return streamPreparedExecution(preparedExecution, completionConsumer, null);
+    }
+
+    /**
+     * Chat 主链路复用同一 PreparedExecution，同时观察终态 native tool calls，避免上层直接接触 LangChain4j。
+     */
+    public Flux<String> streamPreparedExecution(
+            PreparedExecution preparedExecution,
+            Consumer<LlmTextResult> completionConsumer,
+            Consumer<NativeToolCallEvent> toolCallConsumer) {
         PreparedExecution safePreparedExecution = requirePreparedExecution(preparedExecution);
         ProviderInvocationAttempt attempt = beginInvocation(safePreparedExecution);
         try {
@@ -176,10 +188,26 @@ public class LlmCallApplicationService {
                         ErrorCodes.INVALID_REQUEST,
                         "streamOutput=true is required by streaming stream()");
             }
+            AtomicBoolean recorded = new AtomicBoolean(false);
+            AtomicInteger toolCallCount = new AtomicInteger(0);
+            Consumer<NativeToolCallEvent> observedToolCallConsumer = toolCall -> {
+                if (toolCall != null) {
+                    toolCallCount.incrementAndGet();
+                }
+                safeToolCallConsumer(toolCallConsumer).accept(toolCall);
+            };
+            if (shouldUseSynchronousNativeToolFallback(safePreparedExecution)) {
+                return Flux.defer(() -> executeNativeToolsSynchronously(
+                        safePreparedExecution,
+                        completionConsumer,
+                        observedToolCallConsumer,
+                        attempt,
+                        recorded,
+                        toolCallCount));
+            }
             if (langChain4jStreamingLlmExecutor == null) {
                 throw new BizException(ErrorCodes.INVALID_REQUEST, "Streaming executor is not configured");
             }
-            AtomicBoolean recorded = new AtomicBoolean(false);
             return langChain4jStreamingLlmExecutor.execute(
                             safePreparedExecution,
                             completion -> {
@@ -188,9 +216,10 @@ public class LlmCallApplicationService {
                                     providerInvocationRecorder.recordSuccess(
                                             attempt,
                                             toInvocationUsage(completion == null ? null : completion.getUsage()),
-                                            completion == null ? Map.of() : completion.getProviderMetadata());
+                                            completionMetadata(completion, safePreparedExecution, toolCallCount.get()));
                                 }
-                            })
+                            },
+                            observedToolCallConsumer)
                     .doOnError(error -> {
                         if (recorded.compareAndSet(false, true)) {
                             providerInvocationRecorder.recordFailure(attempt, error);
@@ -199,6 +228,46 @@ public class LlmCallApplicationService {
         } catch (Throwable error) {
             providerInvocationRecorder.recordFailure(attempt, error);
             throw error;
+        }
+    }
+
+
+    /**
+     * DeepSeek can return native tool calls through the non-streaming OpenAI-compatible API, while its streaming
+     * response may be parsed by LangChain4j as ordinary text. For native ProjectAction mode, prefer synchronous
+     * tool-call completion and keep the outer SSE contract by emitting ProjectAction events after completion.
+     */
+    private boolean shouldUseSynchronousNativeToolFallback(PreparedExecution preparedExecution) {
+        return preparedExecution != null
+                && preparedExecution.getOptions() != null
+                && preparedExecution.getOptions().nativeToolModeEnabled()
+                && preparedExecution.getBridge() != null
+                && preparedExecution.getBridge().getChatModel() != null;
+    }
+
+    private Flux<String> executeNativeToolsSynchronously(
+            PreparedExecution preparedExecution,
+            Consumer<LlmTextResult> completionConsumer,
+            Consumer<NativeToolCallEvent> toolCallConsumer,
+            ProviderInvocationAttempt attempt,
+            AtomicBoolean recorded,
+            AtomicInteger toolCallCount) {
+        try {
+            LlmTextResult completion = langChain4jLlmExecutor.execute(preparedExecution, toolCallConsumer);
+            safeCompletionConsumer(completionConsumer).accept(completion);
+            if (recorded.compareAndSet(false, true)) {
+                providerInvocationRecorder.recordSuccess(
+                        attempt,
+                        toInvocationUsage(completion == null ? null : completion.getUsage()),
+                        completionMetadata(completion, preparedExecution, toolCallCount.get()));
+            }
+            String text = completion == null ? null : completion.getText();
+            return text == null || text.isEmpty() ? Flux.empty() : Flux.just(text);
+        } catch (Throwable error) {
+            if (recorded.compareAndSet(false, true)) {
+                providerInvocationRecorder.recordFailure(attempt, error);
+            }
+            return Flux.error(error);
         }
     }
 
@@ -269,7 +338,7 @@ public class LlmCallApplicationService {
                 .modelSelection(resolvedSelection)
                 .modelInfo(modelInfo)
                 .runtimeProfile(runtimeProfile)
-                .chatModel(streamOutput ? null : langChain4jModelFactory.createChatModel(runtimeProfile))
+                .chatModel(langChain4jModelFactory.createChatModel(runtimeProfile))
                 .streamingChatModel(streamOutput ? langChain4jStreamingModelFactory.createStreamingChatModel(runtimeProfile) : null)
                 .build();
     }
@@ -451,14 +520,15 @@ public class LlmCallApplicationService {
                 .useCase(preparedExecution.getUseCase())
                 .provider(runtimeProfile == null ? null : runtimeProfile.getProvider())
                 .model(runtimeProfile == null ? null : runtimeProfile.getModel())
-                .metadata(runtimeMetadata(runtimeProfile, isStreaming(preparedExecution.getOptions())))
+                .metadata(runtimeMetadata(preparedExecution, runtimeProfile, isStreaming(preparedExecution.getOptions())))
                 .build());
     }
 
-    private Map<String, Object> runtimeMetadata(ProviderRuntimeProfile runtimeProfile, boolean streamOutput) {
+    private Map<String, Object> runtimeMetadata(PreparedExecution preparedExecution, ProviderRuntimeProfile runtimeProfile, boolean streamOutput) {
         Map<String, Object> metadata = new LinkedHashMap<>();
         metadata.put("streamOutput", streamOutput);
         if (runtimeProfile == null) {
+            appendNativeToolInvocationMetadata(metadata, preparedExecution);
             return metadata;
         }
         metadata.put("provider", runtimeProfile.getProvider());
@@ -466,7 +536,64 @@ public class LlmCallApplicationService {
         metadata.put("profileId", runtimeProfile.getProfileId() == null ? null : runtimeProfile.getProfileId().getValue());
         metadata.put("credentialSource", runtimeProfile.getCredentialRef() == null ? null : runtimeProfile.getCredentialRef().getCredentialSource());
         metadata.put("legacyUsed", runtimeProfile.usesLegacyResolution());
+        appendNativeToolInvocationMetadata(metadata, preparedExecution);
         return metadata;
+    }
+
+    /**
+     * completion metadata 只保存 finish/usage/tool 摘要，不保存 provider 原始响应或 tool arguments。
+     */
+    private Map<String, Object> completionMetadata(
+            LlmTextResult completion,
+            PreparedExecution preparedExecution,
+            int toolCallCount) {
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        if (completion != null && completion.getProviderMetadata() != null) {
+            metadata.putAll(completion.getProviderMetadata());
+        }
+        putIfPresent(metadata, "finishReason", completion == null ? null : completion.getFinishReason());
+        putIfPresent(metadata, "toolCallCount", toolCallCount);
+        putIfPresent(metadata, "usage", usageMetadata(completion == null ? null : completion.getUsage()));
+        appendNativeToolInvocationMetadata(metadata, preparedExecution);
+        return metadata;
+    }
+
+    /**
+     * begin/success 两处共用 native tool 观测字段，便于 runId 下定位 schema hash 与 strict 状态。
+     */
+    private void appendNativeToolInvocationMetadata(Map<String, Object> metadata, PreparedExecution preparedExecution) {
+        LlmExecutionOptions options = preparedExecution == null ? null : preparedExecution.getOptions();
+        if (options == null || !options.nativeToolModeEnabled()) {
+            return;
+        }
+        putIfPresent(metadata, "nativeToolMode", true);
+        putIfPresent(metadata, "toolSchemaHash", options.getNativeToolSchemaHash());
+        putIfPresent(metadata, "strictStatus", options.getNativeToolStrictStatus());
+    }
+
+    /**
+     * usage 以数字摘要写入 metadata，完整 usage 仍由独立 usage 字段持久化。
+     */
+    private Map<String, Object> usageMetadata(com.bolt.workbench.backend.modules.llm.domain.LlmUsage usage) {
+        if (usage == null) {
+            return null;
+        }
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        putIfPresent(metadata, "inputTokens", usage.getInputTokens());
+        putIfPresent(metadata, "outputTokens", usage.getOutputTokens());
+        putIfPresent(metadata, "totalTokens", usage.getTotalTokens());
+        return metadata;
+    }
+
+    private Consumer<NativeToolCallEvent> safeToolCallConsumer(Consumer<NativeToolCallEvent> toolCallConsumer) {
+        return toolCallConsumer == null ? ignored -> {
+        } : toolCallConsumer;
+    }
+
+    private void putIfPresent(Map<String, Object> metadata, String key, Object value) {
+        if (value != null) {
+            metadata.put(key, value);
+        }
     }
 
     private ProviderInvocationUsage toInvocationUsage(com.bolt.workbench.backend.modules.llm.domain.LlmUsage usage) {

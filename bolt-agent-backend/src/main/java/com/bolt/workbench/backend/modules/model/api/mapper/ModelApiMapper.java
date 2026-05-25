@@ -159,6 +159,9 @@ public final class ModelApiMapper {
         return new ModelCapabilityDto(
                 capabilityProfile.getStreaming(),
                 capabilityProfile.getToolCalling(),
+                capabilityProfile.getStrictToolCalling(),
+                capabilityProfile.getToolCallStreaming(),
+                capabilityProfile.getJsonSchemaResponse(),
                 capabilityProfile.getStructuredOutput(),
                 capabilityProfile.getJsonMode(),
                 capabilityProfile.getVision(),

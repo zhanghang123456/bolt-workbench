@@ -36,6 +36,12 @@ public class LlmExecutionOptions {
      */
     private Boolean nativeToolMode;
 
+    /** native tool 集合的聚合 schema hash，仅用于安全观测 metadata。 */
+    private String nativeToolSchemaHash;
+
+    /** strict 下发状态摘要，避免 provider invocation metadata 误宣称 strict 已启用。 */
+    private String nativeToolStrictStatus;
+
     /**
      * 统一提供流式开关判定，减少应用层重复空值判断。
      */

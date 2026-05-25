@@ -15,12 +15,14 @@ import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LangChain4jMessageMapperTest {
 
@@ -70,6 +72,44 @@ class LangChain4jMessageMapperTest {
         assertEquals(1024, ((OpenAiChatRequestParameters) request.parameters()).maxCompletionTokens());
         assertEquals(1D, ((OpenAiChatRequestParameters) request.parameters()).temperature());
         assertSame(ToolChoice.NONE, ((OpenAiChatRequestParameters) request.parameters()).toolChoice());
+        assertTrue(((OpenAiChatRequestParameters) request.parameters()).customParameters().isEmpty());
+    }
+
+    @Test
+    void shouldExcludeReasoningForOpenRouterRequests() {
+        ChatRequest request = mapper.toRequest(
+                LlmPrompt.singleUserMessage(null, "question"),
+                LlmExecutionOptions.builder()
+                        .temperature(0D)
+                        .maxTokens(512)
+                        .toolChoiceNone(true)
+                        .reasoningModel(false)
+                        .build(),
+                new ModelSelection("OpenRouter", "minimax/minimax-m2.5:free"));
+
+        assertInstanceOf(OpenAiChatRequestParameters.class, request.parameters());
+        OpenAiChatRequestParameters parameters = (OpenAiChatRequestParameters) request.parameters();
+        assertEquals(512, parameters.maxOutputTokens());
+        assertEquals(0D, parameters.temperature());
+        assertSame(ToolChoice.NONE, parameters.toolChoice());
+        assertEquals(Map.of("exclude", true), parameters.customParameters().get("reasoning"));
+    }
+
+    @Test
+    void shouldExcludeReasoningForOpenRouterReasoningPath() {
+        ChatRequest request = mapper.toRequest(
+                LlmPrompt.singleUserMessage("system", "question"),
+                LlmExecutionOptions.builder()
+                        .temperature(1D)
+                        .maxCompletionTokens(1024)
+                        .reasoningModel(true)
+                        .build(),
+                new ModelSelection("OpenRouter", "openai/gpt-5"));
+
+        assertInstanceOf(OpenAiChatRequestParameters.class, request.parameters());
+        OpenAiChatRequestParameters parameters = (OpenAiChatRequestParameters) request.parameters();
+        assertEquals(1024, parameters.maxCompletionTokens());
+        assertEquals(Map.of("exclude", true), parameters.customParameters().get("reasoning"));
     }
 
     @Test
@@ -110,6 +150,32 @@ class LangChain4jMessageMapperTest {
         assertEquals("project_write_file", request.toolSpecifications().get(0).name());
         assertEquals("project_run_command", request.toolSpecifications().get(1).name());
         assertEquals(2, request.parameters().toolSpecifications().size());
+    }
+
+
+    @Test
+    void shouldPutDeepseekNativeToolsIntoOpenAiCompatibleParameters() {
+        ToolSpecification writeFile = ToolSpecification.builder().name("project_write_file").description("write").build();
+        ToolSpecification runCommand = ToolSpecification.builder().name("project_run_command").description("run").build();
+
+        ChatRequest request = mapper.toRequest(
+                LlmPrompt.singleUserMessage("system", "question"),
+                LlmExecutionOptions.builder()
+                        .temperature(0D)
+                        .maxTokens(2048)
+                        .reasoningModel(false)
+                        .toolSpecifications(List.of(writeFile, runCommand))
+                        .build(),
+                new ModelSelection("Deepseek", "deepseek-v4-flash"));
+
+        assertInstanceOf(OpenAiChatRequestParameters.class, request.parameters());
+        OpenAiChatRequestParameters parameters = (OpenAiChatRequestParameters) request.parameters();
+        assertEquals(2048, parameters.maxOutputTokens());
+        assertEquals(0D, parameters.temperature());
+        assertEquals(2, parameters.toolSpecifications().size());
+        assertEquals("project_write_file", parameters.toolSpecifications().get(0).name());
+        assertEquals("project_run_command", parameters.toolSpecifications().get(1).name());
+        assertEquals(2, request.toolSpecifications().size());
     }
 
     @Test
