@@ -1,8 +1,8 @@
 /*
  * 跨 hook 的 structured projectAction execution registry。
  *
- * 用途：协调 useProjectActionEvents (structured 管线) 与 useMessageParser
- * (legacy `<boltArtifact>` 管线) 在同一 message 内对同一 action 不重复执行。
+ * 用途：协调 structured ProjectAction hooks 与 useMessageParser
+ * (legacy `<boltArtifact>` 兼容管线) 在同一 message 内对同一 action 不重复执行。
  *
  * 契约来源：docs/结构化项目动作协议任务包/02-兼容契约索引.md 第 6 节
  * 「执行优先级」与「约束」。
@@ -15,9 +15,8 @@
  *      * file action  → `file::<filePath>`
  *      * shell action → `shell::<trimmed-command>`
  *      * start action → `start::<trimmed-command>`
- *  - 当 chatData 被清空（onFinish / onError 调用 setData(undefined|[])），
- *    useProjectActionEvents 会主动调用 resetStructuredActionRegistry()，避免
- *    跨 run 残留导致 legacy 被误抑制。
+ *  - 新 run 开始或 structured 事件列表清空时，hook 会主动调用 resetStructuredActionRegistry()，
+ *    避免跨 run 残留导致 legacy 兼容解析被误抑制。
  *  - 仅做「已执行」标记，不做任何执行策略放宽；高风险命令的确认 / 拒绝仍由
  *    现有 ActionRunner / UI 策略负责。
  */

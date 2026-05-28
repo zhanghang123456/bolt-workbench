@@ -14,6 +14,8 @@ import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.request.ToolChoice;
 import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -24,7 +26,11 @@ import java.util.Map;
  * 将 llm 领域 prompt/options 映射为 LangChain4j 请求，隔离第三方 request 细节。
  */
 @Component
+@Slf4j
 public class LangChain4jMessageMapper {
+
+    @Value("${bolt.llm.debug.log-full-prompt:false}")
+    private boolean logFullPrompt;
 
     /**
      * 复用应用层准备好的桥接结果，统一生成同步调用所需的 ChatRequest。
@@ -33,6 +39,7 @@ public class LangChain4jMessageMapper {
         if (preparedExecution == null) {
             return ChatRequest.builder().build();
         }
+        logFullPromptIfEnabled(preparedExecution);
         return toRequest(
                 preparedExecution.getPrompt(),
                 preparedExecution.getOptions(),
@@ -53,7 +60,7 @@ public class LangChain4jMessageMapper {
             if (options != null && options.getTemperature() != null) {
                 builder.temperature(options.getTemperature());
             }
-            if (Boolean.TRUE.equals(options == null ? null : options.getToolChoiceNone())) {
+            if (shouldApplyToolChoiceNone(options)) {
                 builder.toolChoice(ToolChoice.NONE);
             }
             if (options != null && options.getMaxTokens() != null) {
@@ -86,6 +93,74 @@ public class LangChain4jMessageMapper {
             }
         }
         return messages;
+    }
+
+    /**
+     * 本地 debug 时输出真实进入 LangChain4j 映射前的完整 prompt；默认关闭，避免泄露上下文与用户输入。
+     */
+    private void logFullPromptIfEnabled(LlmCallApplicationService.PreparedExecution preparedExecution) {
+        if (!logFullPrompt || preparedExecution == null || !log.isInfoEnabled()) {
+            return;
+        }
+        ModelSelection modelSelection = preparedExecution.getBridge() == null
+                ? null
+                : preparedExecution.getBridge().getModelSelection();
+        String traceId = preparedExecution.getRequestContext() == null
+                ? null
+                : preparedExecution.getRequestContext().getTraceId();
+        String requestId = preparedExecution.getRequestContext() == null
+                ? null
+                : preparedExecution.getRequestContext().getRequestId();
+        String conversationId = preparedExecution.getRequestContext() == null
+                ? null
+                : preparedExecution.getRequestContext().getConversationId();
+        log.info(
+                "LLM full prompt debug traceId={} requestId={} conversationId={} useCase={} provider={} model={}{}",
+                traceId,
+                requestId,
+                conversationId,
+                preparedExecution.getUseCase(),
+                modelSelection == null ? null : modelSelection.getProvider(),
+                modelSelection == null ? null : modelSelection.getModel(),
+                formatPrompt(preparedExecution.getPrompt()));
+    }
+
+    /**
+     * 按 role 分段输出 prompt，避免多轮消息混在一起难以定位最终请求内容。
+     */
+    private String formatPrompt(LlmPrompt prompt) {
+        StringBuilder builder = new StringBuilder();
+        builder.append(System.lineSeparator()).append("===== BEGIN LLM FULL PROMPT =====");
+        if (prompt == null) {
+            builder.append(System.lineSeparator()).append("(empty prompt)");
+            return builder.append(System.lineSeparator()).append("===== END LLM FULL PROMPT =====").toString();
+        }
+        if (hasText(prompt.getSystem())) {
+            appendSection(builder, "system", prompt.getSystem());
+        }
+        if (prompt.getMessages() != null) {
+            for (int index = 0; index < prompt.getMessages().size(); index++) {
+                LlmPromptMessage message = prompt.getMessages().get(index);
+                if (message == null) {
+                    continue;
+                }
+                LlmPromptRole role = message.getRole() == null ? LlmPromptRole.USER : message.getRole();
+                appendSection(builder, role.name().toLowerCase() + " #" + (index + 1), message.getContent());
+            }
+        }
+        return builder.append(System.lineSeparator()).append("===== END LLM FULL PROMPT =====").toString();
+    }
+
+    /**
+     * 每个消息段保留原始换行，方便在终端中直接核对完整上下文与用户输入。
+     */
+    private void appendSection(StringBuilder builder, String title, String content) {
+        builder.append(System.lineSeparator())
+                .append("----- ")
+                .append(title)
+                .append(" -----")
+                .append(System.lineSeparator())
+                .append(content == null ? "" : content);
     }
 
     private ChatMessage toMessage(LlmPromptMessage message) {
@@ -122,7 +197,7 @@ public class LangChain4jMessageMapper {
         if (options.getTemperature() != null) {
             builder.temperature(options.getTemperature());
         }
-        if (Boolean.TRUE.equals(options.getToolChoiceNone())) {
+        if (shouldApplyToolChoiceNone(options)) {
             builder.toolChoice(ToolChoice.NONE);
         }
         // T07 子阶段 C / Block A：reasoning 分支同样保留 native tool toolSpecifications，避免 reasoning + native tool 同开时丢失工具下发。
@@ -147,7 +222,7 @@ public class LangChain4jMessageMapper {
         if (options != null && options.getTemperature() != null) {
             builder.temperature(options.getTemperature());
         }
-        if (Boolean.TRUE.equals(options == null ? null : options.getToolChoiceNone())) {
+        if (shouldApplyToolChoiceNone(options)) {
             builder.toolChoice(ToolChoice.NONE);
         }
         if (options != null && options.getMaxTokens() != null) {
@@ -168,6 +243,19 @@ public class LangChain4jMessageMapper {
                 || "OpenRouter".equals(provider)
                 || "LMStudio".equals(provider)
                 || "OpenAILike".equals(provider);
+    }
+
+    /**
+     * native tools 存在时不能同时下发 ToolChoice.NONE，否则 provider 会被明确禁止产生 tool calls。
+     */
+    private boolean shouldApplyToolChoiceNone(LlmExecutionOptions options) {
+        return Boolean.TRUE.equals(options == null ? null : options.getToolChoiceNone())
+                && !hasToolSpecifications(options);
+    }
+
+    private boolean hasToolSpecifications(LlmExecutionOptions options) {
+        List<ToolSpecification> toolSpecifications = options == null ? null : options.getToolSpecifications();
+        return toolSpecifications != null && !toolSpecifications.isEmpty();
     }
 
     /**

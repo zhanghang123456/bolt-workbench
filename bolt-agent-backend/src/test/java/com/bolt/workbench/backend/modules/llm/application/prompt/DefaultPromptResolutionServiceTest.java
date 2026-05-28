@@ -26,7 +26,7 @@ class DefaultPromptResolutionServiceTest {
     private static final PromptTemplateId TEMPLATE_KEY = PromptTemplateId.of("llm.prompt-enhancer");
     private static final PromptTemplateId TEMPLATE_DB_ID = PromptTemplateId.of("1001");
 
-    private final PromptProperties properties = new PromptProperties();
+    private final PromptProperties properties = databasePrimaryProperties();
     private final FakeTemplateRepository dbTemplates = new FakeTemplateRepository(true);
     private final FakeTemplateRepository memoryTemplates = new FakeTemplateRepository(false);
     private final FakeBindingRepository bindings = new FakeBindingRepository();
@@ -44,6 +44,110 @@ class DefaultPromptResolutionServiceTest {
             new PromptBindingMatcher(),
             new PromptRolloutPolicy(),
             new PromptSpecificityScorer());
+
+    @Test
+    void shouldResolveProjectFileTemplateByDefault() {
+        PromptProperties defaultProperties = new PromptProperties();
+        FakeTemplateRepository unusedDbTemplates = new FakeTemplateRepository(true);
+        FakeTemplateRepository projectFileTemplates = new FakeTemplateRepository(false);
+        projectFileTemplates.present = true;
+        projectFileTemplates.template = new PromptTemplate(
+                TEMPLATE_KEY,
+                PromptTemplateType.PROMPT_ENHANCER,
+                "project-file-content",
+                "in-memory-current");
+        DefaultPromptResolutionService defaultService = new DefaultPromptResolutionService(
+                defaultProperties,
+                unusedDbTemplates,
+                projectFileTemplates,
+                new FakeBindingRepository(),
+                new FakeVersionRepository(),
+                new LocalPromptCache(),
+                new PromptCacheKeyPolicy(),
+                new PromptBindingMatcher(),
+                new PromptRolloutPolicy(),
+                new PromptSpecificityScorer());
+
+        PromptResolutionResult result = defaultService.resolve(command().build());
+
+        assertThat(result.source()).isEqualTo(PromptResolutionSource.PROJECT_FILE);
+        assertThat(result.template().getContent()).isEqualTo("project-file-content");
+    }
+
+    @Test
+    void shouldFallbackToDatabaseWhenProjectFileTemplateMissesByDefault() {
+        PromptProperties defaultProperties = new PromptProperties();
+        FakeTemplateRepository fallbackDbTemplates = new FakeTemplateRepository(true);
+        FakeTemplateRepository missingProjectFileTemplates = new FakeTemplateRepository(false);
+        FakeBindingRepository fallbackBindings = new FakeBindingRepository();
+        FakeVersionRepository fallbackVersions = new FakeVersionRepository();
+        fallbackVersions.items.add(PromptTemplateVersion.builder()
+                .id("db-fallback")
+                .templateId(TEMPLATE_DB_ID)
+                .versionNo(1)
+                .versionName("db-fallback-v1")
+                .content("database-fallback-content")
+                .status(PromptVersionStatus.PUBLISHED)
+                .build());
+        fallbackBindings.items.add(binding("db-fallback").build());
+        DefaultPromptResolutionService defaultService = new DefaultPromptResolutionService(
+                defaultProperties,
+                fallbackDbTemplates,
+                missingProjectFileTemplates,
+                fallbackBindings,
+                fallbackVersions,
+                new LocalPromptCache(),
+                new PromptCacheKeyPolicy(),
+                new PromptBindingMatcher(),
+                new PromptRolloutPolicy(),
+                new PromptSpecificityScorer());
+
+        PromptResolutionResult result = defaultService.resolve(command().build());
+
+        assertThat(result.source()).isEqualTo(PromptResolutionSource.DATABASE);
+        assertThat(result.template().getContent()).isEqualTo("database-fallback-content");
+    }
+
+    @Test
+    void shouldTreatCompositePrimaryAsProjectFilePrimary() {
+        PromptProperties compositeProperties = new PromptProperties();
+        compositeProperties.getRepository().setPrimary(PromptProperties.RepositoryMode.COMPOSITE);
+        FakeTemplateRepository compositeDbTemplates = new FakeTemplateRepository(true);
+        FakeTemplateRepository projectFileTemplates = new FakeTemplateRepository(false);
+        projectFileTemplates.present = true;
+        projectFileTemplates.template = new PromptTemplate(
+                TEMPLATE_KEY,
+                PromptTemplateType.PROMPT_ENHANCER,
+                "project-file-content",
+                "in-memory-current");
+        FakeBindingRepository compositeBindings = new FakeBindingRepository();
+        FakeVersionRepository compositeVersions = new FakeVersionRepository();
+        compositeVersions.items.add(PromptTemplateVersion.builder()
+                .id("db-version")
+                .templateId(TEMPLATE_DB_ID)
+                .versionNo(1)
+                .versionName("db-v1")
+                .content("database-content")
+                .status(PromptVersionStatus.PUBLISHED)
+                .build());
+        compositeBindings.items.add(binding("db-version").build());
+        DefaultPromptResolutionService compositeService = new DefaultPromptResolutionService(
+                compositeProperties,
+                compositeDbTemplates,
+                projectFileTemplates,
+                compositeBindings,
+                compositeVersions,
+                new LocalPromptCache(),
+                new PromptCacheKeyPolicy(),
+                new PromptBindingMatcher(),
+                new PromptRolloutPolicy(),
+                new PromptSpecificityScorer());
+
+        PromptResolutionResult result = compositeService.resolve(command().build());
+
+        assertThat(result.source()).isEqualTo(PromptResolutionSource.PROJECT_FILE);
+        assertThat(result.template().getContent()).isEqualTo("project-file-content");
+    }
 
     @Test
     void shouldResolveDefaultBinding() {
@@ -220,6 +324,12 @@ class DefaultPromptResolutionServiceTest {
                 .content(content)
                 .status(PromptVersionStatus.PUBLISHED)
                 .build());
+    }
+
+    private static PromptProperties databasePrimaryProperties() {
+        PromptProperties properties = new PromptProperties();
+        properties.getRepository().setPrimary(PromptProperties.RepositoryMode.DATABASE_PRIMARY);
+        return properties;
     }
 
     private PromptBinding.PromptBindingBuilder binding(String versionId) {

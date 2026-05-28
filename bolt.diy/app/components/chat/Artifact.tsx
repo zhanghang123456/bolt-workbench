@@ -1,9 +1,10 @@
 import { useStore } from '@nanostores/react';
+import { diffLines } from 'diff';
 import { AnimatePresence, motion } from 'framer-motion';
 import { computed } from 'nanostores';
 import { memo, useEffect, useRef, useState } from 'react';
 import { createHighlighter, type BundledLanguage, type BundledTheme, type HighlighterGeneric } from 'shiki';
-import type { ActionState } from '~/lib/runtime/action-runner';
+import type { ActionState, FileDiffBaseline } from '~/lib/runtime/action-runner';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { classNames } from '~/utils/classNames';
 import { cubicEasingFn } from '~/utils/easings';
@@ -176,6 +177,43 @@ function ShellCodeBlock({ classsName, code }: ShellCodeBlockProps) {
   );
 }
 
+function FileDiffBaselinePreview({ baseline }: { baseline: FileDiffBaseline }) {
+  const rows = diffLines(baseline.oldContent, baseline.newContent)
+    .flatMap((change) => {
+      const prefix = change.added ? '+' : change.removed ? '-' : ' ';
+
+      return change.value
+        .split('\n')
+        .filter((line, index, lines) => line.length > 0 || index < lines.length - 1)
+        .map((line) => ({ prefix, line, added: change.added, removed: change.removed }));
+    })
+    .filter((row) => row.added || row.removed)
+    .slice(0, 12);
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  return (
+    <div className="mt-1.5 rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-2 py-1.5 text-xs">
+      <div className="mb-1 text-bolt-elements-textTertiary">Diff baseline: old vs new</div>
+      <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-mono leading-5">
+        {rows.map((row, index) => (
+          <div
+            key={index}
+            className={classNames({
+              'text-green-500': !!row.added,
+              'text-red-500': !!row.removed,
+            })}
+          >
+            {row.prefix} {row.line}
+          </div>
+        ))}
+      </pre>
+    </div>
+  );
+}
+
 interface ActionListProps {
   actions: ActionState[];
 }
@@ -200,6 +238,7 @@ const ActionList = memo(({ actions }: ActionListProps) => {
         {actions.map((action, index) => {
           const { status, type, content } = action;
           const isLast = index === actions.length - 1;
+          const errorText = 'error' in action ? action.error : undefined;
 
           return (
             <motion.li
@@ -256,6 +295,8 @@ const ActionList = memo(({ actions }: ActionListProps) => {
                   </a>
                 ) : null}
               </div>
+              {errorText && <div className="ml-6 mt-1 text-xs text-bolt-elements-icon-error">{errorText}</div>}
+              {type === 'file' && action.diffBaseline && <FileDiffBaselinePreview baseline={action.diffBaseline} />}
               {(type === 'shell' || type === 'start') && (
                 <ShellCodeBlock
                   classsName={classNames('mt-1', {

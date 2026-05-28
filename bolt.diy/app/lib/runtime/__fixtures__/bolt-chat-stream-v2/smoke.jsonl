@@ -1,0 +1,4 @@
+{"event":"run.started","data":{"protocolVersion":2,"traceId":"trace-smoke","conversationId":"conversation-smoke","runId":"run-smoke","requestMessageId":"message-user-smoke","assistantMessageId":"message-assistant-smoke","provider":"deepseek","model":"deepseek-chat","chatMode":"discuss"}}
+{"event":"message.delta","data":{"protocolVersion":2,"traceId":"trace-smoke","runId":"run-smoke","messageId":"message-assistant-smoke","delta":"Hello"}}
+{"event":"message.completed","data":{"protocolVersion":2,"traceId":"trace-smoke","runId":"run-smoke","messageId":"message-assistant-smoke","contentLength":5,"finishReason":"stop"}}
+{"event":"run.completed","data":{"protocolVersion":2,"traceId":"trace-smoke","runId":"run-smoke","finishReason":"stop","usage":{"promptTokens":3,"completionTokens":2,"totalTokens":5}}}

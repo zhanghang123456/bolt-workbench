@@ -45,7 +45,7 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
 /**
- * Prompt 仓储装配配置，固定 DB 优先 + 内存回退策略。
+ * Prompt 仓储装配配置，默认项目内置模板优先，显式配置后可切换 DB 覆盖路径。
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(PromptProperties.class)
@@ -60,15 +60,19 @@ public class PromptTemplateRepositoryConfig {
     }
 
     /**
-     * 对业务只暴露 PromptTemplateRepository 接口，实现 DB 优先 + 内存回退。
+     * 对业务只暴露 PromptTemplateRepository 接口；默认使用内置模板，DB primary 模式保留历史覆盖能力。
      */
     @Bean
     @Primary
     public PromptTemplateRepository promptTemplateRepository(
+            PromptProperties promptProperties,
             MyBatisPromptTemplateRepository dbRepository,
             InMemoryPromptTemplateRepository inMemoryRepository
     ) {
-        return new CompositePromptTemplateRepository(dbRepository, inMemoryRepository);
+        if (promptProperties.getRepository().getPrimary() == PromptProperties.RepositoryMode.DATABASE_PRIMARY) {
+            return new CompositePromptTemplateRepository(dbRepository, inMemoryRepository);
+        }
+        return inMemoryRepository;
     }
 
     @Bean
@@ -189,7 +193,7 @@ public class PromptTemplateRepositoryConfig {
 
     @Bean
     public PromptPublicationApplicationService promptPublicationApplicationService(
-            PromptTemplateRepository promptTemplateRepository,
+            MyBatisPromptTemplateRepository databaseTemplateRepository,
             PromptTemplateVersionRepository versionRepository,
             PromptBindingRepository bindingRepository,
             PromptRenderSnapshotRepository snapshotRepository,
@@ -197,7 +201,7 @@ public class PromptTemplateRepositoryConfig {
             PromptChecksumCalculator checksumCalculator
     ) {
         return new DefaultPromptPublicationApplicationService(
-                promptTemplateRepository,
+                databaseTemplateRepository,
                 versionRepository,
                 bindingRepository,
                 snapshotRepository,

@@ -50,6 +50,7 @@ bolt:chat:run:{runId}:cancelled
 - lock 与 cancellation 都必须带 TTL；禁止无限 TTL。
 - lock 在 success / failed / cancelled / error 路径上都必须尽力释放。
 - cancellation 轮询不得把阻塞 Redis 调用塞进 token event loop；如在 stream 中查询，应采用非阻塞客户端或显式 offload。
+- cancellation 轮询在 stream 中应避免可堆积的并发 interval；当前 Chat 主链路使用顺序 poll + empty-repeat 形成单次取消信号。
 - Redis 不是长期事实存储；不得保存完整请求体、完整消息内容、完整文件内容、明文 API key 或其他明文 credential。
 
 ## Required Patterns

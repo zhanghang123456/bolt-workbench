@@ -1,13 +1,16 @@
 import { useStore } from '@nanostores/react';
 import type { Message } from 'ai';
-import { useChat } from '@ai-sdk/react';
 import { useAnimate } from 'framer-motion';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
-import { useProjectActionEvents } from '~/lib/hooks/useProjectActionEvents';
+import { useBoltChatStream } from '~/lib/hooks/useBoltChatStream';
+import { useProjectActionEventsV2 } from '~/lib/hooks/useProjectActionEventsV2';
 import { description, useChatHistory } from '~/lib/persistence';
+import { buildArtifactPlaceholderMessage, importStarterTemplate } from '~/lib/runtime/starter-template-importer';
+import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
 import { chatStore } from '~/lib/stores/chat';
+import type { FileMap } from '~/lib/stores/files';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROMPT_COOKIE_KEY, PROVIDER_LIST } from '~/utils/constants';
 import { cubicEasingFn } from '~/utils/easings';
@@ -31,29 +34,6 @@ import { useMCPStore } from '~/lib/stores/mcp';
 import type { LlmErrorAlertType } from '~/types/actions';
 
 const logger = createScopedLogger('Chat');
-
-/**
- * 从 AI SDK message annotations 中提取最近一次后端 ChatRun id。
- */
-function findLatestChatRunId(messages: Message[]) {
-  for (const message of [...messages].reverse()) {
-    const annotations = [...(message.annotations || [])].reverse();
-
-    for (const annotation of annotations) {
-      if (!annotation || typeof annotation !== 'object' || Array.isArray(annotation)) {
-        continue;
-      }
-
-      const candidate = annotation as { type?: unknown; runId?: unknown };
-
-      if (candidate.type === 'chatRun' && typeof candidate.runId === 'string' && candidate.runId.trim().length > 0) {
-        return candidate.runId;
-      }
-    }
-  }
-
-  return undefined;
-}
 
 export function Chat() {
   renderLogger.trace('Chat');
@@ -105,6 +85,12 @@ interface ChatProps {
   description?: string;
 }
 
+type ArtifactOpenEffect = Extract<ProjectActionEffect, { kind: 'artifactOpen' }>;
+
+function buildProjectActionArtifactMessageId(effect: ArtifactOpenEffect): string {
+  return `project-action-artifact-${effect.runId}-${effect.artifactId}`;
+}
+
 export const ChatImpl = memo(
   ({ description, initialMessages, storeMessageHistory, importChat, exportChat }: ChatProps) => {
     useShortcuts();
@@ -143,25 +129,78 @@ export const ChatImpl = memo(
     const currentRunIdRef = useRef<string | undefined>(undefined);
     const cancelledRunIdsRef = useRef<Set<string>>(new Set());
 
+    const [messages, setMessagesState] = useState<Message[]>(initialMessages);
+    const messagesRef = useRef<Message[]>(initialMessages);
+    const [input, setInput] = useState(() => Cookies.get(PROMPT_COOKIE_KEY) || '');
     const {
-      messages,
+      events: chatStreamEvents,
       isLoading,
-      input,
-      handleInputChange,
-      setInput,
-      stop,
-      append,
-      setMessages,
-      reload,
+      runId: currentStreamRunId,
       error,
-      data: chatData,
-      setData,
-      addToolResult,
-    } = useChat({
-      api: '/api/chat',
-      body: {
+      usage: streamUsage,
+      messages: streamAssistantMessages,
+      start: startBoltChatStream,
+      stop,
+    } = useBoltChatStream({ api: '/api/chat' });
+    const streamAssistantMessageIdsRef = useRef<Set<string>>(new Set());
+    const projectActionArtifactMessageIdsRef = useRef<Set<string>>(new Set());
+
+    useEffect(() => {
+      messagesRef.current = messages;
+    }, [messages]);
+
+    useEffect(() => {
+      if (streamAssistantMessages.length === 0) {
+        // 新一轮 stream 开始时清空临时 id，避免误删上一轮已落入聊天历史的 assistant 消息。
+        streamAssistantMessageIdsRef.current = new Set();
+        return;
+      }
+
+      const nextAssistantIds = new Set(streamAssistantMessages.map((message) => message.id));
+      const previousAssistantIds = streamAssistantMessageIdsRef.current;
+      streamAssistantMessageIdsRef.current = nextAssistantIds;
+
+      setMessagesState((current) => {
+        const nextMessages = current.filter(
+          (message) => !previousAssistantIds.has(message.id) || nextAssistantIds.has(message.id),
+        );
+
+        for (const streamMessage of streamAssistantMessages) {
+          const nextMessage = {
+            id: streamMessage.id,
+            role: 'assistant' as const,
+            content: streamMessage.content,
+          };
+          const existingIndex = nextMessages.findIndex((message) => message.id === streamMessage.id);
+
+          if (existingIndex === -1) {
+            nextMessages.push(nextMessage);
+          } else {
+            nextMessages[existingIndex] = nextMessage;
+          }
+        }
+
+        messagesRef.current = nextMessages;
+        return nextMessages;
+      });
+    }, [streamAssistantMessages]);
+
+    const handleInputChange = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
+      setInput(event.target.value);
+    }, []);
+
+    const addToolResult = useCallback(() => {
+      logger.warn('Ignoring legacy addToolResult call on typed SSE v2 chat stream');
+    }, []);
+
+    /**
+     * 首轮模板导入后显式覆盖 files，避免同一 tick 内把空工作区发给后端。
+     */
+    const buildChatRequestBody = useCallback(
+      (nextMessages: Message[], options?: { filesOverride?: FileMap }) => ({
+        messages: nextMessages,
         apiKeys,
-        files,
+        files: options?.filesOverride ?? files,
         promptId,
         contextOptimization: contextOptimizationEnabled,
         chatMode,
@@ -175,33 +214,95 @@ export const ChatImpl = memo(
           },
         },
         maxLLMSteps: mcpSettings.maxLLMSteps,
-      },
-      sendExtraMessageFields: true,
-      onError: (e) => {
-        setFakeLoading(false);
-        handleError(e, 'chat');
-      },
-      onFinish: (message, response) => {
-        const usage = response.usage;
-        setData(undefined);
+        model,
+        provider: { name: provider.name },
+      }),
+      [
+        apiKeys,
+        files,
+        promptId,
+        contextOptimizationEnabled,
+        chatMode,
+        designScheme,
+        supabaseConn,
+        selectedProject,
+        mcpSettings.maxLLMSteps,
+        model,
+        provider.name,
+      ],
+    );
 
-        if (usage) {
-          console.log('Token usage:', usage);
-          logStore.logProvider('Chat response completed', {
-            component: 'Chat',
-            action: 'response',
-            model,
-            provider: provider.name,
-            usage,
-            messageLength: message.content.length,
-          });
+    /**
+     * typed SSE v2 主链路允许按次注入 filesOverride，用于首轮 starter template 上下文。
+     */
+    const startTypedChat = useCallback(
+      async (nextMessages: Message[], options?: { filesOverride?: FileMap }) => {
+        setLlmErrorAlert(undefined);
+        await startBoltChatStream({ body: buildChatRequestBody(nextMessages, options) });
+        logger.debug('Finished typed SSE v2 streaming');
+      },
+      [buildChatRequestBody, startBoltChatStream],
+    );
+
+    const setMessages = useCallback((next: Message[] | ((current: Message[]) => Message[])) => {
+      setMessagesState((current) => {
+        const resolved = typeof next === 'function' ? next(current) : next;
+        messagesRef.current = resolved;
+        return resolved;
+      });
+    }, []);
+
+    const appendProjectActionArtifactPlaceholder = useCallback(
+      (effect: ArtifactOpenEffect) => {
+        const messageId = buildProjectActionArtifactMessageId(effect);
+
+        if (projectActionArtifactMessageIdsRef.current.has(messageId)) {
+          return;
         }
 
-        logger.debug('Finished streaming');
+        setMessages((current) => {
+          if (current.some((message) => message.id === messageId)) {
+            projectActionArtifactMessageIdsRef.current.add(messageId);
+            return current;
+          }
+
+          projectActionArtifactMessageIdsRef.current.add(messageId);
+
+          /*
+           * native project.action 只携带结构化事件；这里补一条 assistant 占位消息，
+           * 复用 Markdown -> Artifact 的既有渲染链路，不恢复 legacy parseMessages。
+           */
+          return [
+            ...current,
+            buildArtifactPlaceholderMessage({
+              id: messageId,
+              messageId: effect.runId,
+              artifactId: effect.artifactId,
+            }),
+          ];
+        });
       },
-      initialMessages,
-      initialInput: Cookies.get(PROMPT_COOKIE_KEY) || '',
-    });
+      [setMessages],
+    );
+
+    const append = useCallback(
+      (message: Message | Omit<Message, 'id'>, options?: { experimental_attachments?: Attachment[] }) => {
+        const candidate = message as Message;
+        const nextMessage: Message = {
+          ...candidate,
+          id: candidate.id || `${Date.now()}`,
+          content: candidate.content ?? '',
+          experimental_attachments: candidate.experimental_attachments ?? options?.experimental_attachments,
+        };
+        const nextMessages = [...messagesRef.current, nextMessage];
+        setMessages(nextMessages);
+        void startTypedChat(nextMessages).catch((streamError) => {
+          logger.error('typed SSE v2 chat stream failed', streamError);
+          setFakeLoading(false);
+        });
+      },
+      [setMessages, startTypedChat],
+    );
     useEffect(() => {
       const prompt = searchParams.get('prompt');
 
@@ -218,22 +319,49 @@ export const ChatImpl = memo(
     }, [model, provider, searchParams]);
 
     const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
-    const { parsedMessages, parseMessages } = useMessageParser();
+    const { parsedMessages } = useMessageParser();
 
     /*
-     * 消费 useChat.data 中的 projectAction v1 typed events（02-兼容契约索引.md §3/§6）。
-     * 与 useMessageParser 共存：structured 优先，已执行的 file/shell/start 会通过
-     * project-action-execution-registry 让 legacy 回调 no-op，避免重复执行。
+     * typed SSE v2 主路径直接消费 project.action.* 事件；legacy data part consumer
+     * 仅保留在隔离兼容代码中，不再参与默认 /api/chat 主路径。
      */
-    useProjectActionEvents(chatData);
+    useProjectActionEventsV2(chatStreamEvents, { onArtifactOpened: appendProjectActionArtifactPlaceholder });
 
     useEffect(() => {
-      const runId = findLatestChatRunId(messages);
-
-      if (runId) {
-        currentRunIdRef.current = runId;
+      if (currentStreamRunId) {
+        currentRunIdRef.current = currentStreamRunId;
       }
-    }, [messages]);
+    }, [currentStreamRunId]);
+
+    useEffect(() => {
+      if (!error) {
+        return;
+      }
+
+      setLlmErrorAlert({
+        type: 'error',
+        title: 'Request Failed',
+        description: error.message,
+        provider: provider.name,
+        errorType: error.retryable === false ? 'unknown' : 'network',
+      });
+    }, [error, provider.name]);
+
+    useEffect(() => {
+      if (!streamUsage) {
+        return;
+      }
+
+      setFakeLoading(false);
+      console.log('Token usage:', streamUsage);
+      logStore.logProvider('Chat response completed', {
+        component: 'Chat',
+        action: 'response',
+        model,
+        provider: provider.name,
+        usage: streamUsage,
+      });
+    }, [streamUsage, model, provider.name]);
 
     const TEXTAREA_MAX_HEIGHT = chatStarted ? 400 : 200;
 
@@ -246,10 +374,10 @@ export const ChatImpl = memo(
         messages,
         initialMessages,
         isLoading,
-        parseMessages,
+        parseMessages: () => undefined,
         storeMessageHistory,
       });
-    }, [messages, isLoading, parseMessages]);
+    }, [messages, isLoading]);
 
     const scrollTextArea = () => {
       const textarea = textareaRef.current;
@@ -349,7 +477,6 @@ export const ChatImpl = memo(
           provider: provider.name,
           errorType,
         });
-        setData([]);
       },
       [provider.name, stop],
     );
@@ -490,35 +617,44 @@ export const ChatImpl = memo(
             });
 
             if (temResp) {
-              const { assistantMessage, userMessage } = temResp;
               const userMessageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
-
-              setMessages([
+              const attachments = uploadedFiles.length > 0 ? await filesToAttachments(uploadedFiles) : undefined;
+              const timestamp = Date.now();
+              const assistantMessageId = `2-${timestamp}`;
+              const importedTemplate = importStarterTemplate({
+                messageId: assistantMessageId,
+                templateImport: temResp,
+              });
+              const filesForRequest = {
+                ...files,
+                ...importedTemplate.files,
+              };
+              const nextMessages: Message[] = [
                 {
-                  id: `1-${new Date().getTime()}`,
+                  id: `1-${timestamp}`,
                   role: 'user',
                   content: userMessageText,
                   parts: createMessageParts(userMessageText, imageDataList),
+                  experimental_attachments: attachments,
                 },
                 {
-                  id: `2-${new Date().getTime()}`,
+                  id: assistantMessageId,
                   role: 'assistant',
-                  content: assistantMessage,
+                  content: importedTemplate.assistantMessage,
                 },
                 {
-                  id: `3-${new Date().getTime()}`,
+                  id: `3-${timestamp}`,
                   role: 'user',
-                  content: `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${userMessage}`,
+                  content: `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${importedTemplate.hiddenContext}`,
                   annotations: ['hidden'],
                 },
-              ]);
+              ];
 
-              const reloadOptions =
-                uploadedFiles.length > 0
-                  ? { experimental_attachments: await filesToAttachments(uploadedFiles) }
-                  : undefined;
-
-              reload(reloadOptions);
+              setMessages(nextMessages);
+              void startTypedChat(nextMessages, { filesOverride: filesForRequest }).catch((streamError) => {
+                logger.error('typed SSE v2 chat stream failed', streamError);
+                setFakeLoading(false);
+              });
               setInput('');
               Cookies.remove(PROMPT_COOKIE_KEY);
 
@@ -538,8 +674,7 @@ export const ChatImpl = memo(
         // If autoSelectTemplate is disabled or template selection failed, proceed with normal message
         const userMessageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
         const attachments = uploadedFiles.length > 0 ? await filesToAttachments(uploadedFiles) : undefined;
-
-        setMessages([
+        const nextMessages: Message[] = [
           {
             id: `${new Date().getTime()}`,
             role: 'user',
@@ -547,8 +682,13 @@ export const ChatImpl = memo(
             parts: createMessageParts(userMessageText, imageDataList),
             experimental_attachments: attachments,
           },
-        ]);
-        reload(attachments ? { experimental_attachments: attachments } : undefined);
+        ];
+
+        setMessages(nextMessages);
+        void startTypedChat(nextMessages).catch((streamError) => {
+          logger.error('typed SSE v2 chat stream failed', streamError);
+          setFakeLoading(false);
+        });
         setFakeLoading(false);
         setInput('');
         Cookies.remove(PROMPT_COOKIE_KEY);
@@ -701,7 +841,7 @@ export const ChatImpl = memo(
 
           return {
             ...message,
-            content: parsedMessages[i] || '',
+            content: parsedMessages[i] ?? message.content,
           };
         })}
         enhancePrompt={() => {
@@ -731,7 +871,7 @@ export const ChatImpl = memo(
         clearDeployAlert={() => workbenchStore.clearDeployAlert()}
         llmErrorAlert={llmErrorAlert}
         clearLlmErrorAlert={clearApiErrorAlert}
-        data={chatData}
+        data={undefined}
         chatMode={chatMode}
         setChatMode={setChatMode}
         append={append}

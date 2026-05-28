@@ -10,6 +10,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.model.chat.request.json.JsonArraySchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 import dev.langchain4j.model.chat.request.json.JsonStringSchema;
 import lombok.RequiredArgsConstructor;
@@ -121,7 +122,7 @@ public class ProjectActionToolSpecificationMapper {
     }
 
     /**
-     * 以 schema 声明顺序映射 properties；enum 字符串走 LangChain4j enum property，其余字符串走 string property。
+     * 以 schema 声明顺序映射 properties；当前支持 string 与 string-array 两类字段。
      */
     private void addProperties(JsonObjectSchema.Builder paramsBuilder, JsonNode root) {
         JsonNode propsNode = root.get("properties");
@@ -132,20 +133,25 @@ public class ProjectActionToolSpecificationMapper {
     }
 
     /**
-     * 映射单个字符串字段；非 string 类型当前不在契约内，显式拒绝避免误下发错误 schema。
+     * 映射单个字段；manifest requiredFiles 需要 string array，其余当前仍限制为 string。
      */
     private void addProperty(JsonObjectSchema.Builder paramsBuilder, String name, JsonNode propertyNode) {
         if (propertyNode == null || !propertyNode.isObject()) {
             throw new IllegalArgumentException("tool property schema must be object: " + name);
         }
         JsonNode typeNode = propertyNode.get("type");
-        if (typeNode != null && typeNode.isTextual() && !"string".equals(typeNode.asText())) {
-            throw new IllegalArgumentException("only string tool properties are supported: " + name);
-        }
+        String type = typeNode != null && typeNode.isTextual() ? typeNode.asText() : "string";
         String description = null;
         JsonNode descriptionNode = propertyNode.get("description");
         if (descriptionNode != null && descriptionNode.isTextual()) {
             description = descriptionNode.asText();
+        }
+        if ("array".equals(type)) {
+            paramsBuilder.addProperty(name, buildStringArraySchema(name, propertyNode, description));
+            return;
+        }
+        if (!"string".equals(type)) {
+            throw new IllegalArgumentException("only string or string-array tool properties are supported: " + name);
         }
         List<String> enumValues = enumValues(propertyNode);
         if (!enumValues.isEmpty()) {
@@ -157,6 +163,25 @@ public class ProjectActionToolSpecificationMapper {
             builder.description(description);
         }
         paramsBuilder.addProperty(name, builder.build());
+    }
+
+    /**
+     * manifest requiredFiles 等数组字段当前只允许 string items，避免把复杂嵌套结构直接暴露给 provider。
+     */
+    private JsonArraySchema buildStringArraySchema(String name, JsonNode propertyNode, String description) {
+        JsonNode itemsNode = propertyNode.get("items");
+        String itemType = itemsNode != null && itemsNode.get("type") != null && itemsNode.get("type").isTextual()
+                ? itemsNode.get("type").asText()
+                : null;
+        if (!"string".equals(itemType)) {
+            throw new IllegalArgumentException("only string-array tool properties are supported: " + name);
+        }
+        JsonStringSchema.Builder itemBuilder = JsonStringSchema.builder();
+        JsonArraySchema.Builder arrayBuilder = JsonArraySchema.builder().items(itemBuilder.build());
+        if (description != null && !description.isBlank()) {
+            arrayBuilder.description(description);
+        }
+        return arrayBuilder.build();
     }
 
     /**

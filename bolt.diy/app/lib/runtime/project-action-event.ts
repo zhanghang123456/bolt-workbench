@@ -89,7 +89,14 @@ export function isProjectActionEvent(value: unknown): value is ProjectActionEven
 export type ProjectActionEffect =
   | { kind: 'artifactOpen'; runId: string; artifactId: string; title: string }
   | { kind: 'artifactClose'; runId: string; artifactId: string }
-  | { kind: 'fileOpen'; runId: string; artifactId: string; actionId: string; filePath: string }
+  | {
+      kind: 'fileOpen';
+      runId: string;
+      artifactId: string;
+      actionId: string;
+      filePath: string;
+      status?: 'pending' | 'running';
+    }
   | {
       kind: 'fileStream';
       runId: string;

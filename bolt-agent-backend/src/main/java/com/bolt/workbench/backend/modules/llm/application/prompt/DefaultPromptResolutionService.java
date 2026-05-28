@@ -11,7 +11,6 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateVersionReposi
 import com.bolt.workbench.backend.modules.llm.domain.PromptVersionStatus;
 import com.bolt.workbench.backend.modules.llm.infrastructure.cache.PromptCache;
 import com.bolt.workbench.backend.modules.llm.infrastructure.cache.PromptCacheKeyPolicy;
-import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -23,7 +22,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.util.StringUtils;
 
 /**
- * 默认 Prompt resolution：DB binding/version 是正常路径，找不到或异常时仅回退服务端内置 fallback。
+ * 默认 Prompt resolution：项目内置模板是默认正常路径，显式配置后才走 DB binding/version。
  */
 @Slf4j
 @RequiredArgsConstructor
@@ -41,12 +40,12 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
     private final PromptSpecificityScorer specificityScorer;
 
     /**
-     * 先查 resolution cache；只有 DB 事实来源写入 cache，服务端 fallback 不缓存为正常结果。
+     * 仅 DB primary 读取 resolution cache，避免旧 DB 缓存绕过项目文件优先策略。
      */
     @Override
     public PromptResolutionResult resolve(PromptResolutionCommand command) {
         String cacheKey = cacheKeyPolicy.resolutionKey(command);
-        if (promptProperties.getCache().isEnabled()) {
+        if (promptProperties.getCache().isEnabled() && isDatabasePrimary()) {
             Optional<PromptResolutionResult> cached = promptCache.get(cacheKey);
             if (cached.isPresent()) {
                 PromptResolutionResult hit = cached.get();
@@ -67,19 +66,53 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
     }
 
     /**
-     * DB 缺失或异常统一进入服务端 fallback，避免调用方自行拼长 prompt。
+     * 解析顺序默认是项目文件优先；只有 DATABASE_PRIMARY 显式配置才允许数据库覆盖项目模板。
      */
     private PromptResolutionResult resolveWithoutCache(PromptResolutionCommand command) {
-        try {
-            Optional<PromptResolutionResult> databaseResult = resolveFromDatabase(command);
-            if (databaseResult.isPresent()) {
-                return databaseResult.get();
+        if (isDatabasePrimary()) {
+            return tryResolveFromDatabase(command)
+                    .orElseGet(() -> resolveFromServerTemplate(command, PromptResolutionSource.SERVER_FALLBACK));
+        }
+        Optional<PromptResolutionResult> projectFileResult = resolveProjectFileTemplate(command, PromptResolutionSource.PROJECT_FILE);
+        if (projectFileResult.isPresent()) {
+            return projectFileResult.get();
+        }
+        if (isDatabaseFallbackEnabled()) {
+            Optional<PromptResolutionResult> databaseFallback = tryResolveFromDatabase(command);
+            if (databaseFallback.isPresent()) {
+                return databaseFallback.get();
             }
+        }
+        return resolveFromServerTemplate(command, PromptResolutionSource.SERVER_FALLBACK);
+    }
+
+    /**
+     * 判断是否显式启用数据库主链路，避免 COMPOSITE 被误解释为 DB 优先。
+     */
+    private boolean isDatabasePrimary() {
+        return promptProperties.getRepository().getPrimary() == PromptProperties.RepositoryMode.DATABASE_PRIMARY;
+    }
+
+    /**
+     * 项目文件缺失时才允许数据库 fallback；COMPOSITE 兼容历史配置，DATABASE_PRIMARY 表示明确 DB fallback。
+     */
+    private boolean isDatabaseFallbackEnabled() {
+        PromptProperties.RepositoryMode fallback = promptProperties.getRepository().getFallback();
+        return fallback == PromptProperties.RepositoryMode.DATABASE_PRIMARY
+                || fallback == PromptProperties.RepositoryMode.COMPOSITE;
+    }
+
+    /**
+     * 数据库解析失败不能中断项目文件主链路，只记录 templateKey 和异常摘要。
+     */
+    private Optional<PromptResolutionResult> tryResolveFromDatabase(PromptResolutionCommand command) {
+        try {
+            return resolveFromDatabase(command);
         } catch (RuntimeException ex) {
             log.warn("Prompt resolution database path failed for templateKey={}: {}",
                     command.templateId().value(), ex.getMessage());
+            return Optional.empty();
         }
-        return resolveFromFallback(command);
     }
 
     /**
@@ -145,22 +178,13 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
     }
 
     /**
-     * 服务端 fallback 只来自后端内置模板；内置也缺失时才使用 emergency default。
+     * 服务端模板只来自项目内置模板；内置也缺失时才使用 emergency default。
      */
-    private PromptResolutionResult resolveFromFallback(PromptResolutionCommand command) {
-        return serverFallbackTemplateRepository.findById(command.templateId())
-                .map(template -> PromptResolutionResult.builder()
-                        .template(template)
-                        .version(PromptTemplateVersion.builder()
-                                .id(template.getVersion())
-                                .templateId(command.templateId())
-                                .versionName(template.getVersion())
-                                .versionNo(0)
-                                .content(template.getContent())
-                                .status(PromptVersionStatus.PUBLISHED)
-                                .build())
-                        .source(PromptResolutionSource.SERVER_FALLBACK)
-                        .build())
+    private PromptResolutionResult resolveFromServerTemplate(
+            PromptResolutionCommand command,
+            PromptResolutionSource source
+    ) {
+        return resolveProjectFileTemplate(command, source)
                 .orElseGet(() -> PromptResolutionResult.builder()
                         .template(new PromptTemplate(
                                 command.templateId(),
@@ -176,6 +200,28 @@ public class DefaultPromptResolutionService implements PromptResolutionService {
                                 .status(PromptVersionStatus.PUBLISHED)
                                 .build())
                         .source(PromptResolutionSource.EMERGENCY_DEFAULT)
+                        .build());
+    }
+
+    /**
+     * 项目文件模板只从内存仓储读取，source 由调用方标记为主路径或 fallback 路径。
+     */
+    private Optional<PromptResolutionResult> resolveProjectFileTemplate(
+            PromptResolutionCommand command,
+            PromptResolutionSource source
+    ) {
+        return serverFallbackTemplateRepository.findById(command.templateId())
+                .map(template -> PromptResolutionResult.builder()
+                        .template(template)
+                        .version(PromptTemplateVersion.builder()
+                                .id(template.getVersion())
+                                .templateId(command.templateId())
+                                .versionName(template.getVersion())
+                                .versionNo(0)
+                                .content(template.getContent())
+                                .status(PromptVersionStatus.PUBLISHED)
+                                .build())
+                        .source(source)
                         .build());
     }
 }

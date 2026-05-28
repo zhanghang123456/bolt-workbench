@@ -15,11 +15,14 @@ import com.bolt.workbench.backend.contract.serializer.BoltContractStreamSerializ
 import com.bolt.workbench.backend.infrastructure.web.GlobalExceptionHandler;
 import com.bolt.workbench.backend.infrastructure.web.RequestContextExtractor;
 import com.bolt.workbench.backend.infrastructure.web.SseResponseWriter;
+import com.bolt.workbench.backend.infrastructure.web.TypedSseResponseWriter;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEventType;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import java.time.Instant;
 import java.util.Map;
@@ -33,10 +36,10 @@ import reactor.core.publisher.Flux;
 class ChatControllerTest {
 
     /**
-     * 验证 `/api/chat` 会走 legacy writer，返回 text/event-stream 且写出协议行。
+     * 验证 legacy writer 已从默认主路径隔离到显式 `/api/chat/legacy`。
      */
     @Test
-    void shouldWriteLegacyStreamForChatRequest() {
+    void shouldWriteLegacyStreamForExplicitLegacyRequest() {
         ChatApplicationService service = Mockito.mock(ChatApplicationService.class);
         FeatureFlagService featureFlagService = Mockito.mock(FeatureFlagService.class);
         RequestContextExtractor extractor = Mockito.mock(RequestContextExtractor.class);
@@ -52,7 +55,7 @@ class ChatControllerTest {
         WebTestClient client = client(service, featureFlagService, extractor, mapper);
 
         String body = client.post()
-                .uri("/api/chat")
+                .uri("/api/chat/legacy")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         {
@@ -88,6 +91,53 @@ class ChatControllerTest {
     }
 
     /**
+     * T08：默认 `/api/chat` 主路径应使用 typed SSE v2 writer，不再输出 legacy data stream。
+     */
+    @Test
+    void shouldWriteTypedV2StreamForDefaultChatRequest() {
+        ChatApplicationService service = Mockito.mock(ChatApplicationService.class);
+        FeatureFlagService featureFlagService = Mockito.mock(FeatureFlagService.class);
+        RequestContextExtractor extractor = Mockito.mock(RequestContextExtractor.class);
+        ChatApiMapper mapper = Mockito.mock(ChatApiMapper.class);
+        RequestContext requestContext = new RequestContext("trace-chat-v2", "request-chat-v2", null, null, null, Map.of(), Map.of());
+        ChatExecutionCommand command = ChatExecutionCommand.builder().requestContext(requestContext).build();
+
+        Mockito.when(featureFlagService.useSpringForChat()).thenReturn(true);
+        Mockito.when(extractor.extract(any())).thenReturn(requestContext);
+        Mockito.when(mapper.toExecutionCommand(any(), any())).thenReturn(command);
+        Mockito.when(service.streamV2(command)).thenReturn(Flux.just(ChatStreamEvent.of(
+                ChatStreamEventType.RUN_STARTED,
+                Map.of("runId", "run-v2"))));
+
+        WebTestClient client = client(service, featureFlagService, extractor, mapper);
+
+        String body = client.post()
+                .uri("/api/chat")
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue("""
+                        {
+                          "messages": [],
+                          "model": "gpt-5-mini",
+                          "provider": { "name": "OpenAI" }
+                        }
+                        """)
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.TEXT_EVENT_STREAM)
+                .expectHeader().valueEquals("X-Bolt-Chat-Stream", "v2")
+                .expectHeader().doesNotExist("x-vercel-ai-data-stream")
+                .expectBody(String.class)
+                .returnResult()
+                .getResponseBody();
+
+        assertTrue(body.contains("event: run.started"));
+        assertTrue(body.contains("\"protocolVersion\":2"));
+        assertTrue(body.contains("\"runId\":\"run-v2\""));
+        Mockito.verify(service).streamV2(command);
+        Mockito.verify(service, Mockito.never()).stream(command);
+    }
+
+    /**
      * T09：新协议追加消息可以通过请求体传 conversationId，Controller 不要求旧前端改成必填。
      */
     @Test
@@ -102,7 +152,9 @@ class ChatControllerTest {
         Mockito.when(featureFlagService.useSpringForChat()).thenReturn(true);
         Mockito.when(extractor.extract(any())).thenReturn(requestContext);
         Mockito.when(mapper.toExecutionCommand(any(), any())).thenReturn(command);
-        Mockito.when(service.stream(command)).thenReturn(Flux.just(new DoneEventDto("trace-chat", Instant.EPOCH, "stop")));
+        Mockito.when(service.streamV2(command)).thenReturn(Flux.just(ChatStreamEvent.of(
+                ChatStreamEventType.RUN_STARTED,
+                Map.of("runId", "run-conversation"))));
 
         WebTestClient client = client(service, featureFlagService, extractor, mapper);
 
@@ -125,6 +177,8 @@ class ChatControllerTest {
         ArgumentCaptor<ChatRequestDto> requestCaptor = ArgumentCaptor.forClass(ChatRequestDto.class);
         Mockito.verify(mapper).toExecutionCommand(requestCaptor.capture(), any());
         assertEquals("101", requestCaptor.getValue().getConversationId());
+        Mockito.verify(service).streamV2(command);
+        Mockito.verify(service, Mockito.never()).stream(command);
     }
 
     /**
@@ -246,6 +300,7 @@ class ChatControllerTest {
                         extractor,
                         mapper,
                         new SseResponseWriter(new BoltContractStreamSerializer(new ObjectMapper(), new CredentialRedactor())),
+                        new TypedSseResponseWriter(new ObjectMapper()),
                         stateGateway))
                 .controllerAdvice(new GlobalExceptionHandler())
                 .build();

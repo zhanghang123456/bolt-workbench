@@ -50,7 +50,7 @@ ApplicationService
   - create run
   - mark running
   - 必要 request metadata 持久化
-- `PromptTemplateRepository` 是 prompt 读取唯一业务接口；若存在 DB-backed prompt 仓储，必须由组合仓储负责“DB 优先 + 内存 fallback”，业务层不得直接感知 MyBatis 实现。
+- `PromptTemplateRepository` 是 prompt 读取唯一业务接口；默认运行路径使用项目内置 prompt，显式启用 DB-backed prompt 时由组合仓储负责 DB 覆盖与内置 fallback，业务层不得直接感知 MyBatis 实现。
 
 ### MyBatis-Flex ID and JSONB binding
 
@@ -66,13 +66,13 @@ ApplicationService
 reactivePersistenceExecutor.execute(() -> repository.save(...))
 ```
 
-- 统一的 prompt fallback：
+- 统一的 prompt fallback / override：
 
 ```text
 PromptTemplateApplicationService
   -> PromptTemplateRepository
-  -> CompositePromptTemplateRepository
-  -> DB repository / InMemory repository
+  -> InMemory repository by default
+  -> CompositePromptTemplateRepository only when DB primary is configured
 ```
 
 ## Forbidden Patterns
@@ -92,7 +92,7 @@ PromptTemplateApplicationService
 - Repository 不向上层返回 PO
 - Repository 不拼业务 JSON
 - query service 返回 view/read model 而不是 PO
-- prompt fallback 仍覆盖“DB 命中 / DB 缺失 / DB 异常”三路径
+- prompt fallback 仍覆盖“项目内置默认 / DB 命中 / DB 缺失 / DB 异常”路径
 - token 流开始后的数据库访问存在 offload 或后置执行证据
 - 应用层生成 ID 的 PO 使用 `KeyType.None`
 - 预序列化 `String` JSONB 字段使用 `PostgresJsonbStringTypeHandler`

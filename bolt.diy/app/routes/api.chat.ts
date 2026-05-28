@@ -36,8 +36,8 @@ function forwardHeaders(request: Request) {
 
 /**
  * 阶段 2：chat 已迁移到 bolt-agent-backend 的 ChatApplicationService。
- * 这里只保留 Remix route 名以兼容前端 useChat('/api/chat')，请求/响应原样透传，
- * 流式响应由后端 BoltContractStreamSerializer + SseResponseWriter 生成 AI-SDK 行协议帧。
+ * 这里只保留 Remix route 名以兼容前端 `/api/chat` 调用，请求/响应原样透传，
+ * 流式响应由后端 typed SSE v2 writer 生成标准 SSE frame。
  *
  * 旧实现（select-context / create-summary / stream-text / SwitchableStream / StreamRecoveryManager /
  * MCPService.processToolInvocations）已下沉到后端 modules/chat 与 modules/context；
@@ -58,8 +58,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
 
   const response = await fetch(backendUrl, fetchOptions);
 
-  // x-vercel-ai-data-stream / content-type: text/event-stream 等响应头由后端写好，
-  // 这里原样回传，确保 useChat / parseDataStream 能识别为 AI-SDK Data Stream 协议。
+  // typed SSE v2 响应头由后端写好，这里原样回传，避免 Remix 代理改写流式协议。
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

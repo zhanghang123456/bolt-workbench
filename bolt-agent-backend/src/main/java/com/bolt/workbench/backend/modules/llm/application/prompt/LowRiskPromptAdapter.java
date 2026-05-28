@@ -55,6 +55,7 @@ public class LowRiskPromptAdapter {
                     .variables(variables == null ? Map.of() : variables)
                     .build());
             snapshotApplicationService.recordSnapshot(renderResult, enrichContext(context, variables));
+            logRenderedPrompt(templateId, resolution, renderResult);
             return new RenderedPrompt(renderResult.renderedContent(), resolution.source(), renderResult.renderedContentHash());
         } catch (RuntimeException exception) {
             log.warn("Low-risk prompt adapter fallback templateId={}: {}", templateId.value(), exception.getMessage());
@@ -73,7 +74,38 @@ public class LowRiskPromptAdapter {
         if (fallbackContent == null || fallbackContent.isBlank()) {
             throw new IllegalStateException("Prompt fallback content must not be empty");
         }
+        logFallbackPrompt(source, fallbackContent);
         return new RenderedPrompt(fallbackContent, source, null);
+    }
+
+    /**
+     * 标准链路成功时记录 prompt 来源、版本与 hash，完整内容仅在 DEBUG 输出。
+     */
+    private void logRenderedPrompt(
+            PromptTemplateId templateId,
+            PromptResolutionResult resolution,
+            PromptRenderResult renderResult) {
+        String versionName = resolution == null || resolution.version() == null
+                ? null
+                : resolution.version().getVersionName();
+        String renderedContent = renderResult == null ? null : renderResult.renderedContent();
+        log.info("Prompt rendered templateId={} source={} version={} renderedHash={} length={}",
+                templateId.value(),
+                resolution == null ? null : resolution.source(),
+                versionName,
+                renderResult == null ? null : renderResult.renderedContentHash(),
+                renderedContent == null ? 0 : renderedContent.length());
+        log.debug("Prompt rendered content templateId={} content={}", templateId.value(), renderedContent);
+    }
+
+    /**
+     * fallback 路径保留可观测性；source 表示触发 fallback 的解析结果或异常路径。
+     */
+    private void logFallbackPrompt(PromptResolutionSource source, String fallbackContent) {
+        log.info("Prompt fallback rendered source={} length={}",
+                source,
+                fallbackContent == null ? 0 : fallbackContent.length());
+        log.debug("Prompt fallback content source={} content={}", source, fallbackContent);
     }
 
     /**

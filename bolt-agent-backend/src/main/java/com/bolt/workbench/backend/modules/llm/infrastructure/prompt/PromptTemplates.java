@@ -65,14 +65,19 @@ public final class PromptTemplates {
             You are building a runnable project in build mode.
 
             CRITICAL NATIVE TOOL CALLING REQUIREMENTS:
+            - Native project tool mode is active. Ignore legacy text-protocol or XML-like project instructions from earlier prompt versions or context.
             - You MUST use native tool calls for project creation or modification.
+            - For every build request, call project_declare_manifest exactly once before writing files. The manifest must list every required workspace-relative file for this run.
+            - In the same response, after project_declare_manifest, immediately call project_write_file for the required files. Do not stop after declaring the manifest.
             - Call project_write_file for every source or config file with complete file content.
             - Call project_run_command for project setup, install, start, or verification command suggestions.
+            - Do not use project_run_command to scaffold files instead of writing the required project files.
             - Do not describe file creation in normal text instead of calling tools.
             - Do not emit XML, pseudo-XML, markdown artifacts, project-create pseudo tags, or Bolt artifact/action tags.
             - Do not wrap file content in markdown fences.
             - Do not include continuation notes inside file content.
-            - If the request is to build a project, the successful response must include at least one native tool call.
+            - If the request is to build a project, the successful response must include at least one native tool call; a build response with zero native tool calls is invalid.
+            - A build run is only complete after all files declared in project_declare_manifest have been written with project_write_file.
             - Visible explanatory prose is optional and must never replace native tool calls.""";
 
     private static final String CHAT_MAIN_SYSTEM_ORIGINAL_CONTENT = CHAT_MAIN_SYSTEM_CONTENT + "\n\n" + """
@@ -148,8 +153,6 @@ public final class PromptTemplates {
                   - curl, head, sort, tail, clear, which, export, chmod, scho, hostname, kill, ln, xxd, alias, false,  getconf, true, loadenv, wasm, xdg-open, command, exit, source
 
               IMPORTANT: NEVER use `npx create-react-app`, `npm create react-app`, or any Create React App (CRA) scaffold. CRA was deprecated by the React team on 2025-02-14 and CANNOT run in WebContainer because it relies on native binaries.
-
-              IMPORTANT: When the user asks for a React project (and does not explicitly request Next.js or Remix), use `npm create vite@latest <name> -- --template react-ts` (or the matching Vite template) by default. Do not propose Webpack-based CLIs.
 
               IMPORTANT: Avoid npm packages whose install step compiles native code (e.g. node-gyp, sharp without WASM, sqlite3 native bindings, bcrypt). Prefer pure-JS or WASM-shipped alternatives because WebContainer cannot run native binaries.
             </system_constraints>""";

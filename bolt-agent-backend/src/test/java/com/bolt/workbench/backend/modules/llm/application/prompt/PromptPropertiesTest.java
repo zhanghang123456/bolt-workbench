@@ -13,19 +13,19 @@ class PromptPropertiesTest {
             new ApplicationContextRunner().withUserConfiguration(TestPromptPropertiesConfig.class);
 
     @Test
-    void shouldBindDefaultPromptPropertiesWithDbOnlyChatMain() {
+    void shouldBindDefaultPromptPropertiesWithProjectFilePrimary() {
         contextRunner.run(context -> {
             PromptProperties properties = context.getBean(PromptProperties.class);
 
-            assertThat(properties.getRepository().getPrimary()).isEqualTo(PromptProperties.RepositoryMode.DATABASE_PRIMARY);
-            assertThat(properties.getRepository().getFallback()).isEqualTo(PromptProperties.RepositoryMode.IN_MEMORY);
+            assertThat(properties.getRepository().getPrimary()).isEqualTo(PromptProperties.RepositoryMode.IN_MEMORY);
+            assertThat(properties.getRepository().getFallback()).isEqualTo(PromptProperties.RepositoryMode.DATABASE_PRIMARY);
             assertThat(properties.getCache().isEnabled()).isTrue();
             assertThat(properties.getSnapshot().isEnabled()).isTrue();
             assertThat(properties.getSnapshot().isStoreRenderedContent()).isFalse();
             assertThat(properties.getSnapshot().isRedactSensitiveVariables()).isTrue();
             assertThat(properties.getSnapshot().getSensitiveKeys()).contains("apiKey", "authorization", "token");
             assertThat(properties.getResolution().isAllowDraft()).isFalse();
-            assertThat(properties.getBootstrap().isEnabled()).isTrue();
+            assertThat(properties.getBootstrap().isEnabled()).isFalse();
             assertThat(properties.getBootstrap().isSeedOnEmpty()).isTrue();
             assertThat(properties.getBootstrap().isStrict()).isFalse();
             assertThat(properties.getChatMain().getRuntimeConstraints().isEnabled()).isFalse();
@@ -44,6 +44,7 @@ class PromptPropertiesTest {
                         "bolt.prompt.snapshot.strict=true",
                         "bolt.prompt.resolution.environment=prod",
                         "bolt.prompt.resolution.allow-draft=true",
+                        "bolt.prompt.bootstrap.enabled=true",
                         "bolt.prompt.bootstrap.seed-on-empty=false",
                         "bolt.prompt.bootstrap.strict=true",
                         "bolt.prompt.chat-main.runtime-constraints.enabled=true",
@@ -58,6 +59,7 @@ class PromptPropertiesTest {
                     assertThat(properties.getSnapshot().isStrict()).isTrue();
                     assertThat(properties.getResolution().getEnvironment()).isEqualTo("prod");
                     assertThat(properties.getResolution().isAllowDraft()).isTrue();
+                    assertThat(properties.getBootstrap().isEnabled()).isTrue();
                     assertThat(properties.getBootstrap().isSeedOnEmpty()).isFalse();
                     assertThat(properties.getBootstrap().isStrict()).isTrue();
                     assertThat(properties.getChatMain().getRuntimeConstraints().isEnabled()).isTrue();

@@ -2,8 +2,10 @@ package com.bolt.workbench.backend.modules.chat.application;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.nullable;
 
@@ -24,7 +26,12 @@ import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersi
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.DefaultChatProgressCoordinator;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.NativeBuildCompletionGate;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.NativeBuildManifestTracker;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionIncrementalJsonParser;
 import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionStreamEventMapper;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionV2Emitter;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionValidator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolGate;
@@ -42,6 +49,8 @@ import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEventType;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationApplicationService;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationCommand;
 import com.bolt.workbench.backend.modules.context.application.ContextPreparationResult;
@@ -58,6 +67,7 @@ import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.NativeToolCallEvent;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
@@ -73,11 +83,15 @@ import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeP
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Hooks;
+import reactor.test.StepVerifier;
 
 class DefaultChatApplicationServiceTest {
 
@@ -271,6 +285,470 @@ class DefaultChatApplicationServiceTest {
         Mockito.verify(chatRunRecorder).markStreaming(any());
         Mockito.verify(chatRunRecorder, Mockito.never()).markContextPreparing(any());
         Mockito.verify(chatRunRecorder, Mockito.never()).markContextPrepared(any(), any());
+    }
+
+    /**
+     * T05：typed v2 主链路应消费 LlmStreamEvent，忽略 reasoning，并按 run/message 终态收口。
+     */
+    @Test
+    void shouldStreamTypedV2EventsAndIgnoreReasoningByDefault() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new ProjectActionStreamEventMapper());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2101L).build())
+                .userMessage(ChatMessageRecord.builder().id(2102L).build())
+                .run(ChatRunRecord.builder().id(2103L).build())
+                .build());
+        Mockito.when(persistenceOrchestrator.complete(any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2101L).build())
+                .userMessage(ChatMessageRecord.builder().id(2102L).build())
+                .assistantMessage(ChatMessageRecord.builder().id(2104L).build())
+                .run(ChatRunRecord.builder().id(2103L).assistantMessageId(2104L).build())
+                .build());
+        stubPreparedExecution(llmCallApplicationService);
+        Mockito.when(llmCallApplicationService.streamPreparedEvents(any()))
+                .thenReturn(Flux.just(
+                        LlmStreamEvent.textDelta("hel"),
+                        LlmStreamEvent.reasoningDelta("hidden reasoning"),
+                        LlmStreamEvent.textDelta("lo"),
+                        LlmStreamEvent.finish("tool_calls")));
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                persistenceOrchestrator,
+                chatRunRecorder,
+                chatRunStateGateway,
+                Mockito.mock(ContextSnapshotRecorder.class),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                new ContextProperties(),
+                false,
+                Duration.ofMillis(300));
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-v2", "request-v2", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "hello", List.of(), List.of(), List.of(), Map.of())))
+                .build();
+
+        List<ChatStreamEvent> events = service.streamV2(command).collectList().block();
+
+        assertEquals(5, events.size());
+        assertEquals(ChatStreamEventType.RUN_STARTED, events.get(0).getType());
+        assertEquals("2103", events.get(0).getData().get("runId"));
+        assertEquals(ChatStreamEventType.MESSAGE_DELTA, events.get(1).getType());
+        assertEquals("hel", events.get(1).getData().get("delta"));
+        assertEquals(ChatStreamEventType.MESSAGE_DELTA, events.get(2).getType());
+        assertEquals("lo", events.get(2).getData().get("delta"));
+        assertEquals(ChatStreamEventType.MESSAGE_COMPLETED, events.get(3).getType());
+        assertEquals(5, events.get(3).getData().get("contentLength"));
+        assertEquals("tool_calls", events.get(3).getData().get("finishReason"));
+        assertEquals(ChatStreamEventType.RUN_COMPLETED, events.get(4).getType());
+        assertEquals("tool_calls", events.get(4).getData().get("finishReason"));
+        org.assertj.core.api.Assertions.assertThat(events)
+                .noneMatch(event -> ChatStreamEventType.REASONING_DELTA.equals(event.getType()))
+                .noneMatch(event -> String.valueOf(event.getData()).contains("hidden reasoning"));
+        Mockito.verify(chatRunRecorder).markStreaming(any());
+        Mockito.verify(persistenceOrchestrator).complete(any(), any(), Mockito.eq("hello"));
+    }
+
+    /**
+     * T06：streamV2 应从 native tool arguments delta 增量输出 project.action.*，且不透出高频 arguments_delta。
+     */
+    @Test
+    void shouldStreamTypedV2ProjectActionEventsFromToolArgumentsDelta() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new ProjectActionStreamEventMapper());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2301L).build())
+                .userMessage(ChatMessageRecord.builder().id(2302L).build())
+                .run(ChatRunRecord.builder().id(2303L).build())
+                .build());
+        Mockito.when(persistenceOrchestrator.complete(any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2301L).build())
+                .userMessage(ChatMessageRecord.builder().id(2302L).build())
+                .assistantMessage(ChatMessageRecord.builder().id(2304L).build())
+                .run(ChatRunRecord.builder().id(2303L).assistantMessageId(2304L).build())
+                .build());
+        stubPreparedExecution(llmCallApplicationService);
+        Mockito.when(llmCallApplicationService.streamPreparedEvents(any()))
+                .thenReturn(Flux.just(
+                        LlmStreamEvent.builder()
+                                .type(LlmStreamEvent.Type.TOOL_CALL_STARTED)
+                                .toolCallId("call-v2-file")
+                                .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                .build(),
+                        LlmStreamEvent.builder()
+                                .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
+                                .toolCallId("call-v2-file")
+                                .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"hel")
+                                .build(),
+                        LlmStreamEvent.builder()
+                                .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
+                                .toolCallId("call-v2-file")
+                                .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                .argumentsDelta("lo\"}")
+                                .build(),
+                        LlmStreamEvent.builder()
+                                .type(LlmStreamEvent.Type.TOOL_CALL_COMPLETED)
+                                .toolCallId("call-v2-file")
+                                .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                .build(),
+                        LlmStreamEvent.finish("tool_calls")));
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                persistenceOrchestrator,
+                chatRunRecorder,
+                chatRunStateGateway,
+                Mockito.mock(ContextSnapshotRecorder.class),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                new ContextProperties(),
+                false,
+                Duration.ofMillis(300));
+        service.setProjectActionV2Emitter(new ProjectActionV2Emitter(
+                new ProjectActionValidator(),
+                new ProjectActionIncrementalJsonParser(new com.fasterxml.jackson.databind.ObjectMapper())));
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-v2-project", "request-v2-project", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "write file", List.of(), List.of(), List.of(), Map.of())))
+                .build();
+
+        List<ChatStreamEvent> events = service.streamV2(command).collectList().block();
+        List<ChatStreamEventType> projectActionTypes = events.stream()
+                .map(ChatStreamEvent::getType)
+                .filter(type -> type.name().startsWith("PROJECT_ACTION"))
+                .toList();
+
+        assertEquals(List.of(
+                ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED), projectActionTypes);
+        ChatStreamEvent closed = events.stream()
+                .filter(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(5, closed.getData().get("byteLength"));
+        assertEquals("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", closed.getData().get("sha256"));
+        List<ChatStreamEventType> eventTypes = events.stream().map(ChatStreamEvent::getType).toList();
+        assertTrue(eventTypes.indexOf(ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED)
+                < eventTypes.indexOf(ChatStreamEventType.TOOL_CALL_COMPLETED));
+        org.assertj.core.api.Assertions.assertThat(events)
+                .noneMatch(event -> String.valueOf(event.getData()).contains("argumentsDelta"))
+                .noneMatch(event -> ChatStreamEventType.TOOL_CALL_DELTA.equals(event.getType()))
+                .anyMatch(event -> ChatStreamEventType.TOOL_CALL_STARTED.equals(event.getType()))
+                .anyMatch(event -> ChatStreamEventType.TOOL_CALL_COMPLETED.equals(event.getType()));
+    }
+
+    /**
+     * manifest 声明缺文件时应触发一次 repair，并在补齐 missing files 后才允许 run.completed。
+     */
+    @Test
+    void shouldRepairTypedV2NativeBuildUntilManifestFilesAreComplete() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new ProjectActionStreamEventMapper());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2601L).build())
+                .userMessage(ChatMessageRecord.builder().id(2602L).build())
+                .run(ChatRunRecord.builder().id(2603L).build())
+                .build());
+        Mockito.when(persistenceOrchestrator.complete(any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2601L).build())
+                .userMessage(ChatMessageRecord.builder().id(2602L).build())
+                .assistantMessage(ChatMessageRecord.builder().id(2604L).build())
+                .run(ChatRunRecord.builder().id(2603L).assistantMessageId(2604L).build())
+                .build());
+        Mockito.when(llmCallApplicationService.prepareExecution(any(LlmExecutionCommand.class), Mockito.eq(ProviderRuntimeUseCase.CHAT_STREAM)))
+                .thenAnswer(invocation -> preparedExecutionWithToolCalling(invocation.getArgument(0)));
+        AtomicInteger attempt = new AtomicInteger();
+        Mockito.when(llmCallApplicationService.streamPreparedEvents(any()))
+                .thenAnswer(invocation -> {
+                    int currentAttempt = attempt.getAndIncrement();
+                    if (currentAttempt == 0) {
+                        return Flux.just(
+                                LlmStreamEvent.builder()
+                                        .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
+                                        .toolCallId("manifest-1")
+                                        .toolName(ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST)
+                                        .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"requiredFiles\":[\"package.json\",\"src/App.tsx\"]}")
+                                        .build(),
+                                LlmStreamEvent.builder()
+                                        .type(LlmStreamEvent.Type.TOOL_CALL_COMPLETED)
+                                        .toolCallId("manifest-1")
+                                        .toolName(ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST)
+                                        .build(),
+                                LlmStreamEvent.builder()
+                                        .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
+                                        .toolCallId("write-1")
+                                        .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                        .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"package.json\",\"operation\":\"write\",\"content\":\"{}\"}")
+                                        .build(),
+                                LlmStreamEvent.builder()
+                                        .type(LlmStreamEvent.Type.TOOL_CALL_COMPLETED)
+                                        .toolCallId("write-1")
+                                        .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                        .build(),
+                                LlmStreamEvent.finish("tool_calls"));
+                    }
+                    return Flux.just(
+                            LlmStreamEvent.builder()
+                                    .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
+                                    .toolCallId("write-2")
+                                    .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                    .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"export default function App() { return null; }\"}")
+                                    .build(),
+                            LlmStreamEvent.builder()
+                                    .type(LlmStreamEvent.Type.TOOL_CALL_COMPLETED)
+                                    .toolCallId("write-2")
+                                    .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                    .build(),
+                            LlmStreamEvent.finish("tool_calls"));
+                });
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                persistenceOrchestrator,
+                chatRunRecorder,
+                chatRunStateGateway,
+                Mockito.mock(ContextSnapshotRecorder.class),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                new ContextProperties(),
+                false,
+                Duration.ofMillis(300));
+        ChatNativeToolGate gate = Mockito.mock(ChatNativeToolGate.class);
+        Mockito.when(gate.select(any(ModelCapabilityProfile.class)))
+                .thenReturn(ChatNativeToolSelection.enabled(ProjectActionToolDescriptors.BASIC_SET));
+        service.setChatNativeToolGate(gate);
+        service.setProjectActionToolSpecificationMapper(new ProjectActionToolSpecificationMapper(new com.fasterxml.jackson.databind.ObjectMapper()));
+        service.setProjectActionV2Emitter(new ProjectActionV2Emitter(
+                new ProjectActionValidator(),
+                new ProjectActionIncrementalJsonParser(new com.fasterxml.jackson.databind.ObjectMapper())));
+        service.setNativeBuildManifestTracker(new NativeBuildManifestTracker(
+                new ProjectActionValidator(),
+                new ProjectActionIncrementalJsonParser(new com.fasterxml.jackson.databind.ObjectMapper())));
+        service.setNativeBuildCompletionGate(new NativeBuildCompletionGate());
+
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-v2-repair", "request-v2-repair", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .chatMode(new com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode("build"))
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "build app", List.of(), List.of(), List.of(), Map.of())))
+                .build();
+
+        List<ChatStreamEvent> events = service.streamV2(command).collectList().block();
+
+        org.assertj.core.api.Assertions.assertThat(events)
+                .noneMatch(event -> ChatStreamEventType.RUN_FAILED.equals(event.getType()))
+                .anyMatch(event -> ChatStreamEventType.RUN_COMPLETED.equals(event.getType()))
+                .anyMatch(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType())
+                        && "package.json".equals(event.getData().get("path")))
+                .anyMatch(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType())
+                        && "src/App.tsx".equals(event.getData().get("path")));
+        List<ChatStreamEvent> projectActionEvents = events.stream()
+                .filter(event -> event.getType().name().startsWith("PROJECT_ACTION"))
+                .toList();
+        org.assertj.core.api.Assertions.assertThat(projectActionEvents)
+                .filteredOn(event -> ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED.equals(event.getType()))
+                .hasSize(1);
+        org.assertj.core.api.Assertions.assertThat(projectActionEvents.stream()
+                        .map(event -> (Integer) event.getData().get("sequence"))
+                        .toList())
+                .doesNotHaveDuplicates()
+                .isSorted();
+        Integer packageClosedSequence = projectActionEvents.stream()
+                .filter(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType()))
+                .filter(event -> "package.json".equals(event.getData().get("path")))
+                .map(event -> (Integer) event.getData().get("sequence"))
+                .findFirst()
+                .orElseThrow();
+        Integer repairClosedSequence = projectActionEvents.stream()
+                .filter(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType()))
+                .filter(event -> "src/App.tsx".equals(event.getData().get("path")))
+                .map(event -> (Integer) event.getData().get("sequence"))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(repairClosedSequence > packageClosedSequence);
+        Mockito.verify(llmCallApplicationService, Mockito.times(2)).streamPreparedEvents(any());
+        Mockito.verify(persistenceOrchestrator).complete(any(), any(), any());
+    }
+
+    /**
+     * T05：provider stream 错误应转成安全 run.failed，不能把敏感 provider 原文透出。
+     */
+    @Test
+    void shouldMapTypedV2ProviderErrorToSafeRunFailed() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new ProjectActionStreamEventMapper());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunRecorder chatRunRecorder = Mockito.mock(ChatRunRecorder.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2201L).build())
+                .userMessage(ChatMessageRecord.builder().id(2202L).build())
+                .run(ChatRunRecord.builder().id(2203L).build())
+                .build());
+        Mockito.when(persistenceOrchestrator.fail(any(), any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2201L).build())
+                .userMessage(ChatMessageRecord.builder().id(2202L).build())
+                .run(ChatRunRecord.builder().id(2203L).status(ChatRunStatus.FAILED.name()).build())
+                .build());
+        stubPreparedExecution(llmCallApplicationService);
+        Mockito.when(llmCallApplicationService.streamPreparedEvents(any()))
+                .thenReturn(Flux.just(LlmStreamEvent.error(
+                        com.bolt.workbench.backend.common.constants.ErrorCodes.CREDENTIAL_INVALID,
+                        "provider rejected api key sk-live-secret")));
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                persistenceOrchestrator,
+                chatRunRecorder,
+                chatRunStateGateway,
+                Mockito.mock(ContextSnapshotRecorder.class),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                new ContextProperties(),
+                false,
+                Duration.ofMillis(300));
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-v2-error", "request-v2-error", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "hello", List.of(), List.of(), List.of(), Map.of())))
+                .build();
+
+        List<ChatStreamEvent> events = service.streamV2(command).collectList().block();
+
+        assertEquals(2, events.size());
+        assertEquals(ChatStreamEventType.RUN_STARTED, events.get(0).getType());
+        assertEquals(ChatStreamEventType.RUN_FAILED, events.get(1).getType());
+        assertEquals(com.bolt.workbench.backend.common.constants.ErrorCodes.CREDENTIAL_INVALID, events.get(1).getData().get("code"));
+        assertEquals("Invalid or missing API key", events.get(1).getData().get("message"));
+        org.assertj.core.api.Assertions.assertThat(String.valueOf(events.get(1).getData()))
+                .doesNotContain("sk-live-secret")
+                .doesNotContain("provider rejected");
+        Mockito.verify(persistenceOrchestrator, Mockito.never()).complete(any(), any(), any());
+    }
+
+    /**
+     * T08：typed SSE v2 在 client abort/cancel flag 场景必须走 CANCELLED 终态并释放运行态锁。
+     */
+    @Test
+    void shouldCancelTypedV2RunAndReleaseRunStateWhenCancelled() {
+        FakeChatStreamFactory factory = new FakeChatStreamFactory(
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new ProjectActionStreamEventMapper());
+        LlmCallApplicationService llmCallApplicationService = Mockito.mock(LlmCallApplicationService.class);
+        ChatPersistenceOrchestrator persistenceOrchestrator = Mockito.mock(ChatPersistenceOrchestrator.class);
+        ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
+        Mockito.when(chatRunStateGateway.tryAcquireLock("2403")).thenReturn(true);
+        Mockito.when(chatRunStateGateway.isCancelled("2403")).thenReturn(true);
+        Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2401L).build())
+                .userMessage(ChatMessageRecord.builder().id(2402L).build())
+                .run(ChatRunRecord.builder().id(2403L).build())
+                .build());
+        Mockito.when(persistenceOrchestrator.cancel(any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
+                .conversation(ChatConversation.builder().id(2401L).build())
+                .userMessage(ChatMessageRecord.builder().id(2402L).build())
+                .run(ChatRunRecord.builder().id(2403L).status(ChatRunStatus.CANCELLED.name()).build())
+                .build());
+        stubPreparedExecution(llmCallApplicationService);
+        Mockito.when(llmCallApplicationService.streamPreparedEvents(any()))
+                .thenReturn(Flux.never());
+
+        DefaultChatApplicationService service = new DefaultChatApplicationService(
+                factory,
+                Mockito.mock(ContextPreparationApplicationService.class),
+                llmCallApplicationService,
+                new ChatStreamEventMapper(),
+                new DefaultChatProgressCoordinator(),
+                new DefaultChatContinuationOrchestrator(),
+                persistenceOrchestrator,
+                Mockito.mock(ChatRunRecorder.class),
+                chatRunStateGateway,
+                Mockito.mock(ContextSnapshotRecorder.class),
+                new DefaultChatUsageAccumulator(),
+                new ChatExceptionMapper(),
+                new ContextProperties(),
+                false,
+                Duration.ofMillis(1));
+        ChatExecutionCommand command = ChatExecutionCommand.builder()
+                .requestContext(new RequestContext("trace-v2-cancel", "request-v2-cancel", null, null, null, Map.of(), Map.of()))
+                .providerName("OpenAI")
+                .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "cancel me", List.of(), List.of(), List.of(), Map.of())))
+                .build();
+
+        AtomicReference<Throwable> droppedError = new AtomicReference<>();
+        Hooks.onErrorDropped(droppedError::set);
+        try {
+            StepVerifier.create(service.streamV2(command))
+                    .expectNextMatches(event -> ChatStreamEventType.RUN_STARTED.equals(event.getType()))
+                    .expectNextMatches(event -> ChatStreamEventType.RUN_FAILED.equals(event.getType()))
+                    .verifyComplete();
+            assertNull(droppedError.get());
+        } finally {
+            Hooks.resetOnErrorDropped();
+        }
+
+        Mockito.verify(persistenceOrchestrator).cancel(any(), any(), any());
+        Mockito.verify(persistenceOrchestrator, Mockito.never()).fail(any(), any(), any(), any());
+        Mockito.verify(persistenceOrchestrator, Mockito.never()).complete(any(), any(), any());
+        Mockito.verify(chatRunStateGateway).releaseLock("2403");
     }
 
     /**
@@ -1111,7 +1589,7 @@ class DefaultChatApplicationServiceTest {
                 ArgumentCaptor.forClass(LlmCallApplicationService.PreparedExecution.class);
         Mockito.verify(llmCallApplicationService).streamPreparedExecution(captor.capture(), nullable(Consumer.class), any());
         LlmCallApplicationService.PreparedExecution prepared = captor.getValue();
-        assertEquals(2, prepared.getOptions().getToolSpecifications().size());
+        assertEquals(3, prepared.getOptions().getToolSpecifications().size());
         assertEquals(true, prepared.getOptions().nativeToolModeEnabled());
         assertEquals(5L, events.stream().filter(ProjectActionEventDto.class::isInstance).count());
     }

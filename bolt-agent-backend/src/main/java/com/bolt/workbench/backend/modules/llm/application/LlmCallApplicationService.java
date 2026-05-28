@@ -10,9 +10,12 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.ReasoningModelPolicy;
 import com.bolt.workbench.backend.modules.llm.domain.TokenLimitPolicy;
+import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.NativeToolCallEvent;
+import com.bolt.workbench.backend.modules.llm.infrastructure.providerstream.DeepseekStreamNormalizer;
+import com.bolt.workbench.backend.modules.llm.infrastructure.providerstream.ProviderStreamClient;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogApplicationService;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogQuery;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityRequirement;
@@ -65,6 +68,10 @@ public class LlmCallApplicationService {
     private final LangChain4jLlmExecutor langChain4jLlmExecutor;
     private final LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor;
     private final ProviderInvocationRecorder providerInvocationRecorder;
+    /** T05：raw SSE v2 链路的 provider client，未注入时保留既有 LangChain4j 文本流降级。 */
+    private ProviderStreamClient providerStreamClient;
+    /** T05：将 provider raw SSE 归一化为内部 LlmStreamEvent，避免 chat 层接触 raw JSON。 */
+    private DeepseekStreamNormalizer deepseekStreamNormalizer;
 
     public LlmCallApplicationService(
             ModelCatalogApplicationService modelCatalogApplicationService,
@@ -105,6 +112,22 @@ public class LlmCallApplicationService {
                 langChain4jLlmExecutor,
                 langChain4jStreamingLlmExecutor,
                 ProviderInvocationRecorder.noop());
+    }
+
+    /**
+     * 可选注入 raw SSE client；测试或未配置 providerstream 时不会影响 legacy 文本流路径。
+     */
+    @Autowired(required = false)
+    public void setProviderStreamClient(ProviderStreamClient providerStreamClient) {
+        this.providerStreamClient = providerStreamClient;
+    }
+
+    /**
+     * 可选注入 DeepSeek normalizer；chat v2 通过它消费 T04 的 LlmStreamEvent。
+     */
+    @Autowired(required = false)
+    public void setDeepseekStreamNormalizer(DeepseekStreamNormalizer deepseekStreamNormalizer) {
+        this.deepseekStreamNormalizer = deepseekStreamNormalizer;
     }
 
     /**
@@ -171,6 +194,18 @@ public class LlmCallApplicationService {
             PreparedExecution preparedExecution,
             Consumer<LlmTextResult> completionConsumer) {
         return streamPreparedExecution(preparedExecution, completionConsumer, null);
+    }
+
+    /**
+     * T05 typed SSE v2 主链路：优先消费 provider raw SSE normalizer，降级时仅把既有文本 token 包装为 TEXT_DELTA。
+     */
+    public Flux<LlmStreamEvent> streamPreparedEvents(PreparedExecution preparedExecution) {
+        PreparedExecution safePreparedExecution = requirePreparedExecution(preparedExecution);
+        if (providerStreamClient != null && deepseekStreamNormalizer != null) {
+            return deepseekStreamNormalizer.normalize(providerStreamClient.stream(safePreparedExecution));
+        }
+        return streamPreparedExecution(safePreparedExecution, null)
+                .map(LlmStreamEvent::textDelta);
     }
 
     /**

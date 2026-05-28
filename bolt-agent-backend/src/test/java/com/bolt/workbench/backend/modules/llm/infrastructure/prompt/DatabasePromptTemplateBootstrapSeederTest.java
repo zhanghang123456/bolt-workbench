@@ -116,6 +116,7 @@ class DatabasePromptTemplateBootstrapSeederTest {
 
     @Test
     void shouldNotWriteWhenSeedDisabled() {
+        properties.getBootstrap().setEnabled(true);
         properties.getBootstrap().setSeedOnEmpty(false);
         DatabasePromptTemplateBootstrapSeeder seeder = newSeeder();
 
@@ -127,6 +128,7 @@ class DatabasePromptTemplateBootstrapSeederTest {
 
     @Test
     void shouldNotFailStartupByDefaultWhenDbSeedFails() {
+        properties.getBootstrap().setEnabled(true);
         DatabasePromptTemplateBootstrapSeeder seeder = newSeeder();
         when(templateRepository.existsByTemplateKey(any(PromptTemplateId.class))).thenThrow(new IllegalStateException("db down"));
 
@@ -137,6 +139,7 @@ class DatabasePromptTemplateBootstrapSeederTest {
 
     @Test
     void shouldFailStartupWhenStrictSeedFails() {
+        properties.getBootstrap().setEnabled(true);
         properties.getBootstrap().setStrict(true);
         DatabasePromptTemplateBootstrapSeeder seeder = newSeeder();
         when(templateRepository.existsByTemplateKey(any(PromptTemplateId.class))).thenThrow(new IllegalStateException("db down"));

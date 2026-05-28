@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -45,6 +46,21 @@ class ProjectActionToolDescriptorsTest {
                 root.at("/properties/schemaVersion/enum/0").asText());
         assertEquals("[\"schemaVersion\",\"command\"]", root.get("required").toString());
         assertTrue(root.at("/properties/requiresApproval").isMissingNode());
+    }
+
+    /**
+     * manifest schema 必须要求 requiredFiles string array，保证完成门禁来源是显式结构化声明。
+     */
+    @Test
+    void shouldExposeStrictManifestSchema() throws Exception {
+        JsonNode root = objectMapper.readTree(ProjectActionToolDescriptors.DECLARE_MANIFEST.getParameterSchemaJson());
+
+        assertFalse(root.get("additionalProperties").asBoolean());
+        assertEquals(ProjectActionToolDescriptors.SCHEMA_VERSION,
+                root.at("/properties/schemaVersion/enum/0").asText());
+        assertEquals("array", root.at("/properties/requiredFiles/type").asText());
+        assertEquals("string", root.at("/properties/requiredFiles/items/type").asText());
+        assertEquals("[\"schemaVersion\",\"requiredFiles\"]", root.get("required").toString());
     }
 
     /**

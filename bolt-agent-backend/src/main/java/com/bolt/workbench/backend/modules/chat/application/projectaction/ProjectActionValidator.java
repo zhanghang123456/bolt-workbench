@@ -294,6 +294,17 @@ public class ProjectActionValidator {
                         "tool descriptor schema must not be blank: " + name);
             }
             switch (name) {
+                case ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST -> {
+                    if (!schema.contains("\"schemaVersion\"")
+                            || !schema.contains("\"requiredFiles\"")
+                            || !schema.contains("\"type\": \"array\"")
+                            || !schema.contains("\"items\"")
+                            || !schema.contains("\"additionalProperties\"")) {
+                        return ProjectActionValidationResult.rejected(
+                                CODE_TOOL_DESCRIPTOR_INVALID,
+                                "project_declare_manifest schema must declare requiredFiles string array");
+                    }
+                }
                 case ProjectActionToolDescriptors.PROJECT_WRITE_FILE -> {
                     if (!schema.contains("\"schemaVersion\"")
                             || !schema.contains("\"filePath\"")
@@ -322,11 +333,12 @@ public class ProjectActionValidator {
                 }
             }
         }
-        if (!seen.contains(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+        if (!seen.contains(ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST)
+                || !seen.contains(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
                 || !seen.contains(ProjectActionToolDescriptors.PROJECT_RUN_COMMAND)) {
             return ProjectActionValidationResult.rejected(
                     CODE_TOOL_DESCRIPTOR_INVALID,
-                    "BASIC_SET must contain project_write_file and project_run_command");
+                    "BASIC_SET must contain project_declare_manifest, project_write_file and project_run_command");
         }
         return ProjectActionValidationResult.accepted();
     }

@@ -36,6 +36,12 @@ bolt:
         - cookie
         - config
   prompt:
+    repository:
+      # 单人开发默认以项目内置 prompt 为事实源；需要在线覆盖时显式改为 database-primary。
+      primary: in-memory
+    bootstrap:
+      # DB prompt 作为可选覆盖能力，默认不在启动时 seed 内置模板到数据库。
+      enabled: false
     snapshot:
       # 默认不保存渲染后的 Prompt 明文，避免把上下文或敏感变量写入快照。
       store-rendered-content: false
@@ -60,6 +66,9 @@ bolt:
       mode: redis
       cancellation-poll-interval: 300ms
   llm:
+    debug:
+      # 仅本地排查开启：会把完整 system/user/assistant prompt 打到终端，可能包含文件内容和用户输入。
+      log-full-prompt: true
     max-tokens: 128000
     fallback-completion-token-cap: 16384
     completion-limits:

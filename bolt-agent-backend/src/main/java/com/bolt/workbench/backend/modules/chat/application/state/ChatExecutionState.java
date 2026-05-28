@@ -45,15 +45,22 @@ public class ChatExecutionState {
     private int nativeToolCallCount;
     private int nativeAcceptedActionCount;
     private int nativeRejectedActionCount;
+    private int nativeCommandActionCount;
+    private int nativeRepairAttemptCount;
     private String nativeToolSchemaHash;
     private String nativeToolSchemaVersion;
     private String nativeFailureCode;
+    private boolean nativeManifestDeclared;
     @Builder.Default
     private List<String> nativeFilePaths = new ArrayList<>();
     @Builder.Default
     private List<String> nativeContentHashes = new ArrayList<>();
     @Builder.Default
     private List<String> nativeValidationCodes = new ArrayList<>();
+    @Builder.Default
+    private List<String> nativeRequiredFilePaths = new ArrayList<>();
+    @Builder.Default
+    private List<String> nativeWrittenFilePaths = new ArrayList<>();
 
     /**
      * 响应阶段开始写流后置位，后续异常将转成流内 error 而不是继续外抛。
@@ -130,6 +137,49 @@ public class ChatExecutionState {
         if (validationCodes != null) {
             this.nativeValidationCodes.addAll(validationCodes);
         }
+    }
+
+    /**
+     * 记录模型声明的 required files，后续完成门禁只允许这些文件全部写完后 completed。
+     */
+    public void recordNativeManifest(List<String> requiredFiles) {
+        this.nativeManifestDeclared = true;
+        this.nativeRequiredFilePaths.clear();
+        if (requiredFiles == null) {
+            return;
+        }
+        for (String requiredFile : requiredFiles) {
+            if (requiredFile != null && !requiredFile.isBlank() && !this.nativeRequiredFilePaths.contains(requiredFile)) {
+                this.nativeRequiredFilePaths.add(requiredFile);
+            }
+        }
+    }
+
+    /**
+     * 记录已完成写入的文件路径，供 manifest 门禁与 repair prompt 计算缺失文件。
+     */
+    public void recordNativeWrittenFile(String filePath) {
+        if (filePath != null && !filePath.isBlank() && !this.nativeWrittenFilePaths.contains(filePath)) {
+            this.nativeWrittenFilePaths.add(filePath);
+            this.nativeAcceptedActionCount += 1;
+        }
+    }
+
+    /**
+     * 命令动作只算补充动作计数，不能单独构成 build/native 成功。
+     */
+    public void recordNativeCommandAction(String command) {
+        if (command != null && !command.isBlank()) {
+            this.nativeCommandActionCount += 1;
+            this.nativeAcceptedActionCount += 1;
+        }
+    }
+
+    /**
+     * repair 次数进入运行态，避免主链路把 tool-only 偏航无限续写下去。
+     */
+    public void recordNativeRepairAttempt() {
+        this.nativeRepairAttemptCount += 1;
     }
 
     /**

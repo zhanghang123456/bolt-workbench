@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.model.chat.request.json.JsonArraySchema;
 import dev.langchain4j.model.chat.request.json.JsonEnumSchema;
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema;
 
@@ -63,6 +64,20 @@ class ProjectActionToolSpecificationMapperTest {
         assertTrue(params.properties().containsKey("command"));
         assertEquals(List.of("schemaVersion", "command"), params.required());
         assertEquals(false, params.additionalProperties());
+    }
+
+    @Test
+    void shouldMapManifestDescriptor() {
+        ToolSpecification spec = mapper.toSpecification(ProjectActionToolDescriptors.DECLARE_MANIFEST);
+
+        assertEquals(ProjectActionToolDescriptors.DECLARE_MANIFEST.getName(), spec.name());
+        JsonObjectSchema params = (JsonObjectSchema) spec.parameters();
+        assertNotNull(params);
+        assertTrue(params.properties().containsKey("requiredFiles"));
+        assertEquals(List.of("schemaVersion", "requiredFiles"), params.required());
+        JsonArraySchema requiredFiles = (JsonArraySchema) params.properties().get("requiredFiles");
+        assertNotNull(requiredFiles.items());
+        assertTrue(requiredFiles.items() instanceof dev.langchain4j.model.chat.request.json.JsonStringSchema);
     }
 
     @Test

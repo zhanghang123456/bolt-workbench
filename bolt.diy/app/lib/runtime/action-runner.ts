@@ -13,11 +13,18 @@ const logger = createScopedLogger('ActionRunner');
 
 export type ActionStatus = 'pending' | 'running' | 'complete' | 'aborted' | 'failed';
 
+export interface FileDiffBaseline {
+  filePath: string;
+  oldContent: string;
+  newContent: string;
+}
+
 export type BaseActionState = BoltAction & {
   status: Exclude<ActionStatus, 'failed'>;
   abort: () => void;
   executed: boolean;
   abortSignal: AbortSignal;
+  diffBaseline?: FileDiffBaseline;
 };
 
 export type FailedActionState = BoltAction &
@@ -28,7 +35,7 @@ export type FailedActionState = BoltAction &
 
 export type ActionState = BaseActionState | FailedActionState;
 
-type BaseActionUpdate = Partial<Pick<BaseActionState, 'status' | 'abort' | 'executed'>>;
+type BaseActionUpdate = Partial<Pick<BaseActionState, 'status' | 'abort' | 'executed' | 'diffBaseline'>>;
 
 export type ActionStateUpdate =
   | BaseActionUpdate
@@ -113,10 +120,6 @@ export class ActionRunner {
       },
       abortSignal: abortController.signal,
     });
-
-    this.#currentExecutionPromise.then(() => {
-      this.#updateAction(actionId, { status: 'running' });
-    });
   }
 
   async runAction(data: ActionCallbackData, isStreaming: boolean = false) {
@@ -127,7 +130,7 @@ export class ActionRunner {
       unreachable(`Action ${actionId} not found`);
     }
 
-    if (action.executed) {
+    if (action.executed || action.status === 'failed' || action.status === 'aborted') {
       return; // No return value here
     }
 
@@ -150,8 +153,33 @@ export class ActionRunner {
     return;
   }
 
+  setFileDiffBaseline(actionId: string, diffBaseline: FileDiffBaseline) {
+    const action = this.actions.get()[actionId];
+
+    if (!action || action.type !== 'file') {
+      return;
+    }
+
+    this.#updateAction(actionId, { diffBaseline });
+  }
+
+  failIncompleteActions(error = 'Chat run failed before this action completed') {
+    for (const [actionId, action] of Object.entries(this.actions.get())) {
+      if (action.status !== 'pending' && action.status !== 'running') {
+        continue;
+      }
+
+      // run.failed 是终态信号；置 executed 可防止后续延迟 sampler 重新拉起 spinner。
+      this.#updateAction(actionId, { status: 'failed', error, executed: true });
+    }
+  }
+
   async #executeAction(actionId: string, isStreaming: boolean = false) {
     const action = this.actions.get()[actionId];
+
+    if (!action || action.status === 'failed' || action.status === 'aborted') {
+      return;
+    }
 
     this.#updateAction(actionId, { status: 'running' });
 

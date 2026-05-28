@@ -6,6 +6,7 @@ import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.infrastructure.web.RequestContextExtractor;
 import com.bolt.workbench.backend.infrastructure.web.SseResponseWriter;
+import com.bolt.workbench.backend.infrastructure.web.TypedSseResponseWriter;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRunCancelResponseDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
@@ -27,7 +28,7 @@ import reactor.core.scheduler.Schedulers;
 import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
 
 /**
- * `/api/chat` 只负责提取上下文、映射命令并把事件流交给 legacy writer。
+ * `/api/chat` 只负责提取上下文、映射命令并把事件流交给 typed SSE v2 writer。
  */
 @RestController
 @RequestMapping("/api/chat")
@@ -41,6 +42,7 @@ public class ChatController {
     private final RequestContextExtractor requestContextExtractor;
     private final ChatApiMapper chatApiMapper;
     private final SseResponseWriter sseResponseWriter;
+    private final TypedSseResponseWriter typedSseResponseWriter;
     private final ChatRunStateGateway chatRunStateGateway;
 
     /**
@@ -48,7 +50,21 @@ public class ChatController {
      */
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Mono<Void> chat(@RequestBody Mono<ChatRequestDto> requestBody, ServerWebExchange exchange) {
-        // 通过显式 feature flag 守住 `/api/chat`，确保默认 legacy 配置可直接回滚。
+        if (!featureFlagService.useSpringForChat()) {
+            return writeRouteDisabled(exchange);
+        }
+        RequestContext requestContext = requestContextExtractor.extract(exchange);
+        return requestBody
+                .switchIfEmpty(Mono.error(new BizException(ErrorCodes.INVALID_REQUEST, "Request body is required")))
+                .map(request -> chatApiMapper.toExecutionCommand(request, requestContext))
+                .flatMap(command -> typedSseResponseWriter.write(exchange.getResponse(), chatApplicationService.streamV2(command)));
+    }
+
+    /**
+     * legacy data stream 已从默认主路径隔离，仅保留显式调试/回归入口。
+     */
+    @PostMapping(path = "/legacy", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public Mono<Void> chatLegacy(@RequestBody Mono<ChatRequestDto> requestBody, ServerWebExchange exchange) {
         if (!featureFlagService.useSpringForChat()) {
             return writeRouteDisabled(exchange);
         }

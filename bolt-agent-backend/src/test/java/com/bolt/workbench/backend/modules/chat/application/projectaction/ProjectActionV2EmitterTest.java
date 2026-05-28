@@ -1,0 +1,208 @@
+package com.bolt.workbench.backend.modules.chat.application.projectaction;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEventType;
+import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class ProjectActionV2EmitterTest {
+
+    private final ProjectActionV2Emitter emitter = new ProjectActionV2Emitter(
+            new ProjectActionValidator(),
+            new ProjectActionIncrementalJsonParser(new ObjectMapper()));
+
+    /**
+     * 完整 JSON 到达 arguments delta 阶段即关闭文件；最终 completed 只做幂等收口。
+     */
+    @Test
+    void shouldEmitIncrementalWriteFileEventsWithHashOnClose() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-t06", "run-t06");
+        List<ChatStreamEvent> events = new ArrayList<>();
+
+        events.addAll(session.onArgumentsDelta(argumentsDelta("call-1",
+                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"hel")));
+        events.addAll(session.onArgumentsDelta(argumentsDelta("call-1", "lo\"}")));
+        List<ChatStreamEvent> completedEvents = session.onToolCallCompleted(
+                completed("call-1", ProjectActionToolDescriptors.PROJECT_WRITE_FILE));
+
+        assertEquals(List.of(
+                ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED),
+                events.stream().map(ChatStreamEvent::getType).toList());
+        assertEquals("src/App.tsx", events.get(1).getData().get("path"));
+        assertEquals("hel", events.get(2).getData().get("delta"));
+        assertEquals("lo", events.get(3).getData().get("delta"));
+        assertEquals(5, events.get(4).getData().get("byteLength"));
+        assertEquals("2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+                events.get(4).getData().get("sha256"));
+        assertTrue(completedEvents.isEmpty());
+        assertTrue(events.stream().noneMatch(event -> String.valueOf(event.getData()).contains("argumentsDelta")));
+    }
+
+    /**
+     * 不完整 JSON 只发安全 content prefix，不得提前关闭文件。
+     */
+    @Test
+    void shouldNotCloseUntilWriteFileJsonIsComplete() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-incomplete", "run-incomplete");
+
+        List<ChatStreamEvent> events = session.onArgumentsDelta(argumentsDelta("call-incomplete",
+                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"hel"));
+
+        assertEquals(List.of(
+                ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA),
+                events.stream().map(ChatStreamEvent::getType).toList());
+        assertTrue(events.stream().noneMatch(event -> event.getType() == ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED));
+    }
+
+    /**
+     * 多文件 tool calls 即使按 provider delta 交错到达，也必须先关闭前一文件再打开下一文件。
+     */
+    @Test
+    void shouldSerializeInterleavedWriteFileLifecycles() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-serial", "run-serial");
+        List<ChatStreamEvent> events = new ArrayList<>();
+
+        events.addAll(session.onArgumentsDelta(argumentsDelta("call-a",
+                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/A.ts\",\"operation\":\"write\",\"content\":\"A")));
+        events.addAll(session.onArgumentsDelta(argumentsDelta("call-b",
+                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/B.ts\",\"operation\":\"write\",\"content\":\"B")));
+        events.addAll(session.onArgumentsDelta(argumentsDelta("call-a", "1\"}")));
+        events.addAll(session.onToolCallCompleted(completed("call-a", ProjectActionToolDescriptors.PROJECT_WRITE_FILE)));
+        events.addAll(session.onArgumentsDelta(argumentsDelta("call-b", "2\"}")));
+        events.addAll(session.onToolCallCompleted(completed("call-b", ProjectActionToolDescriptors.PROJECT_WRITE_FILE)));
+
+        List<ChatStreamEventType> fileLifecycle = events.stream()
+                .map(ChatStreamEvent::getType)
+                .filter(type -> type == ChatStreamEventType.PROJECT_ACTION_FILE_OPENED
+                        || type == ChatStreamEventType.PROJECT_ACTION_FILE_DELTA
+                        || type == ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED)
+                .toList();
+
+        assertEquals(List.of(
+                ChatStreamEventType.PROJECT_ACTION_FILE_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED), fileLifecycle);
+        assertEquals("src/A.ts", events.stream()
+                .filter(event -> event.getType() == ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED)
+                .findFirst()
+                .orElseThrow()
+                .getData()
+                .get("path"));
+        assertEquals("src/B.ts", events.stream()
+                .filter(event -> event.getType() == ChatStreamEventType.PROJECT_ACTION_FILE_OPENED)
+                .skip(1)
+                .findFirst()
+                .orElseThrow()
+                .getData()
+                .get("path"));
+    }
+
+    /**
+     * 已 early close 的 tool call 后续 delta 会被忽略，避免污染已发出的文件内容。
+     */
+    @Test
+    void shouldIgnoreArgumentsDeltaAfterEarlyCloseWithoutDuplicateClose() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-late", "run-late");
+        List<ChatStreamEvent> events = new ArrayList<>();
+
+        events.addAll(session.onArgumentsDelta(argumentsDelta("call-late",
+                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"ok\"}")));
+        events.addAll(session.onArgumentsDelta(argumentsDelta("call-late", "polluted")));
+        events.addAll(session.onToolCallCompleted(completed("call-late", ProjectActionToolDescriptors.PROJECT_WRITE_FILE)));
+
+        assertEquals(1L, events.stream()
+                .filter(event -> event.getType() == ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED)
+                .count());
+        ChatStreamEvent closed = events.stream()
+                .filter(event -> event.getType() == ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED)
+                .findFirst()
+                .orElseThrow();
+        assertEquals(2, closed.getData().get("byteLength"));
+    }
+
+    /**
+     * T06：非法路径在元数据阶段即拒绝，不能输出 file.opened 或后续不完整内容。
+     */
+    @Test
+    void shouldRejectIllegalPathBeforeFileOpened() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-invalid", "run-invalid");
+
+        BizException error = assertThrows(BizException.class, () -> session.onArgumentsDelta(argumentsDelta("call-bad",
+                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"../secret.txt\",\"operation\":\"write\",\"content\":\"x")));
+
+        assertTrue(error.getMessage().contains("filePath") || error.getMessage().contains("traversal"));
+    }
+
+    /**
+     * 完整 JSON 中的非法文本内容必须经 validator 拒绝，不能输出 file.closed。
+     */
+    @Test
+    void shouldRejectInvalidFileContentBeforeClose() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-binary", "run-binary");
+
+        BizException error = assertThrows(BizException.class, () -> session.onArgumentsDelta(argumentsDelta("call-binary",
+                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"bad\\u0000content\"}")));
+
+        assertTrue(error.getMessage().contains("binary") || error.getMessage().contains("content"));
+    }
+
+    /**
+     * T06：run_command 完成后应输出 command.requested，并携带审批与风险字段。
+     */
+    @Test
+    void shouldEmitCommandRequestedWithRiskFields() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-cmd", "run-cmd");
+
+        List<ChatStreamEvent> events = new ArrayList<>();
+        events.addAll(session.onArgumentsDelta(LlmStreamEvent.builder()
+                .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
+                .toolCallId("call-cmd")
+                .toolName(ProjectActionToolDescriptors.PROJECT_RUN_COMMAND)
+                .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"command\":\"npm test\"}")
+                .build()));
+        events.addAll(session.onToolCallCompleted(completed("call-cmd", ProjectActionToolDescriptors.PROJECT_RUN_COMMAND)));
+
+        assertEquals(ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED, events.get(0).getType());
+        assertEquals(ChatStreamEventType.PROJECT_ACTION_COMMAND_REQUESTED, events.get(1).getType());
+        assertEquals("npm test", events.get(1).getData().get("command"));
+        assertEquals(true, events.get(1).getData().get("requiresApproval"));
+        assertEquals("medium", events.get(1).getData().get("riskLevel"));
+    }
+
+    private LlmStreamEvent argumentsDelta(String toolCallId, String delta) {
+        return LlmStreamEvent.builder()
+                .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
+                .toolCallId(toolCallId)
+                .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                .argumentsDelta(delta)
+                .build();
+    }
+
+    private LlmStreamEvent completed(String toolCallId, String toolName) {
+        return LlmStreamEvent.builder()
+                .type(LlmStreamEvent.Type.TOOL_CALL_COMPLETED)
+                .toolCallId(toolCallId)
+                .toolName(toolName)
+                .build();
+    }
+}

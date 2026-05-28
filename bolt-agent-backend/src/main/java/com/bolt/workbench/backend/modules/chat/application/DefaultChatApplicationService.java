@@ -17,6 +17,9 @@ import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.Proje
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolSpecificationMapper;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionV2Emitter;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.NativeBuildCompletionGate;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.NativeBuildManifestTracker;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumulator;
@@ -47,7 +50,10 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.NativeToolCallEvent;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamV2Mapper;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
 import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
@@ -87,6 +93,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ContextPreparationApplicationService contextPreparationApplicationService;
     private final LlmCallApplicationService llmCallApplicationService;
     private final ChatStreamEventMapper chatStreamEventMapper;
+    private final ChatStreamV2Mapper chatStreamV2Mapper = new ChatStreamV2Mapper();
     private final ChatProgressCoordinator chatProgressCoordinator;
     private final ChatContinuationOrchestrator chatContinuationOrchestrator;
     private final ChatPersistenceOrchestrator chatPersistenceOrchestrator;
@@ -101,6 +108,12 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final Duration cancellationPollInterval;
     /** native tool calls 到 ProjectAction SSE 的主链路发射器；未注入时仅保留 token/usage 兼容路径。 */
     private NativeProjectActionEmitter nativeProjectActionEmitter;
+    /** typed SSE v2 ProjectAction 增量发射器；未注入时只保留 tool.call 状态事件。 */
+    private ProjectActionV2Emitter projectActionV2Emitter;
+    /** manifest 追踪器：只在后端记录 required files，不直接产生前端 project.action 事件。 */
+    private NativeBuildManifestTracker nativeBuildManifestTracker;
+    /** build/native 完成门禁：负责 manifest 校验、repair 续写与稳定失败码。 */
+    private NativeBuildCompletionGate nativeBuildCompletionGate;
     /**
      * T07 第二阶段：native tool calling 灰度闸门。
      * setter 注入，未注入或 flag 关闭时仅关闭 native tools，不再自动回退文本项目动作协议。
@@ -225,6 +238,30 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
+     * 注入 ProjectAction v2 增量发射器，供 streamV2 从 tool arguments delta 生成 project.action.*。
+     */
+    @Autowired(required = false)
+    public void setProjectActionV2Emitter(ProjectActionV2Emitter projectActionV2Emitter) {
+        this.projectActionV2Emitter = projectActionV2Emitter;
+    }
+
+    /**
+     * 注入 manifest tracker，供 v2 tool arguments 完成后记录 required files。
+     */
+    @Autowired(required = false)
+    public void setNativeBuildManifestTracker(NativeBuildManifestTracker nativeBuildManifestTracker) {
+        this.nativeBuildManifestTracker = nativeBuildManifestTracker;
+    }
+
+    /**
+     * 注入 native build 完成门禁，统一判定 complete / repair / failed。
+     */
+    @Autowired(required = false)
+    public void setNativeBuildCompletionGate(NativeBuildCompletionGate nativeBuildCompletionGate) {
+        this.nativeBuildCompletionGate = nativeBuildCompletionGate;
+    }
+
+    /**
      * fake 开关打开时回放固定协议流；真实模式桥接 llm streaming 并维持最小事件顺序。
      */
     @Override
@@ -237,6 +274,450 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 .defaultIfEmpty(ChatPersistenceSession.builder().build())
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(session -> createRealStream(command, session));
+    }
+
+    /**
+     * T05 typed SSE v2 入口：复用 persistence/context/preflight，只把输出协议切换为 ChatStreamEvent。
+     */
+    @Override
+    public Flux<ChatStreamEvent> streamV2(ChatExecutionCommand command) {
+        return Mono.fromCallable(() -> chatPersistenceOrchestrator.begin(command))
+                .doOnError(error -> log.warn("Chat v2 persistence begin failed before stream events: {}", error.toString(), error))
+                .defaultIfEmpty(ChatPersistenceSession.builder().build())
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(session -> createRealStreamV2(command, session));
+    }
+
+    /**
+     * v2 主链路在首个 run.started 前完成 context 与 runtime preflight，避免 started 后泄露 resolver 异常。
+     */
+    private Flux<ChatStreamEvent> createRealStreamV2(ChatExecutionCommand command, ChatPersistenceSession persistenceSession) {
+        String traceId = resolveTraceId(command);
+        ChatExecutionState executionState = createExecutionState(null);
+        if (persistenceSession != null && persistenceSession.getRun() != null) {
+            executionState.setRunId(ChatRunId.fromLong(persistenceSession.getRun().getId()));
+        }
+        try {
+            markContextPreparingIfNeeded(command, executionState, traceId);
+            ContextOutput contextOutput = prepareContext(command, traceId, persistenceSession, executionState);
+            executionState.recordCompletion(
+                    executionState.getFinishReason(),
+                    chatUsageAccumulator.accumulate(executionState.getUsage(), contextOutput.accumulatedUsage()));
+            Long contextSnapshotId = tryPersistContextSnapshot(command, contextOutput.contextPreparationResult(), persistenceSession, executionState, traceId);
+            bindContextSnapshotToSession(persistenceSession, contextSnapshotId);
+            markContextPreparedIfNeeded(command, executionState, contextSnapshotId, traceId);
+            LlmCallApplicationService.PreparedExecution preparedExecution = prepareStreamingExecution(
+                    command,
+                    contextOutput.withContextSnapshotId(contextSnapshotId),
+                    executionState,
+                    contextOutput.messages());
+            Flux<ChatStreamEvent> stream = Flux.concat(
+                            createRunStartedEventV2(traceId, command, persistenceSession, executionState),
+                            streamResponseSegmentsV2(
+                                    traceId,
+                                    command,
+                                    contextOutput.withContextSnapshotId(contextSnapshotId),
+                                    executionState,
+                                    contextOutput.messages(),
+                                    preparedExecution),
+                            Flux.defer(() -> Flux.fromIterable(buildSuccessTailEventsV2(traceId, command, executionState))))
+                    .onErrorResume(error -> handleStreamingErrorV2(command, executionState, error));
+            return withRunLockV2(executionState, stream);
+        } catch (Throwable error) {
+            return handleStreamingErrorV2(command, executionState, error);
+        }
+    }
+
+    /**
+     * 将内部 LlmStreamEvent 转成前端可见 typed SSE，默认丢弃 reasoning delta。
+     */
+    private Flux<ChatStreamEvent> streamResponseSegmentsV2(
+            String traceId,
+            ChatExecutionCommand command,
+            ContextOutput contextOutput,
+            ChatExecutionState executionState,
+            List<ChatMessage> messages,
+            LlmCallApplicationService.PreparedExecution preparedExecution) {
+        ProjectActionV2Emitter.Session projectActionSession = projectActionV2Emitter == null
+                ? null
+                : projectActionV2Emitter.openSession(traceId, resolveRunId(executionState));
+        NativeBuildManifestTracker.Session manifestSession = nativeBuildManifestTracker == null
+                ? null
+                : nativeBuildManifestTracker.openSession();
+        return streamResponseSegmentsV2(
+                traceId,
+                command,
+                contextOutput,
+                executionState,
+                messages,
+                preparedExecution,
+                projectActionSession,
+                manifestSession);
+    }
+
+    /**
+     * repair/continuation 递归段复用同一 project.action/manifest session，保证 sequence 与 artifact 状态不重置。
+     */
+    private Flux<ChatStreamEvent> streamResponseSegmentsV2(
+            String traceId,
+            ChatExecutionCommand command,
+            ContextOutput contextOutput,
+            ChatExecutionState executionState,
+            List<ChatMessage> messages,
+            LlmCallApplicationService.PreparedExecution preparedExecution,
+            ProjectActionV2Emitter.Session projectActionSession,
+            NativeBuildManifestTracker.Session manifestSession) {
+        Flux<Long> cancellationSignal = createCancellationPollingSignal(executionState);
+        String messageId = resolveAssistantMessageId(executionState, traceId);
+        StringBuilder assistantResponse = new StringBuilder();
+        return llmCallApplicationService.streamPreparedEvents(preparedExecution)
+                .concatMap(event -> mapLlmStreamEventV2(
+                        messageId,
+                        executionState,
+                        assistantResponse,
+                        projectActionSession,
+                        manifestSession,
+                        event))
+                .takeUntilOther(cancellationSignal)
+                .concatWith(Flux.defer(() -> continueIfNecessaryV2(
+                        traceId,
+                        command,
+                        contextOutput,
+                        executionState,
+                        messages,
+                        assistantResponse.toString(),
+                        projectActionSession,
+                        manifestSession)));
+    }
+
+    /**
+     * run.started 只携带 C-Run 允许字段，并在事件发出前标记 run 进入 streaming。
+     */
+    private Flux<ChatStreamEvent> createRunStartedEventV2(
+            String traceId,
+            ChatExecutionCommand command,
+            ChatPersistenceSession persistenceSession,
+            ChatExecutionState executionState) {
+        return Flux.defer(() -> {
+            markStreaming(executionState, traceId);
+            executionState.markResponseStarted(RESPONSE_PHASE);
+            Map<String, Object> data = new LinkedHashMap<>(buildChatRunMetadata(persistenceSession, executionState));
+            putRawIfPresent(data, "traceId", traceId);
+            putRawIfPresent(data, "chatMode", command == null ? null : command.getChatMode());
+            return Flux.just(chatStreamV2Mapper.runStarted(data));
+        });
+    }
+
+    /**
+     * v2 中只把 TEXT_DELTA 映射为 message.delta，reasoning 默认丢弃，tool arguments delta 只进入后端处理。
+     */
+    private Flux<ChatStreamEvent> mapLlmStreamEventV2(
+            String messageId,
+            ChatExecutionState executionState,
+            StringBuilder assistantResponse,
+            ProjectActionV2Emitter.Session projectActionSession,
+            NativeBuildManifestTracker.Session manifestSession,
+            LlmStreamEvent event) {
+        if (event == null || event.getType() == null) {
+            return Flux.empty();
+        }
+        return switch (event.getType()) {
+            case TEXT_DELTA -> Flux.just(mapTextDeltaV2(messageId, executionState, assistantResponse, event.getDelta()));
+            case REASONING_DELTA, USAGE -> Flux.empty();
+            case TOOL_CALL_STARTED -> Flux.just(chatStreamV2Mapper.toolCallStarted(event.getToolCallId(), event.getToolName()));
+            case TOOL_CALL_ARGUMENTS_DELTA -> {
+                if (manifestSession != null) {
+                    manifestSession.onArgumentsDelta(event);
+                }
+                // arguments delta 高频且无前端展示价值，只保留 manifest/project.action 后端主链路。
+                List<ChatStreamEvent> projectActionEvents = emitProjectActionDeltaEventsV2(projectActionSession, event);
+                recordNativeProjectActionSummary(executionState, projectActionEvents);
+                yield Flux.fromIterable(projectActionEvents);
+            }
+            case TOOL_CALL_COMPLETED -> {
+                executionState.recordNativeToolCalls(1);
+                recordManifestDeclaration(executionState, manifestSession, event);
+                List<ChatStreamEvent> projectActionEvents = emitProjectActionCompletedV2(projectActionSession, event);
+                recordNativeProjectActionSummary(executionState, projectActionEvents);
+                yield Flux.concat(
+                        Flux.fromIterable(projectActionEvents),
+                        Flux.just(chatStreamV2Mapper.toolCallCompleted(event.getToolCallId(), event.getToolName())));
+            }
+            case FINISH -> {
+                executionState.recordResponseSegment();
+                executionState.recordCompletion(new ChatFinishReason(normalizeFinishReason(event.getFinishReason())), executionState.getUsage());
+                yield Flux.empty();
+            }
+            case ERROR -> Flux.error(new BizException(
+                    firstNonBlank(event.getErrorCode(), ErrorCodes.INTERNAL_ERROR),
+                    firstNonBlank(event.getErrorMessage(), "Provider stream failed")));
+        };
+    }
+
+    /**
+     * 将 arguments delta 交给 ProjectAction v2 session；未配置时不向 v2 前端输出高频 tool.call.delta。
+     */
+    /**
+     * 以 List 形式返回 delta 触发的 project.action 事件，便于同一分支同步回填运行态摘要。
+     */
+    private List<ChatStreamEvent> emitProjectActionDeltaEventsV2(
+            ProjectActionV2Emitter.Session projectActionSession,
+            LlmStreamEvent event) {
+        if (projectActionSession == null) {
+            return List.of();
+        }
+        return projectActionSession.onArgumentsDelta(event);
+    }
+
+    /**
+     * tool call 完成时补齐 file.closed / command.requested，确保最终 byteLength 与 sha256 来自完整内容。
+     */
+    private List<ChatStreamEvent> emitProjectActionCompletedV2(
+            ProjectActionV2Emitter.Session projectActionSession,
+            LlmStreamEvent event) {
+        if (projectActionSession == null) {
+            return List.of();
+        }
+        return projectActionSession.onToolCallCompleted(event);
+    }
+
+    private ChatStreamEvent mapTextDeltaV2(
+            String messageId,
+            ChatExecutionState executionState,
+            StringBuilder assistantResponse,
+            String delta) {
+        if (delta != null) {
+            executionState.appendAssistantContent(delta);
+            assistantResponse.append(delta);
+        }
+        executionState.recordSegment();
+        return chatStreamV2Mapper.messageDelta(messageId, delta);
+    }
+
+    /**
+     * tool_calls 收束后先走 native build 门禁，再按既有 length 规则决定是否继续下一段。
+     */
+    private Flux<ChatStreamEvent> continueIfNecessaryV2(
+            String traceId,
+            ChatExecutionCommand command,
+            ContextOutput contextOutput,
+            ChatExecutionState executionState,
+            List<ChatMessage> messages,
+            String assistantResponse,
+            ProjectActionV2Emitter.Session projectActionSession,
+            NativeBuildManifestTracker.Session manifestSession) {
+        if (isNativeToolModeEnabled(executionState)) {
+            NativeBuildCompletionGate.Decision decision = evaluateNativeBuildCompletion(
+                    command,
+                    executionState,
+                    messages,
+                    assistantResponse);
+            if (decision.shouldRepair()) {
+                LlmCallApplicationService.PreparedExecution repairExecution = prepareStreamingExecution(
+                        command,
+                        contextOutput,
+                        executionState,
+                        decision.getNextMessages());
+                return streamResponseSegmentsV2(
+                        traceId,
+                        command,
+                        contextOutput,
+                        executionState,
+                        decision.getNextMessages(),
+                        repairExecution,
+                        projectActionSession,
+                        manifestSession);
+            }
+            if (!decision.shouldComplete()) {
+                executionState.recordNativeFailureCode(decision.getFailureCode());
+                return Flux.error(nativeToolFailure(decision.getFailureCode(), decision.getFailureMessage()));
+            }
+        }
+        ChatContinuationOrchestrator.ContinuationPlan continuationPlan = chatContinuationOrchestrator.planNextSegment(
+                command,
+                executionState,
+                command == null ? null : command.getContinuationPolicy(),
+                messages,
+                assistantResponse);
+        if (continuationPlan.maxSegmentsReached()) {
+            return Flux.error(new BizException(
+                    ErrorCodes.INVALID_REQUEST,
+                    "Cannot continue message: Maximum segments reached"));
+        }
+        if (!continuationPlan.shouldContinue()) {
+            return Flux.empty();
+        }
+        LlmCallApplicationService.PreparedExecution continuationExecution = prepareStreamingExecution(
+                command,
+                contextOutput,
+                executionState,
+                continuationPlan.nextMessages());
+        return streamResponseSegmentsV2(
+                traceId,
+                command,
+                contextOutput,
+                executionState,
+                continuationPlan.nextMessages(),
+                continuationExecution,
+                projectActionSession,
+                manifestSession);
+    }
+
+    /**
+     * manifest tracker / gate 缺失时保守失败，避免表面 completed 但缺 required files 事实来源。
+     */
+    private NativeBuildCompletionGate.Decision evaluateNativeBuildCompletion(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            List<ChatMessage> messages,
+            String assistantResponse) {
+        if (nativeBuildCompletionGate == null) {
+            return NativeBuildCompletionGate.Decision.fail(
+                    "native_tool_manifest_gate_unavailable",
+                    "Native build completion gate is not configured");
+        }
+        return nativeBuildCompletionGate.evaluate(command, executionState, messages, assistantResponse);
+    }
+
+    /**
+     * manifest 工具完成后只把 required files 写入运行态，不向前端 project.action 流暴露该工具参数。
+     */
+    private void recordManifestDeclaration(
+            ChatExecutionState executionState,
+            NativeBuildManifestTracker.Session manifestSession,
+            LlmStreamEvent event) {
+        if (executionState == null || manifestSession == null) {
+            return;
+        }
+        NativeBuildManifestTracker.ManifestDeclaration declaration = manifestSession.onToolCallCompleted(event);
+        if (declaration != null) {
+            executionState.recordNativeManifest(declaration.requiredFiles());
+        }
+    }
+
+    /**
+     * v2 project.action 事件只回填安全摘要，供 manifest 门禁判断已写文件与命令补充动作。
+     */
+    private void recordNativeProjectActionSummary(
+            ChatExecutionState executionState,
+            List<ChatStreamEvent> projectActionEvents) {
+        if (executionState == null || projectActionEvents == null || projectActionEvents.isEmpty()) {
+            return;
+        }
+        for (ChatStreamEvent projectActionEvent : projectActionEvents) {
+            if (projectActionEvent == null || projectActionEvent.getType() == null || projectActionEvent.getData() == null) {
+                continue;
+            }
+            switch (projectActionEvent.getType()) {
+                case PROJECT_ACTION_FILE_CLOSED -> {
+                    Object path = projectActionEvent.getData().get("path");
+                    executionState.recordNativeWrittenFile(path == null ? null : String.valueOf(path));
+                }
+                case PROJECT_ACTION_COMMAND_REQUESTED -> {
+                    Object command = projectActionEvent.getData().get("command");
+                    executionState.recordNativeCommandAction(command == null ? null : String.valueOf(command));
+                }
+                default -> {
+                    // 其他 project.action 事件不影响 manifest 门禁。
+                }
+            }
+        }
+    }
+
+    /**
+     * v2 成功尾部先完成持久化，再输出 message.completed 与 run.completed。
+     */
+    private List<ChatStreamEvent> buildSuccessTailEventsV2(
+            String traceId,
+            ChatExecutionCommand command,
+            ChatExecutionState executionState) {
+        ChatPersistenceSession completionSession = completePersistence(command, executionState);
+        String finishReason = normalizeFinishReason(executionState.getFinishReason() == null
+                ? null
+                : executionState.getFinishReason().getValue());
+        Map<String, Object> runData = new LinkedHashMap<>(buildChatRunMetadata(completionSession, executionState));
+        putRawIfPresent(runData, "traceId", traceId);
+        putRawIfPresent(runData, "finishReason", finishReason);
+        putRawIfPresent(runData, "usage", usageData(executionState.getUsage()));
+        String messageId = completionSession != null && completionSession.getAssistantMessage() != null
+                ? String.valueOf(completionSession.getAssistantMessage().getId())
+                : resolveAssistantMessageId(executionState, traceId);
+        return List.of(
+                chatStreamV2Mapper.messageCompleted(messageId, safeContentLength(executionState.getAssistantContent()), finishReason),
+                chatStreamV2Mapper.runCompleted(runData));
+    }
+
+    /**
+     * v2 错误只输出 run.failed 摘要，复用 ChatExceptionMapper 做脱敏与错误码归一化。
+     */
+    private Flux<ChatStreamEvent> handleStreamingErrorV2(
+            ChatExecutionCommand command,
+            ChatExecutionState executionState,
+            Throwable error) {
+        ChatPersistenceSession terminalSession = persistAbnormalTerminal(command, executionState, error);
+        String runId = terminalSession == null || terminalSession.getRun() == null
+                ? resolveRunId(executionState)
+                : String.valueOf(terminalSession.getRun().getId());
+        return Flux.just(chatStreamV2Mapper.runFailed(
+                runId,
+                chatExceptionMapper.resolveCode(error),
+                chatExceptionMapper.resolveMessage(error),
+                false));
+    }
+
+    private Flux<ChatStreamEvent> withRunLockV2(ChatExecutionState executionState, Flux<ChatStreamEvent> stream) {
+        String runId = resolveRunId(executionState);
+        if (runId == null) {
+            return stream;
+        }
+        Mono<String> lockResource = Mono.fromCallable(() -> {
+                    if (chatRunStateGateway.tryAcquireLock(runId)) {
+                        return runId;
+                    }
+                    throw new BizException(ErrorCodes.INVALID_REQUEST, "Chat run is already in progress");
+                })
+                .subscribeOn(Schedulers.boundedElastic());
+        return Flux.usingWhen(
+                lockResource,
+                ignored -> stream,
+                this::releaseRunLock,
+                (ignored, error) -> releaseRunLock(ignored),
+                this::releaseRunLock);
+    }
+
+    private String resolveAssistantMessageId(ChatExecutionState executionState, String traceId) {
+        String runId = resolveRunId(executionState);
+        return runId == null ? traceId : "assistant-" + runId;
+    }
+
+    private Map<String, Object> usageData(LlmUsage usage) {
+        if (usage == null) {
+            return null;
+        }
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("promptTokens", safeUsageValue(usage.getInputTokens()));
+        data.put("completionTokens", safeUsageValue(usage.getOutputTokens()));
+        data.put("totalTokens", safeUsageValue(usage.getTotalTokens()));
+        return data;
+    }
+
+    private int safeContentLength(String content) {
+        return content == null ? 0 : content.length();
+    }
+
+    private void putRawIfPresent(Map<String, Object> target, String key, Object value) {
+        if (value != null) {
+            target.put(key, value);
+        }
+    }
+
+    private String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.isBlank()) {
+                return value;
+            }
+        }
+        return null;
     }
 
     /**
@@ -371,19 +852,24 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 取消态轮询在 boundedElastic 上执行，避免在 token 事件路径进行阻塞式 Redis 调用。
+     * 取消态轮询在 boundedElastic 上顺序执行，并收敛为一次终止信号，避免重复取消异常被 Reactor 丢弃。
      */
     private Flux<Long> createCancellationPollingSignal(ChatExecutionState executionState) {
         String runId = resolveRunId(executionState);
         if (runId == null) {
             return Flux.never();
         }
-        return Flux.interval(cancellationPollInterval)
-                .flatMap(tick -> Mono.fromCallable(() -> chatRunStateGateway.isCancelled(runId))
-                        .subscribeOn(Schedulers.boundedElastic())
-                        .flatMap(cancelled -> Boolean.TRUE.equals(cancelled)
-                                ? Mono.<Long>error(new ChatRunCancelledException())
-                                : Mono.empty()));
+        return pollCancellation(runId)
+                .repeatWhenEmpty(repeat -> repeat.delayElements(cancellationPollInterval))
+                .flux();
+    }
+
+    private Mono<Long> pollCancellation(String runId) {
+        return Mono.fromCallable(() -> chatRunStateGateway.isCancelled(runId))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMap(cancelled -> Boolean.TRUE.equals(cancelled)
+                        ? Mono.<Long>error(new ChatRunCancelledException())
+                        : Mono.empty());
     }
 
     private Mono<Void> releaseRunLock(String runId) {

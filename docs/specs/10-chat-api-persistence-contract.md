@@ -2,7 +2,7 @@
 
 ## Purpose
 
-固定 `/api/chat` legacy stream 兼容、ChatRun/Conversation/Message/Usage/primary ContextSnapshot 事实链路、异常终态与 continuation 的跨阶段稳定契约。
+固定 `/api/chat` typed SSE v2 主路径、显式 legacy 隔离、ChatRun/Conversation/Message/Usage/primary ContextSnapshot 事实链路、异常终态与 continuation 的跨阶段稳定契约。
 
 ## Scope
 
@@ -24,53 +24,41 @@
 
 ## Authoritative Rules
 
-### Legacy request compatibility
+### Request compatibility
 
-- `/api/chat` 必须兼容旧请求不传 `conversationId`；旧请求不应要求前端改结构。
+- `/api/chat` 必须兼容请求不传 `conversationId`；不应要求前端把 `conversationId` 改成必填。
 - `conversationId` 只能是可选增强字段：
   - 未传：后端创建新 Conversation。
   - 已传：后端追加到已有 Conversation，并创建新的 ChatRun。
 - 请求中的历史 `messages` 不应每次全量重复入库；默认只保存本次最后一条 user message。
 - Cookie credential 兼容必须保留，但不得把明文 API key 或完整 Cookie 写入 PostgreSQL metadata。
 
-### Legacy `/api/chat` stream compatibility
+### `/api/chat` typed SSE v2 stream compatibility
 
 - `/api/chat` 响应仍是 SSE，不得改成普通 JSON。
-- 兼容响应头至少保持：
+- `/api/chat` 是 typed SSE v2 默认主路径；旧 AI SDK data stream 只能保留在显式非主路径 `/api/chat/legacy`。
+- v2 主路径响应头至少保持：
 
 ```http
 Content-Type: text/event-stream; charset=utf-8
 Connection: keep-alive
-Cache-Control: no-cache
-Text-Encoding: chunked
+Cache-Control: no-cache, no-transform
+X-Accel-Buffering: no
+X-Bolt-Chat-Stream: v2
 ```
 
-- Progress event 必须保留 legacy 字段：`type`、`label`、`status`、`order`、`message`。
-- response 阶段 progress 必须保留；summary/context 阶段只在 context optimization 实际启用时出现。
-- 既有 annotation 类型不得被替换：`chatSummary`、`codeContext`、`usage`、`toolCall`。
-- `chatRun` metadata annotation 是 2.2 后新增兼容 annotation，旧前端可忽略；不得要求前端必须消费它。
-
-`chatRun` annotation 最小结构：
-
-```json
-{
-  "type": "chatRun",
-  "conversationId": "...",
-  "runId": "...",
-  "requestMessageId": "...",
-  "assistantMessageId": "optional",
-  "contextSnapshotId": "optional"
-}
-```
-
-- `contextSnapshotId` 是 additive metadata，旧前端可忽略；不得要求旧前端必须消费它。
-- 当 chat 主链路接入 runtime profile 后，允许继续以 additive 方式追加以下安全字段：
-  - `provider`
-  - `model`
-  - `profileId`
-  - `credentialSource`
-  - `legacyUsed`
-- `chatRun` annotation 中不得写入明文 credential，也不得写入 `secretHint`。
+- v2 主路径不得输出 legacy `x-vercel-ai-data-stream: v1` header，也不得输出 `0:` / `2:` / `8:` / `d:` legacy 前缀行。
+- v2 frame 必须使用 `event: <type>` + `data: <json>` + 空行；`data.protocolVersion` 固定为 `2`。
+- v2 主路径至少覆盖 `run.started`、`message.delta`、`message.completed`、`run.completed`、`run.failed` 与 `project.action.*` 事件。
+- `project.action.file.delta` 是 build 模式文件增量写入主路径；前端主路径不得依赖 `useChat.data -> useProjectActionEvents` 或 legacy 文本 `<boltArtifact>` / `<boltAction>` parser。
+- raw OpenAI-compatible SSE 主链路启用 native ProjectAction 时，provider 请求体需要携带 `tools`；`tool_calls[].function.arguments` 仍只进入后端 accumulator，不进入前端事件。
+- build/native 模式的 tools 集合至少包含：
+  - `project_declare_manifest`
+  - `project_write_file`
+  - `project_run_command`
+- `project_declare_manifest` 只作为后端完成门禁事实来源，不向前端 project.action 事件层直接映射 UI 动作。
+- 显式 `/api/chat/legacy` 可继续保留旧响应头与 AI SDK data stream body，用于隔离兼容；不得作为 `/api/chat` 的长期回退路径。
+- Context progress / `chatRun` metadata / `contextSnapshotId` 等旧 annotation 语义如需继续兼容，应以 v2 安全事件或 additive metadata 表达；不得要求旧前端必须消费 `chatRun` 或 `contextSnapshotId`。
 
 ### ChatRun lifecycle
 
@@ -131,6 +119,7 @@ Text-Encoding: chunked
 - PostgreSQL 中的 ChatRun 是事实状态来源；Redis 只保存短期运行态。
 - run lock 在 success / failed / cancelled / timeout / unexpected error 路径都必须尽力释放。
 - cancellation 只能影响运行中请求，不得把长期事实状态只保存在 Redis。
+- streaming cancellation 轮询应顺序 offload，并收敛成单次终止信号；不要用可堆积的并发 interval 错误流表示取消。
 - Redis 不可用时，不得导致已创建 PostgreSQL run 永远无法进入终态。
 
 ### Continuation
@@ -139,26 +128,36 @@ Text-Encoding: chunked
 - 应按 continuation 策略继续生成，直到非 length 或达到最大 segment 限制。
 - continuation 续写必须复用同一 ChatRun，并累计 usage。
 - continuation 续写段不得重新调用 `ContextPreparationApplicationService`；复用第一次 context preparation 产物。
+- build/native 模式下，当主模型返回 `finishReason=tool_calls` 时，不得直接等价为业务完成。
+- native build 完成判定必须基于同一 ChatRun 内的 manifest 与已成功写入文件：
+  - 先由 `project_declare_manifest` 声明 required files
+  - 再由后端校验 `project_write_file` 成功写入的文件集合
+  - 只有 required files 全部完成后才允许 `run.completed`
+- command-only、no-tool、只写部分 required files 的响应必须进入受控 repair/continuation 或稳定失败码；不得直接 `run.completed`。
 
 ## Required Regression Checks
 
 - 旧请求不传 `conversationId` 仍能流式响应，并创建 conversation/user message/run。
 - 新请求传 `conversationId` 时追加 user message、新建 run，不新建 conversation。
-- `/api/chat` SSE headers、response progress、legacy annotation、usage、`chatRun` metadata 保持兼容。
+- `/api/chat` 默认返回 typed SSE v2 headers/body，不含 legacy data stream header 或 legacy 前缀行。
+- raw SSE native ProjectAction 请求携带 OpenAI-compatible `tools`，并能产生后端校验后的 `project.action.*`。
 - `contextOptimization=false` 不触发 summary/file-selection；`contextOptimization=true` 且 files 有效时输出 context progress/annotation，并关联 run snapshot。
-- `chatRun` metadata 中新增 `contextSnapshotId` 时旧前端仍可忽略，wire shape 不要求前端新增必填字段。
+- `/api/chat/legacy` 如保留，必须是显式非主路径；旧前端可忽略 `chatRun` / `contextSnapshotId` additive metadata。
 - 可通过 ChatRun 定位 primary ContextSnapshot；snapshot best-effort 失败不丢 done event。
 - 正常完成保存 assistant message、usage，并把 run 标记为 `COMPLETED`。
 - provider/credential 错误进入失败路径，错误结构兼容，partial message 策略正确。
 - cancellation flag 可把 run 标记为 `CANCELLED`，释放 runtime state，并输出取消 metadata/error。
 - `finishReason=length` 续写保持同一 run，不提前 completed，最终 assistant message 只保存一次，usage 累计。
+- build/native 下仅声明 manifest 或仅返回 command 时不能 `run.completed`。
+- build/native 下缺失 required files 时会进入受控 repair；达到上限后返回稳定失败码。
+- build/native 下 required files 全部写完后才 `run.completed`。
 - 数据库事实链路无孤儿 run、孤儿 message。
 
 ## Forbidden Patterns
 
-- 为了通过测试修改 legacy `/api/chat` 协议。
-- 要求旧前端必须传 `conversationId` 或必须消费 `chatRun` annotation。
-- 要求旧前端必须消费 `contextSnapshotId`。
+- 为了通过测试把 legacy data stream 留在默认 `/api/chat` 主路径。
+- 要求前端必须传 `conversationId` 或必须消费 `chatRun` metadata。
+- 要求前端必须消费 `contextSnapshotId`。
 - 每个 token 写库。
 - 把 Redis lock/cancel 状态当作长期事实。
 - 把完整 Cookie、明文 API key、完整 workspace 文件内容写入 chat persistence metadata。
@@ -168,5 +167,5 @@ Text-Encoding: chunked
 ## Known Limits
 
 - 本 spec 固定的是 Chat 主链路事实与兼容契约，不定义生产数据库初始化方式；真实运行仍需要 migration/schema 准备实际表结构。
-- `chatRun` annotation 是向后兼容的新增 metadata，当前只保证旧前端可忽略，不承诺前端展示形态。
+- `chatRun` metadata 是 additive metadata，当前只保证前端可忽略，不承诺展示形态。
 - 本 spec 只固定“一次 ChatRun 一个 primary ContextSnapshot”；多 snapshot continuation 关系表不在当前稳定契约内。

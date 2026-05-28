@@ -30,6 +30,9 @@ public final class ProjectActionToolDescriptors {
     /** 命令执行工具名，须与 T01 ProjectAction v1 契约的 shell action 对齐。 */
     public static final String PROJECT_RUN_COMMAND = "project_run_command";
 
+    /** 构建计划声明工具名，要求模型先显式声明本轮必须完成的文件集合。 */
+    public static final String PROJECT_DECLARE_MANIFEST = "project_declare_manifest";
+
     /** 文件写入工具严格参数 schema：只允许写完整文件内容，不允许 append/patch。 */
     public static final String PROJECT_WRITE_FILE_SCHEMA_JSON =
             """
@@ -83,6 +86,31 @@ public final class ProjectActionToolDescriptors {
             }
             """;
 
+    /** 构建计划声明 schema：要求模型先给出 required files，再进入文件写入。 */
+    public static final String PROJECT_DECLARE_MANIFEST_SCHEMA_JSON =
+            """
+            {
+              "type": "object",
+              "description": "Declare the required workspace files that must exist before the build run can be considered complete.",
+              "additionalProperties": false,
+              "properties": {
+                "schemaVersion": {
+                  "type": "string",
+                  "description": "ProjectAction tool schema version.",
+                  "enum": ["project-action.v1"]
+                },
+                "requiredFiles": {
+                  "type": "array",
+                  "description": "Workspace-relative files that must be created or replaced in this build run.",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": ["schemaVersion", "requiredFiles"]
+            }
+            """;
+
     /** project_write_file 工具描述符实例，包含稳定 schema hash。 */
     public static final ProjectActionToolDescriptor WRITE_FILE = ProjectActionToolDescriptor.builder()
             .name(PROJECT_WRITE_FILE)
@@ -101,8 +129,17 @@ public final class ProjectActionToolDescriptors {
             .schemaHash(schemaHash(PROJECT_RUN_COMMAND_SCHEMA_JSON))
             .build();
 
+    /** 构建计划声明描述符实例，供后端完成门禁与 repair 续写使用。 */
+    public static final ProjectActionToolDescriptor DECLARE_MANIFEST = ProjectActionToolDescriptor.builder()
+            .name(PROJECT_DECLARE_MANIFEST)
+            .description("Declare the required workspace files for the current build run before writing files.")
+            .schemaVersion(SCHEMA_VERSION)
+            .parameterSchemaJson(PROJECT_DECLARE_MANIFEST_SCHEMA_JSON)
+            .schemaHash(schemaHash(PROJECT_DECLARE_MANIFEST_SCHEMA_JSON))
+            .build();
+
     /** 当前阶段冻结的基础描述符集合，供 native mode resolver 下游引用。 */
-    public static final List<ProjectActionToolDescriptor> BASIC_SET = List.of(WRITE_FILE, RUN_COMMAND);
+    public static final List<ProjectActionToolDescriptor> BASIC_SET = List.of(DECLARE_MANIFEST, WRITE_FILE, RUN_COMMAND);
 
     /** 兼容旧测试和旧调用点的别名；新代码应引用 BASIC_SET。 */
     @Deprecated

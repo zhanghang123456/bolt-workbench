@@ -1,0 +1,5 @@
+0:"Hello"
+2:[{"type":"progress","label":"response","status":"in-progress","order":1,"message":"Generating response"}]
+8:[{"type":"chatRun","conversationId":"conversation-1","runId":"run-1","requestMessageId":"message-user-1","assistantMessageId":"message-assistant-1"}]
+2:[{"type":"projectAction","version":1,"runId":"run-1","artifactId":"artifact-1","actionId":"action-1","sequence":1,"event":"file.open","payload":{"filePath":"src/App.tsx"}}]
+d:{"finishReason":"stop","usage":{"promptTokens":1,"completionTokens":2,"totalTokens":3}}

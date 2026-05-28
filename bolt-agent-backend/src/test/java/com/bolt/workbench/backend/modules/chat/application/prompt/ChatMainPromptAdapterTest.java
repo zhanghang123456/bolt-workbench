@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -22,6 +23,8 @@ import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 import com.bolt.workbench.backend.modules.llm.infrastructure.prompt.PromptTemplates;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import java.util.Map;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
@@ -33,21 +36,30 @@ class ChatMainPromptAdapterTest {
             promptProperties,
             promptAdapter);
 
+    @BeforeEach
+    void setUp() {
+        lenient().when(promptAdapter.render(any(PromptTemplateId.class), eq(PromptTemplateType.CHAT_SYSTEM),
+                any(PromptRenderContext.class), anyMap(), any()))
+                .thenAnswer(invocation -> new LowRiskPromptAdapter.RenderedPrompt(
+                        invocation.<Supplier<String>>getArgument(4).get(), PromptResolutionSource.PROJECT_FILE, "hash"));
+    }
+
     @Test
     void shouldResolveBuildModeToNativeToolsBackendTemplate() {
         when(promptAdapter.render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
                 any(PromptRenderContext.class), anyMap(), any()))
-                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("stale <project_write_file> text protocol", PromptResolutionSource.DATABASE, "hash"));
+                .thenAnswer(invocation -> new LowRiskPromptAdapter.RenderedPrompt(
+                        invocation.<Supplier<String>>getArgument(4).get(), PromptResolutionSource.PROJECT_FILE, "hash"));
 
         String rendered = adapter.renderSystemPrompt(command(null), state(), "legacy", "ctx", 99L);
 
         assertThat(rendered)
                 .startsWith("You are Bolt")
                 .contains("CRITICAL NATIVE TOOL CALLING REQUIREMENTS")
-                .contains("CRITICAL BUILD MODE OVERRIDE")
+                .contains("Ignore legacy text-protocol or XML-like project instructions")
                 .contains("zero native tool calls is invalid")
                 .doesNotContain("stale <project_write_file> text protocol");
-        verify(promptAdapter, never()).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
+        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
                 any(PromptRenderContext.class), anyMap(), any());
     }
 
@@ -73,8 +85,8 @@ class ChatMainPromptAdapterTest {
         assertThat(rendered)
                 .startsWith("You are Bolt")
                 .contains("MUST use native tool calls")
-                .contains("CRITICAL BUILD MODE OVERRIDE");
-        verify(promptAdapter, never()).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID),
+                .contains("Ignore legacy text-protocol or XML-like project instructions");
+        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID),
                 eq(PromptTemplateType.CHAT_SYSTEM), any(PromptRenderContext.class), anyMap(), any());
     }
 
@@ -84,7 +96,7 @@ class ChatMainPromptAdapterTest {
 
         assertThat(rendered)
                 .startsWith("You are Bolt")
-                .contains("CRITICAL BUILD MODE OVERRIDE");
+                .contains("CRITICAL NATIVE TOOL CALLING REQUIREMENTS");
         verify(promptAdapter, never()).render(eq(PromptTemplates.PROJECT_ACTION_REPAIR_FRAGMENT_ID),
                 eq(PromptTemplateType.CHAT_SYSTEM), any(PromptRenderContext.class), anyMap(), any());
     }
@@ -94,8 +106,12 @@ class ChatMainPromptAdapterTest {
         String rendered = adapter.renderSystemPrompt(command("default"), state(), "", "", null);
 
         assertThat(rendered).contains("MUST use native tool calls");
-        verify(promptAdapter, never()).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
-                any(PromptRenderContext.class), anyMap(), any());
+        ArgumentCaptor<PromptRenderContext> context = ArgumentCaptor.forClass(PromptRenderContext.class);
+        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
+                context.capture(), anyMap(), any());
+        assertThat(context.getValue().getMetadata())
+                .containsEntry("chatPromptSource", "PROJECT_FILE_PRIMARY")
+                .containsEntry("nativeToolMode", true);
     }
 
     @Test

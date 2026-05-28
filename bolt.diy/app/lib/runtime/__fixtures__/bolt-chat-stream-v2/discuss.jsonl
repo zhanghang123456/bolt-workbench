@@ -1,0 +1,4 @@
+{"event":"run.started","data":{"protocolVersion":2,"traceId":"trace-discuss","conversationId":"conversation-discuss","runId":"run-discuss","requestMessageId":"message-user-discuss","assistantMessageId":"message-assistant-discuss","provider":"deepseek","model":"deepseek-chat","chatMode":"discuss"}}
+{"event":"message.delta","data":{"protocolVersion":2,"traceId":"trace-discuss","runId":"run-discuss","messageId":"message-assistant-discuss","delta":"No file changes."}}
+{"event":"message.completed","data":{"protocolVersion":2,"traceId":"trace-discuss","runId":"run-discuss","messageId":"message-assistant-discuss","contentLength":16,"finishReason":"stop"}}
+{"event":"run.completed","data":{"protocolVersion":2,"traceId":"trace-discuss","runId":"run-discuss","finishReason":"stop","usage":{"promptTokens":4,"completionTokens":4,"totalTokens":8}}}

@@ -27,13 +27,6 @@ import org.springframework.stereotype.Component;
 public class ChatMainPromptAdapter {
 
     private static final String DEFAULT_ENVIRONMENT = "default";
-    private static final String NATIVE_TOOL_ENFORCEMENT_FRAGMENT = """
-
-            CRITICAL BUILD MODE OVERRIDE:
-            The current request is in native project tool mode. Ignore any legacy text-protocol or XML-like instructions that may appear elsewhere in the prompt.
-            You MUST call the provided native tools (project_write_file and, when useful, project_run_command) for project creation or file changes.
-            Do NOT output project-create pseudo tags, Bolt artifact/action XML tags, markdown artifacts, or any pseudo-tool tags as normal text.
-            A build response with zero native tool calls is invalid.""";
 
     private final PromptProperties promptProperties;
     private final LowRiskPromptAdapter lowRiskPromptAdapter;
@@ -47,26 +40,25 @@ public class ChatMainPromptAdapter {
             String legacySystemPrompt,
             String contextBuffer,
             Long contextSnapshotId) {
+        PromptTemplateId templateId = resolveTemplateId(command);
         String basePrompt = renderBasePrompt(
-                command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId);
-        String rendered = maybeAppendConfiguredFragments(
+                command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId, templateId);
+        String finalPrompt = maybeAppendConfiguredFragments(
                 basePrompt, command, executionState, legacySystemPrompt, contextBuffer, contextSnapshotId);
-        return appendNativeToolEnforcementIfNeeded(rendered, command);
+        logRenderedChatMainPrompt(templateId, command, contextSnapshotId, finalPrompt);
+        return finalPrompt;
     }
 
     /**
-     * 渲染 Chat 主 prompt 基线。build/native 模式强制使用服务端内置 native prompt，避免数据库中旧发布版本继续注入文本协议。
+     * 渲染 Chat 主 prompt 基线。build/native 模式也走统一解析链路，项目内置模板仍是默认事实来源。
      */
     private String renderBasePrompt(
             ChatExecutionCommand command,
             ChatExecutionState executionState,
             String legacySystemPrompt,
             String contextBuffer,
-            Long contextSnapshotId) {
-        PromptTemplateId templateId = resolveTemplateId(command);
-        if (isBuildMode(command)) {
-            return PromptTemplates.fallbackContent(templateId);
-        }
+            Long contextSnapshotId,
+            PromptTemplateId templateId) {
         return renderPrompt(
                 templateId,
                 PromptTemplateType.CHAT_SYSTEM,
@@ -160,17 +152,6 @@ public class ChatMainPromptAdapter {
     }
 
     /**
-     * Build/native mode must not inherit old frontend text-protocol instructions from database templates.
-     * Appending this hard override keeps existing DB prompt versions usable while making native tool calling authoritative.
-     */
-    private String appendNativeToolEnforcementIfNeeded(String rendered, ChatExecutionCommand command) {
-        if (!isBuildMode(command)) {
-            return rendered;
-        }
-        return nullToEmpty(rendered) + NATIVE_TOOL_ENFORCEMENT_FRAGMENT;
-    }
-
-    /**
      * 构造 Chat 主模板变量，保留 legacy system prompt 作为后端模板可包装的输入。
      */
     private Map<String, Object> buildVariables(
@@ -208,13 +189,33 @@ public class ChatMainPromptAdapter {
                 .chatMode(resolveChatMode(command))
                 .environment(resolveEnvironment())
                 .metadata(Map.of(
-                        "chatPromptSource", "DB_ONLY",
+                        "chatPromptSource", "PROJECT_FILE_PRIMARY",
                         "templateKey", templateId.value(),
                         "promptId", command == null ? "" : nullToEmpty(command.getPromptId()),
                         "nativeToolMode", nativeToolMode,
                         "toolSchemaHash", nativeToolMode ? toolSchemaHash() : "",
                         "toolDescriptorVersion", nativeToolMode ? ProjectActionToolDescriptors.SCHEMA_VERSION : ""))
                 .build();
+    }
+
+    /**
+     * 输出 Chat 主 prompt 最终形态；INFO 记录路由元数据，DEBUG 才打印完整内容便于本地排查。
+     */
+    private void logRenderedChatMainPrompt(
+            PromptTemplateId templateId,
+            ChatExecutionCommand command,
+            Long contextSnapshotId,
+            String renderedPrompt) {
+        int length = renderedPrompt == null ? 0 : renderedPrompt.length();
+        log.info("Chat main prompt rendered templateId={} chatMode={} provider={} model={} nativeToolMode={} contextSnapshotId={} length={}",
+                templateId.value(),
+                resolveChatMode(command),
+                command == null ? null : command.getProviderName(),
+                command == null || command.getModelSelection() == null ? null : command.getModelSelection().getModel(),
+                isBuildMode(command),
+                contextSnapshotId,
+                length);
+        log.debug("Chat main prompt content templateId={} content={}", templateId.value(), nullToEmpty(renderedPrompt));
     }
 
     /**

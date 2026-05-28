@@ -23,6 +23,7 @@ const { saveAs } = fileSaver;
 
 export interface ArtifactState {
   id: string;
+  messageId: string;
   title: string;
   type?: string;
   closed: boolean;
@@ -57,6 +58,7 @@ export class WorkbenchStore {
   modifiedFiles = new Set<string>();
   artifactIdList: string[] = [];
   #globalExecutionQueue = Promise.resolve();
+  #actionStreamSamplers = new Map<string, (data: ActionCallbackData, isStreaming?: boolean) => void>();
   constructor() {
     if (import.meta.hot) {
       import.meta.hot.data.artifacts = this.artifacts;
@@ -478,6 +480,7 @@ export class WorkbenchStore {
 
     this.artifacts.setKey(id, {
       id,
+      messageId,
       title,
       closed: false,
       type,
@@ -522,6 +525,17 @@ export class WorkbenchStore {
 
     this.artifacts.setKey(artifactId, { ...artifact, ...state });
   }
+
+  failActionsForRun(runId: string, error?: string) {
+    for (const artifact of Object.values(this.artifacts.get())) {
+      if (artifact.messageId !== runId) {
+        continue;
+      }
+
+      artifact.runner.failIncompleteActions(error);
+    }
+  }
+
   addAction(data: ActionCallbackData) {
     // this._addAction(data);
 
@@ -541,8 +555,9 @@ export class WorkbenchStore {
 
   runAction(data: ActionCallbackData, isStreaming: boolean = false) {
     if (isStreaming) {
-      this.actionStreamSampler(data, isStreaming);
+      this.sampleStreamingAction(data, isStreaming);
     } else {
+      this.#actionStreamSamplers.delete(data.actionId);
       this.addToExecutionQueue(() => this._runAction(data, isStreaming));
     }
   }
@@ -563,7 +578,9 @@ export class WorkbenchStore {
 
     if (data.action.type === 'file') {
       const wc = await webcontainer;
-      const fullPath = path.join(wc.workdir, data.action.filePath);
+      const fullPath = path.isAbsolute(data.action.filePath)
+        ? data.action.filePath
+        : path.join(wc.workdir, data.action.filePath);
 
       /*
        * For scoped locks, we would need to implement diff checking here
@@ -571,17 +588,32 @@ export class WorkbenchStore {
        * This is a more complex feature that would be implemented in a future update
        */
 
-      if (this.selectedFile.value !== fullPath) {
+      // 增量写入只更新文件内容与 action 状态，不抢占用户当前正在查看的文件。
+      if (!isStreaming && this.selectedFile.value !== fullPath) {
         this.setSelectedFile(fullPath);
       }
 
-      if (this.currentView.value !== 'code') {
+      if (!isStreaming && this.currentView.value !== 'code') {
         this.currentView.set('code');
       }
 
       const doc = this.#editorStore.documents.get()[fullPath];
+      const previousFile = this.#filesStore.getFile(fullPath);
+      const previousContent = previousFile?.content ?? doc?.value;
 
-      if (!doc) {
+      if (!isStreaming && previousContent !== undefined && previousContent !== data.action.content) {
+        /*
+         * 全量 write 保持原写入语义，只把写入前后的内容挂到 action 状态，
+         * 供 Artifact/Workbench 以 old vs new 方式解释覆盖。
+         */
+        artifact.runner.setFileDiffBaseline(data.actionId, {
+          filePath: fullPath,
+          oldContent: previousContent,
+          newContent: data.action.content,
+        });
+      }
+
+      if (isStreaming || !doc) {
         await artifact.runner.runAction(data, isStreaming);
       }
 
@@ -600,9 +632,18 @@ export class WorkbenchStore {
     }
   }
 
-  actionStreamSampler = createSampler(async (data: ActionCallbackData, isStreaming: boolean = false) => {
-    return await this._runAction(data, isStreaming);
-  }, 100); // TODO: remove this magic number to have it configurable
+  sampleStreamingAction(data: ActionCallbackData, isStreaming: boolean = false) {
+    let sampler = this.#actionStreamSamplers.get(data.actionId);
+
+    if (!sampler) {
+      sampler = createSampler(async (sampledData: ActionCallbackData, sampledIsStreaming: boolean = false) => {
+        return await this._runAction(sampledData, sampledIsStreaming);
+      }, 100);
+      this.#actionStreamSamplers.set(data.actionId, sampler);
+    }
+
+    sampler(data, isStreaming);
+  }
 
   #getArtifact(id: string) {
     const artifacts = this.artifacts.get();

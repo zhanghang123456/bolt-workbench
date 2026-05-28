@@ -2,6 +2,7 @@ package com.bolt.workbench.backend.modules.chat.application;
 
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import reactor.core.publisher.Flux;
 
 /**
@@ -13,4 +14,9 @@ public interface ChatApplicationService {
      * 接收归一化后的执行命令并返回流式事件骨架，不在此阶段落具体流程。
      */
     Flux<StreamEventDto> stream(ChatExecutionCommand command);
+
+    /**
+     * typed SSE v2 入口：返回标准 ChatStreamEvent，不再输出 legacy Vercel data stream part。
+     */
+    Flux<ChatStreamEvent> streamV2(ChatExecutionCommand command);
 }

@@ -140,6 +140,7 @@ class LangChain4jMessageMapperTest {
                 LlmExecutionOptions.builder()
                         .temperature(1D)
                         .maxCompletionTokens(1024)
+                        .toolChoiceNone(true)
                         .reasoningModel(true)
                         .toolSpecifications(List.of(first, second))
                         .build(),
@@ -150,6 +151,7 @@ class LangChain4jMessageMapperTest {
         assertEquals("project_write_file", request.toolSpecifications().get(0).name());
         assertEquals("project_run_command", request.toolSpecifications().get(1).name());
         assertEquals(2, request.parameters().toolSpecifications().size());
+        assertNull(((OpenAiChatRequestParameters) request.parameters()).toolChoice());
     }
 
 
@@ -163,6 +165,7 @@ class LangChain4jMessageMapperTest {
                 LlmExecutionOptions.builder()
                         .temperature(0D)
                         .maxTokens(2048)
+                        .toolChoiceNone(true)
                         .reasoningModel(false)
                         .toolSpecifications(List.of(writeFile, runCommand))
                         .build(),
@@ -176,6 +179,7 @@ class LangChain4jMessageMapperTest {
         assertEquals("project_write_file", parameters.toolSpecifications().get(0).name());
         assertEquals("project_run_command", parameters.toolSpecifications().get(1).name());
         assertEquals(2, request.toolSpecifications().size());
+        assertNull(parameters.toolChoice());
     }
 
     @Test
