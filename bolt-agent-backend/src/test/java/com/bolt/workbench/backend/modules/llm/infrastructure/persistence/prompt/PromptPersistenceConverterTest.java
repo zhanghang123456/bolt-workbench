@@ -67,7 +67,6 @@ class PromptPersistenceConverterTest {
                 .id("3001")
                 .templateId(PromptTemplateId.of("1001"))
                 .versionId("2001")
-                .chatMode("build")
                 .providerPattern("openai")
                 .modelPattern("gpt-*")
                 .locale("zh-CN")

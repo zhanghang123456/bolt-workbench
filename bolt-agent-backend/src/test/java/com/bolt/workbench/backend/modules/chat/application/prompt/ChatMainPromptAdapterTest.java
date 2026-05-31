@@ -13,7 +13,6 @@ import static org.mockito.Mockito.when;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
 import com.bolt.workbench.backend.modules.llm.application.prompt.PromptProperties;
 import com.bolt.workbench.backend.modules.llm.domain.PromptRenderContext;
@@ -45,7 +44,7 @@ class ChatMainPromptAdapterTest {
     }
 
     @Test
-    void shouldResolveBuildModeToNativeToolsBackendTemplate() {
+    void shouldResolveChatMainToNativeToolsBackendTemplate() {
         when(promptAdapter.render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
                 any(PromptRenderContext.class), anyMap(), any()))
                 .thenAnswer(invocation -> new LowRiskPromptAdapter.RenderedPrompt(
@@ -64,21 +63,6 @@ class ChatMainPromptAdapterTest {
     }
 
     @Test
-    void shouldMapFrontendPromptProfilesToBackendTemplates() {
-        when(promptAdapter.render(any(PromptTemplateId.class), eq(PromptTemplateType.CHAT_SYSTEM),
-                any(PromptRenderContext.class), anyMap(), any()))
-                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("profile", PromptResolutionSource.DATABASE, "hash"));
-
-        adapter.renderSystemPrompt(command("original", "discuss"), state(), "", "", null);
-        adapter.renderSystemPrompt(command("optimized", "discuss"), state(), "", "", null);
-
-        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ORIGINAL_ID), eq(PromptTemplateType.CHAT_SYSTEM),
-                any(PromptRenderContext.class), anyMap(), any());
-        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_OPTIMIZED_ID), eq(PromptTemplateType.CHAT_SYSTEM),
-                any(PromptRenderContext.class), anyMap(), any());
-    }
-
-    @Test
     void shouldUseServerFallbackContentFromPromptAdapter() {
         String rendered = adapter.renderSystemPrompt(command("default"), state(), "", "", null);
 
@@ -91,7 +75,7 @@ class ChatMainPromptAdapterTest {
     }
 
     @Test
-    void shouldNotAppendProjectActionRepairFragmentInBuildMode() {
+    void shouldNotAppendProjectActionRepairFragment() {
         String rendered = adapter.renderSystemPrompt(command("default"), state(), "", "", null);
 
         assertThat(rendered)
@@ -115,31 +99,21 @@ class ChatMainPromptAdapterTest {
     }
 
     @Test
-    void shouldKeepLegacySystemPromptForDiscussMode() {
-        when(promptAdapter.render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID), eq(PromptTemplateType.CHAT_SYSTEM),
-                any(PromptRenderContext.class), anyMap(), any()))
-                .thenReturn(new LowRiskPromptAdapter.RenderedPrompt("discuss-main", PromptResolutionSource.DATABASE, "hash"));
+    void shouldClearLegacySystemPromptVariableForUnifiedPath() {
+        adapter.renderSystemPrompt(command("default"), state(), "legacy", "ctx", null);
 
-        String rendered = adapter.renderSystemPrompt(command("default", "discuss"), state(), "legacy", "ctx", null);
-
-        assertThat(rendered).isEqualTo("discuss-main");
         ArgumentCaptor<Map<String, Object>> variables = ArgumentCaptor.forClass(Map.class);
-        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_ID), eq(PromptTemplateType.CHAT_SYSTEM),
+        verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
                 any(PromptRenderContext.class), variables.capture(), any());
-        assertThat(variables.getValue()).containsEntry("system", "legacy");
+        assertThat(variables.getValue()).containsEntry("system", "");
     }
 
     private ChatExecutionCommand command(String promptId) {
-        return command(promptId, ChatMode.DEFAULT_VALUE);
-    }
-
-    private ChatExecutionCommand command(String promptId, String chatMode) {
         return ChatExecutionCommand.builder()
                 .requestContext(new RequestContext("trace", "request", "client", "workspace", "conversation", Map.of(), Map.of()))
                 .providerName("OpenRouter")
                 .modelSelection(new ModelSelection("OpenRouter", "z-ai/glm-4.5-air:free"))
                 .promptId(promptId)
-                .chatMode(new ChatMode(chatMode))
                 .build();
     }
 

@@ -25,8 +25,6 @@ interface AssistantMessageProps {
   onRewind?: (messageId: string) => void;
   onFork?: (messageId: string) => void;
   append?: (message: Message) => void;
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
   model?: string;
   provider?: ProviderInfo;
   parts:
@@ -67,8 +65,6 @@ export const AssistantMessage = memo(
     onRewind,
     onFork,
     append,
-    chatMode,
-    setChatMode,
     model,
     provider,
     parts,
@@ -176,7 +172,7 @@ export const AssistantMessage = memo(
             </div>
           </div>
         </>
-        <Markdown append={append} chatMode={chatMode} setChatMode={setChatMode} model={model} provider={provider} html>
+        <Markdown append={append} model={model} provider={provider} html>
           {content}
         </Markdown>
         {toolInvocations && toolInvocations.length > 0 && (

@@ -26,7 +26,6 @@ public class PromptRenderSnapshot {
     private String versionName;
     private String provider;
     private String model;
-    private String chatMode;
     private String contentHash;
     private String renderedContentHash;
     private Map<String, Object> variablesJson;

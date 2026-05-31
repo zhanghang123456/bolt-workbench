@@ -24,7 +24,6 @@ public final class ContextSnapshot {
     private final ChatMessageId assistantMessageId;
     private final String traceContext;
     private final ModelSelection modelSelection;
-    private final String chatMode;
     private final ContextSnapshotStatus status;
     private final String summary;
     private final ContextRenderSnapshot renderSnapshot;

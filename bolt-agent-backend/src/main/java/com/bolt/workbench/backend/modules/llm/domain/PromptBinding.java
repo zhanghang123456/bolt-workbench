@@ -7,7 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * Prompt 场景绑定领域对象，用于按 provider/model/chatMode 等维度选择版本。
+ * Prompt 场景绑定领域对象，用于按 provider/model 等维度选择版本。
  */
 @Data
 @Builder
@@ -17,7 +17,6 @@ public class PromptBinding {
     private String id;
     private PromptTemplateId templateId;
     private String versionId;
-    private String chatMode;
     private String providerPattern;
     private String modelPattern;
     private String locale;

@@ -12,7 +12,6 @@ import lombok.Builder;
 public record PromptResolutionCommand(
         PromptTemplateId templateId,
         PromptTemplateType templateType,
-        String chatMode,
         String provider,
         String model,
         String locale,

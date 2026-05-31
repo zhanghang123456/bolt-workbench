@@ -7,14 +7,12 @@ import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatDesignSchemeDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessageDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessagePartDto;
-import com.bolt.workbench.backend.modules.chat.api.dto.ChatModeDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.contract.parser.LegacyChatMessageModelParser;
 import com.bolt.workbench.backend.modules.chat.contract.parser.LegacyChatRequestCompatibilityMapper;
 import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.context.contract.parser.LegacyModelProviderMessageParser;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFileMap;
@@ -84,7 +82,6 @@ public class ChatRequestNormalizer {
                 .providerConfig(providerConfig)
                 .promptId(input.request().getPromptId())
                 .contextOptimization(Boolean.TRUE.equals(input.request().getContextOptimization()) && !workspaceFiles.allFiles().isEmpty())
-                .chatMode(toChatMode(input.request().getChatMode()))
                 .designScheme(toDesignScheme(input.request().getDesignScheme()))
                 .supabaseConnection(input.request().getSupabase())
                 .maxLlmSteps(resolveMaxLlmSteps(input))
@@ -170,16 +167,6 @@ public class ChatRequestNormalizer {
         return input.request().getRuntimeOptions() != null && input.request().getRuntimeOptions().getMaxLlmSteps() != null
                 ? input.request().getRuntimeOptions().getMaxLlmSteps()
                 : input.request().getMaxLLMSteps();
-    }
-
-    /**
-     * 旧前端可能不传 chatMode，归一化阶段补齐与前端一致的默认 build。
-     */
-    private ChatMode toChatMode(ChatModeDto chatModeDto) {
-        if (chatModeDto == null || !hasText(chatModeDto.getValue())) {
-            return ChatMode.defaultMode();
-        }
-        return new ChatMode(chatModeDto.getValue());
     }
 
     private Object toDesignScheme(ChatDesignSchemeDto designSchemeDto) {

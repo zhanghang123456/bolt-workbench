@@ -43,7 +43,6 @@ public class ContextSnapshotPersistenceConverter {
                 .assistantMessageId(asLong(snapshot.get("assistantMessageId")))
                 .provider(asString(snapshot.get("provider")))
                 .model(asString(snapshot.get("model")))
-                .chatMode(asString(snapshot.get("chatMode")))
                 .status(asString(snapshot.get("status")))
                 .summaryText(record.getSummaryText())
                 .contextBufferText(Boolean.TRUE.equals(asBoolean(snapshot.get("bufferTextStored"))) ? record.getContextBufferText() : null)
@@ -92,7 +91,6 @@ public class ContextSnapshotPersistenceConverter {
         snapshot.putIfAbsent("assistantMessageId", po.getAssistantMessageId());
         snapshot.putIfAbsent("provider", po.getProvider());
         snapshot.putIfAbsent("model", po.getModel());
-        snapshot.putIfAbsent("chatMode", po.getChatMode());
         snapshot.putIfAbsent("status", po.getStatus());
         snapshot.putIfAbsent("bufferTextStored", po.getContextBufferStored());
         snapshot.putIfAbsent("bufferHash", po.getContextBufferHash());

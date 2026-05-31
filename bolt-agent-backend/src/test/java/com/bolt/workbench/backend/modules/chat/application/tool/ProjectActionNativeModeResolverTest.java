@@ -34,11 +34,11 @@ class ProjectActionNativeModeResolverTest {
     }
 
     /**
-     * build 模式默认启用 native tools，即使 toolCalling 为 UNKNOWN 也不阻断。
+     * 默认路径启用 native tools，即使 toolCalling 为 UNKNOWN 也不阻断。
      */
     @Test
-    void shouldEnableBuildByDefaultWhenCapabilityUnknown() {
-        ChatNativeToolSelection selection = resolver.resolve("build", ModelCapabilityProfile.unknown("OpenAI", "gpt"));
+    void shouldEnableNativeToolsByDefaultWhenCapabilityUnknown() {
+        ChatNativeToolSelection selection = resolver.resolve(ModelCapabilityProfile.unknown("OpenAI", "gpt"));
 
         assertTrue(selection.isNativeEnabled());
         assertEquals("native_tools", selection.getReasonCode());
@@ -48,24 +48,13 @@ class ProjectActionNativeModeResolverTest {
     }
 
     /**
-     * discuss 模式禁用项目动作，不产生 native tool descriptors。
-     */
-    @Test
-    void shouldDisableDiscussMode() {
-        ChatNativeToolSelection selection = resolver.resolve("discuss", ModelCapabilityProfile.unknown("OpenAI", "gpt"));
-
-        assertFalse(selection.isNativeEnabled());
-        assertEquals("chat_mode_discuss", selection.getReasonCode());
-    }
-
-    /**
      * 总开关关闭时 native mode disabled。
      */
     @Test
     void shouldDisableWhenProjectActionFlagDisabled() {
         when(featureFlagService.useProjectActionEvents()).thenReturn(false);
 
-        ChatNativeToolSelection selection = resolver.resolve("build", null);
+        ChatNativeToolSelection selection = resolver.resolve((ModelCapabilityProfile) null);
 
         assertFalse(selection.isNativeEnabled());
         assertEquals("project_action_disabled", selection.getReasonCode());
@@ -78,7 +67,7 @@ class ProjectActionNativeModeResolverTest {
     void shouldDisableWhenNativeToolsFlagDisabled() {
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(false);
 
-        ChatNativeToolSelection selection = resolver.resolve("build", null);
+        ChatNativeToolSelection selection = resolver.resolve((ModelCapabilityProfile) null);
 
         assertFalse(selection.isNativeEnabled());
         assertEquals("native_tools_disabled", selection.getReasonCode());
@@ -92,7 +81,7 @@ class ProjectActionNativeModeResolverTest {
         when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.BASIC_SET))
                 .thenReturn(ProjectActionValidationResult.rejected("TOOL_DESCRIPTOR_INVALID", "bad"));
 
-        ChatNativeToolSelection selection = resolver.resolve("build", null);
+        ChatNativeToolSelection selection = resolver.resolve((ModelCapabilityProfile) null);
 
         assertFalse(selection.isNativeEnabled());
         assertEquals("native_tool_descriptor_invalid", selection.getReasonCode());
@@ -103,7 +92,7 @@ class ProjectActionNativeModeResolverTest {
      */
     @Test
     void shouldDisableWhenExplicitOverrideProvided() {
-        ChatNativeToolSelection selection = resolver.resolve("build", null, true);
+        ChatNativeToolSelection selection = resolver.resolve(null, true);
 
         assertFalse(selection.isNativeEnabled());
         assertEquals("provider_model_native_disabled", selection.getReasonCode());
@@ -123,7 +112,7 @@ class ProjectActionNativeModeResolverTest {
                 .strictToolCalling(CapabilitySupport.UNKNOWN)
                 .build();
 
-        assertTrue(resolver.resolve("build", strictSupported).isStrictMode());
-        assertFalse(resolver.resolve("build", strictUnknown).isStrictMode());
+        assertTrue(resolver.resolve(strictSupported).isStrictMode());
+        assertFalse(resolver.resolve(strictUnknown).isStrictMode());
     }
 }

@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 @Component
 public class NativeBuildCompletionGate {
 
+    private static final boolean REPAIR_ENABLED = false;
     private static final int MAX_REPAIR_ATTEMPTS = 2;
 
     /**
@@ -30,14 +31,7 @@ public class NativeBuildCompletionGate {
             return Decision.complete();
         }
         if (state.getNativeToolCallCount() <= 0) {
-            return repairOrFail(
-                    command,
-                    state,
-                    messages,
-                    assistantResponse,
-                    "native_tool_no_call",
-                    "Provider did not return native project tool calls",
-                    "You did not call any native project tools. Continue by calling project_declare_manifest once, then call project_write_file for the required files. Do not reply with prose only.");
+            return Decision.complete();
         }
         if (!state.isNativeManifestDeclared()) {
             return repairOrFail(
@@ -94,7 +88,7 @@ public class NativeBuildCompletionGate {
             String failureMessage,
             String repairPrompt) {
         int attempts = state.getNativeRepairAttemptCount();
-        if (attempts >= MAX_REPAIR_ATTEMPTS) {
+        if (!REPAIR_ENABLED || attempts >= MAX_REPAIR_ATTEMPTS) {
             state.recordNativeFailureCode(failureCode);
             return Decision.fail(failureCode, failureMessage);
         }

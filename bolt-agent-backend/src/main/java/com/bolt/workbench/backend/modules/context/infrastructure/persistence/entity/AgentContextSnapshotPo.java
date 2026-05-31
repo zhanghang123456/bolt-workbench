@@ -32,8 +32,6 @@ public class AgentContextSnapshotPo {
     private Long assistantMessageId;
     private String provider;
     private String model;
-    @Column("chat_mode")
-    private String chatMode;
     private String status;
     @Column("summary_text")
     private String summaryText;

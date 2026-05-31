@@ -124,7 +124,6 @@ public class DefaultContextSnapshotQueryService implements ContextSnapshotQueryS
                 .assistantMessageId(asLong(snapshotMetadata.get("assistantMessageId")))
                 .provider(asString(snapshotMetadata.get("provider")))
                 .model(asString(snapshotMetadata.get("model")))
-                .chatMode(asString(snapshotMetadata.get("chatMode")))
                 .status(asString(snapshotMetadata.get("status")))
                 .summaryStored(summaryStored)
                 .summaryText(snapshotRecord.getSummaryText())
@@ -328,4 +327,3 @@ public class DefaultContextSnapshotQueryService implements ContextSnapshotQueryS
         return Objects.toString(id, null);
     }
 }
-

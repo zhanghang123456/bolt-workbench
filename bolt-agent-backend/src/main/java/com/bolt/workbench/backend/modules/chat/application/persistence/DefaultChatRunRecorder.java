@@ -6,7 +6,6 @@ import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.infrastructure.persistence.time.DbTimeProvider;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunRepository;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunUsageRepository;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
@@ -45,7 +44,6 @@ public class DefaultChatRunRecorder implements ChatRunRecorder {
                     .provider(command == null ? null : command.getProviderName())
                     .model(command == null || command.getModelSelection() == null ? null : command.getModelSelection().getModel())
                     .status(ChatRunStatus.CREATED.name())
-                    .mode(resolveMode(command))
                     .createdAt(now)
                     .startedAt(now)
                     .traceId(resolveTraceId(command))
@@ -59,14 +57,6 @@ public class DefaultChatRunRecorder implements ChatRunRecorder {
             throw new BizException(ErrorCodes.INTERNAL_ERROR, "Failed to initialize chat run");
         }
     }
-
-    /**
-     * ChatRun mode 是审计维度，落库前再次兜底，防止内部调用绕过请求归一化。
-     */
-    private String resolveMode(ChatExecutionCommand command) {
-        return ChatMode.resolveValue(command == null ? null : command.getChatMode());
-    }
-
 
     @Override
     public void markContextPreparing(ChatExecutionState executionState) {

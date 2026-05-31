@@ -128,7 +128,6 @@ class DefaultContextSnapshotRecorderTest {
                 .requestMessageId(ChatMessageId.fromLong(3003L))
                 .traceContext("trace-command")
                 .modelSelection(new ModelSelection("Google", "gemini-2.5-flash"))
-                .chatMode("build")
                 .files(Map.of("src/App.tsx", new WorkspaceFileInputDto("file", "content", false, false, null)))
                 .build();
         ContextPreparationResult result = ContextPreparationResult.builder()
@@ -163,7 +162,6 @@ class DefaultContextSnapshotRecorderTest {
         assertEquals(3003L, snapshot.getSnapshot().get("requestMessageId"));
         assertEquals("Google", snapshot.getSnapshot().get("provider"));
         assertEquals("gemini-2.5-flash", snapshot.getSnapshot().get("model"));
-        assertEquals("build", snapshot.getSnapshot().get("chatMode"));
         assertEquals(1, snapshot.getSnapshot().get("candidateFileCount"));
         assertEquals(1, snapshot.getSnapshot().get("includedFileCount"));
         assertEquals(7, snapshot.getSnapshot().get("summaryCharCount"));

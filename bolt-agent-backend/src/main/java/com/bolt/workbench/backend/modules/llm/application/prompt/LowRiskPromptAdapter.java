@@ -38,7 +38,6 @@ public class LowRiskPromptAdapter {
             PromptResolutionResult resolution = resolutionService.resolve(PromptResolutionCommand.builder()
                     .templateId(templateId)
                     .templateType(templateType)
-                    .chatMode(context == null ? null : context.getChatMode())
                     .provider(context == null ? null : context.getProvider())
                     .model(context == null ? null : context.getModel())
                     .locale(context == null ? null : context.getLocale())

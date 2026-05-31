@@ -1,7 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.projectaction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
@@ -20,10 +19,10 @@ class NativeBuildCompletionGateTest {
     private final NativeBuildCompletionGate gate = new NativeBuildCompletionGate();
 
     /**
-     * manifest 已声明但缺文件时，第一次应进入 repair，并列出缺失文件。
+     * repair 临时关闭时，manifest 缺文件直接返回稳定失败码，避免自动续写。
      */
     @Test
-    void shouldRequestRepairWhenRequiredFilesAreMissing() {
+    void shouldFailWhenRepairTemporarilyDisabled() {
         ChatExecutionState state = ChatExecutionState.builder()
                 .nativeToolModeEnabled(true)
                 .nativeManifestDeclared(true)
@@ -38,10 +37,9 @@ class NativeBuildCompletionGateTest {
                 List.of(new ChatMessage("1", ChatMessageRole.USER, "build", List.of(), List.of(), List.of(), Map.of())),
                 "");
 
-        assertTrue(decision.shouldRepair());
-        assertEquals(1, state.getNativeRepairAttemptCount());
-        String repairMessage = String.valueOf(decision.getNextMessages().get(decision.getNextMessages().size() - 1).getContent());
-        assertTrue(repairMessage.contains("src/App.tsx"));
+        assertEquals(NativeBuildCompletionGate.Outcome.FAIL, decision.getOutcome());
+        assertEquals("native_tool_missing_required_files", decision.getFailureCode());
+        assertEquals(0, state.getNativeRepairAttemptCount());
     }
 
     /**

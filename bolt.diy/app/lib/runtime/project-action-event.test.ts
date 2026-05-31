@@ -81,10 +81,9 @@ describe('bolt chat stream v2 fixtures', () => {
     }
   });
 
-  it('documents discuss fixture without project action events', () => {
+  it('documents non-project-action fixture without project action events', () => {
     const discuss = readFileSync(join(fixtureDir, 'discuss.jsonl'), 'utf8');
 
-    expect(discuss).toContain('"chatMode":"discuss"');
     expect(discuss).not.toContain('project.action.');
   });
 });

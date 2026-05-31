@@ -40,3 +40,10 @@ Desktop.ini
 *.swp
 *.local
 *~
+
+# Local Playwright / verification artifacts
+.playwright-mcp/
+playwright-*.png
+playwright-*.json
+playwright-*.md
+tmp/

@@ -73,8 +73,6 @@ interface BaseChatProps {
   llmErrorAlert?: LlmErrorAlertType;
   clearLlmErrorAlert?: () => void;
   data?: JSONValue[] | undefined;
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
   append?: (message: Message) => void;
   designScheme?: DesignScheme;
   setDesignScheme?: (scheme: DesignScheme) => void;
@@ -121,8 +119,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       llmErrorAlert,
       clearLlmErrorAlert,
       data,
-      chatMode,
-      setChatMode,
       append,
       designScheme,
       setDesignScheme,
@@ -379,8 +375,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                         messages={messages}
                         isStreaming={isStreaming}
                         append={append}
-                        chatMode={chatMode}
-                        setChatMode={setChatMode}
                         provider={provider}
                         model={model}
                         addToolResult={addToolResult}
@@ -464,8 +458,6 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                   qrModalOpen={qrModalOpen}
                   setQrModalOpen={setQrModalOpen}
                   handleFileUpload={handleFileUpload}
-                  chatMode={chatMode}
-                  setChatMode={setChatMode}
                   designScheme={designScheme}
                   setDesignScheme={setDesignScheme}
                   selectedElement={selectedElement}

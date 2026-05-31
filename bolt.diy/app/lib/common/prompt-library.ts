@@ -31,7 +31,7 @@ export class PromptLibrary {
     {
       id: 'default',
       label: 'Default Backend Prompt',
-      description: 'Backend-managed Bolt artifact prompt for normal build mode.',
+      description: 'Backend-managed chat prompt for the unified chat workflow.',
       templateKey: 'chat.main.system',
       isDefault: true,
     },

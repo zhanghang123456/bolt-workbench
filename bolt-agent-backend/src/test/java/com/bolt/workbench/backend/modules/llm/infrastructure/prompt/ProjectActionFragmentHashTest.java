@@ -21,7 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 /**
- * Native ProjectAction Prompt hash 回归：build profile 通过 native tools 表达项目动作契约。
+ * Native ProjectAction Prompt hash 回归：native tools 模板通过工具调用表达项目动作契约。
  */
 class ProjectActionFragmentHashTest {
 

@@ -186,18 +186,6 @@ class DefaultPromptResolutionServiceTest {
     }
 
     @Test
-    void shouldPreferChatModeSpecificBinding() {
-        seedVersion("default", 1, "default-content");
-        seedVersion("build", 2, "build-content");
-        bindings.items.add(binding("default").build());
-        bindings.items.add(binding("build").chatMode("build").build());
-
-        PromptResolutionResult result = service.resolve(command().chatMode("build").build());
-
-        assertThat(result.version().getId()).isEqualTo("build");
-    }
-
-    @Test
     void shouldIgnoreBindingWhenFeatureFlagNotSatisfied() {
         seedVersion("default", 1, "default-content");
         seedVersion("flagged", 2, "flagged-content");

@@ -17,7 +17,6 @@ public class PromptCacheKeyPolicy {
         String raw = String.join("|",
                 value(command.templateId() == null ? null : command.templateId().value()),
                 value(command.templateType() == null ? null : command.templateType().name()),
-                value(command.chatMode()),
                 value(command.provider()),
                 value(command.model()),
                 value(command.locale()),

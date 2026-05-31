@@ -4,7 +4,6 @@ import com.bolt.workbench.backend.common.flag.FeatureFlagService;
 import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionValidator;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptor;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.domain.projectaction.ProjectActionValidationResult;
 import com.bolt.workbench.backend.modules.model.domain.capability.CapabilitySupport;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
@@ -34,21 +33,17 @@ public class ProjectActionNativeModeResolver {
     /**
      * 默认解析入口：无显式 provider/model disable override 时，只按契约选择 native 或 disabled。
      */
-    public ChatNativeToolSelection resolve(String chatMode, ModelCapabilityProfile capabilityProfile) {
-        return resolve(chatMode, capabilityProfile, false);
+    public ChatNativeToolSelection resolve(ModelCapabilityProfile capabilityProfile) {
+        return resolve(capabilityProfile, false);
     }
 
     /**
      * 按契约解析 native mode；只有显式 disable override 才因模型侧配置关闭 native。
      */
     public ChatNativeToolSelection resolve(
-            String chatMode,
             ModelCapabilityProfile capabilityProfile,
             boolean nativeProjectActionDisabled) {
         Map<String, String> capabilitySummary = capabilitySummary(capabilityProfile);
-        if ("discuss".equalsIgnoreCase(ChatMode.resolveValue(new ChatMode(chatMode)))) {
-            return ChatNativeToolSelection.disabled("chat_mode_discuss", capabilitySummary);
-        }
         if (featureFlagService == null || !featureFlagService.useProjectActionEvents()) {
             return ChatNativeToolSelection.disabled("project_action_disabled", capabilitySummary);
         }

@@ -1,4 +1,4 @@
-{"event":"run.started","data":{"protocolVersion":2,"traceId":"trace-build","conversationId":"conversation-build","runId":"run-build","requestMessageId":"message-user-build","assistantMessageId":"message-assistant-build","provider":"deepseek","model":"deepseek-chat","chatMode":"build"}}
+{"event":"run.started","data":{"protocolVersion":2,"traceId":"trace-build","conversationId":"conversation-build","runId":"run-build","requestMessageId":"message-user-build","assistantMessageId":"message-assistant-build","provider":"deepseek","model":"deepseek-chat"}}
 {"event":"tool.call.started","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","toolCallId":"tool-1","toolName":"project_action","status":"started"}}
 {"event":"tool.call.delta","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","toolCallId":"tool-1","toolName":"project_action","status":"streaming"}}
 {"event":"project.action.artifact.opened","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","artifactId":"artifact-1","actionId":"artifact-1","sequence":1,"title":"Create app"}}

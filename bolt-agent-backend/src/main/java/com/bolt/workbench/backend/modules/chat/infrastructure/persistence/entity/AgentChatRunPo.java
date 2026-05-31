@@ -33,7 +33,6 @@ public class AgentChatRunPo {
     private String provider;
     private String model;
     private String status;
-    private String mode;
     @Column("created_at")
     private OffsetDateTime createdAt;
     @Column("started_at")

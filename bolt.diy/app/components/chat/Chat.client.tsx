@@ -123,7 +123,6 @@ export const ChatImpl = memo(
     const { showChat } = useStore(chatStore);
     const [animationScope, animate] = useAnimate();
     const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
-    const [chatMode, setChatMode] = useState<'discuss' | 'build'>('build');
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const mcpSettings = useMCPStore((state) => state.settings);
     const currentRunIdRef = useRef<string | undefined>(undefined);
@@ -203,7 +202,6 @@ export const ChatImpl = memo(
         files: options?.filesOverride ?? files,
         promptId,
         contextOptimization: contextOptimizationEnabled,
-        chatMode,
         designScheme,
         supabase: {
           isConnected: supabaseConn.isConnected,
@@ -222,7 +220,6 @@ export const ChatImpl = memo(
         files,
         promptId,
         contextOptimizationEnabled,
-        chatMode,
         designScheme,
         supabaseConn,
         selectedProject,
@@ -872,8 +869,6 @@ export const ChatImpl = memo(
         llmErrorAlert={llmErrorAlert}
         clearLlmErrorAlert={clearApiErrorAlert}
         data={undefined}
-        chatMode={chatMode}
-        setChatMode={setChatMode}
         append={append}
         designScheme={designScheme}
         setDesignScheme={setDesignScheme}

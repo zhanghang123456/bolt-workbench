@@ -35,7 +35,6 @@ public class ContextPreparationCommand {
     private ModelSelection modelSelection;
     private String providerName;
     private ProviderConfigRefDto providerConfig;
-    private String chatMode;
     private String promptId;
     private Boolean contextOptimization;
     private Integer maxContextFiles;

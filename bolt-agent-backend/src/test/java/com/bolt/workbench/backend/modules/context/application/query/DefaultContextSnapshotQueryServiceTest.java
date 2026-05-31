@@ -110,7 +110,6 @@ class DefaultContextSnapshotQueryServiceTest {
                         "status", "COMPLETED",
                         "provider", "openai",
                         "model", "gpt-5",
-                        "chatMode", "default",
                         "bufferTextStored", bufferStored,
                         "inputFingerprint", "fp-1"))
                 .createdAt(OffsetDateTime.now())

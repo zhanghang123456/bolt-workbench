@@ -105,7 +105,6 @@ public class DefaultPromptPublicationApplicationService implements PromptPublica
         PromptBinding binding = resolveBinding(command.bindingId());
         binding.setTemplateId(storageId);
         binding.setVersionId(version.getId());
-        binding.setChatMode(command.chatMode());
         binding.setProviderPattern(command.providerPattern());
         binding.setModelPattern(command.modelPattern());
         binding.setLocale(command.locale());

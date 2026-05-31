@@ -135,7 +135,6 @@ public class FileContextSelectionApplicationService {
                 .conversationId(command.getRequestContext() == null ? null : command.getRequestContext().getConversationId())
                 .provider(command.getProviderName())
                 .model(command.getModelSelection() == null ? null : command.getModelSelection().getModel())
-                .chatMode("file-selection")
                 .environment("default")
                 .build();
         return lowRiskPromptAdapter.render(

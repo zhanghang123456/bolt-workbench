@@ -19,7 +19,6 @@ public class ContextSnapshotView {
     Long assistantMessageId;
     String provider;
     String model;
-    String chatMode;
     String status;
     Boolean summaryStored;
     String summaryText;
@@ -42,4 +41,3 @@ public class ContextSnapshotView {
     String contextPolicyVersion;
     OffsetDateTime createdAt;
 }
-

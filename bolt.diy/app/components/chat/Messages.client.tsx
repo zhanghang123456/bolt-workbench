@@ -17,8 +17,6 @@ interface MessagesProps {
   isStreaming?: boolean;
   messages?: Message[];
   append?: (message: Message) => void;
-  chatMode?: 'discuss' | 'build';
-  setChatMode?: (mode: 'discuss' | 'build') => void;
   model?: string;
   provider?: ProviderInfo;
   addToolResult: ({ toolCallId, result }: { toolCallId: string; result: any }) => void;
@@ -80,8 +78,6 @@ export const Messages = forwardRef<HTMLDivElement, MessagesProps>(
                         onRewind={handleRewind}
                         onFork={handleFork}
                         append={props.append}
-                        chatMode={props.chatMode}
-                        setChatMode={props.setChatMode}
                         model={props.model}
                         provider={props.provider}
                         parts={parts}

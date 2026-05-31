@@ -1,2 +1,2 @@
-{"event":"run.started","data":{"protocolVersion":2,"traceId":"trace-error","conversationId":"conversation-error","runId":"run-error","requestMessageId":"message-user-error","assistantMessageId":"message-assistant-error","provider":"deepseek","model":"deepseek-chat","chatMode":"discuss"}}
+{"event":"run.started","data":{"protocolVersion":2,"traceId":"trace-error","conversationId":"conversation-error","runId":"run-error","requestMessageId":"message-user-error","assistantMessageId":"message-assistant-error","provider":"deepseek","model":"deepseek-chat"}}
 {"event":"run.failed","data":{"protocolVersion":2,"traceId":"trace-error","runId":"run-error","code":"PROVIDER_ERROR","message":"Provider stream failed","recoverable":false,"retryable":true}}

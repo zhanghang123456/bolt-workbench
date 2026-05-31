@@ -79,7 +79,6 @@ public class PromptAdminController {
                         request.bindingId(),
                         PromptTemplateId.of(templateKey),
                         request.versionId(),
-                        request.chatMode(),
                         request.providerPattern(),
                         request.modelPattern(),
                         request.locale(),

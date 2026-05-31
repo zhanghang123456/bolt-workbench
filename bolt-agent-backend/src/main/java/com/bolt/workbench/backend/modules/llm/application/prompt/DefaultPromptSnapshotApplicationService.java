@@ -67,7 +67,6 @@ public class DefaultPromptSnapshotApplicationService implements PromptSnapshotAp
                 .versionName(version == null ? template.getVersion() : version.getVersionName())
                 .provider(context == null ? null : context.getProvider())
                 .model(context == null ? null : context.getModel())
-                .chatMode(context == null ? null : context.getChatMode())
                 .contentHash(renderResult.contentHash())
                 .renderedContentHash(renderResult.renderedContentHash())
                 .variablesJson(variableRedactor.redact(renderResult.usedVariables()))

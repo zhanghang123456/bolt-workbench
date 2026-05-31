@@ -117,7 +117,6 @@ public class DefaultContextSnapshotRecorder implements ContextSnapshotRecorder {
                 .requestMessageId(ChatMessageId.fromLong(requestMessageId))
                 .traceContext(resolveTraceContext(command, requestContext))
                 .modelSelection(command == null ? null : command.getModelSelection())
-                .chatMode(command == null ? null : command.getChatMode())
                 .summary(result.getSummary())
                 .renderSnapshot(ContextRenderSnapshot.builder()
                         .bufferText(result.getContextBuffer())
@@ -176,7 +175,6 @@ public class DefaultContextSnapshotRecorder implements ContextSnapshotRecorder {
         metadata.put("assistantMessageId", snapshot.getAssistantMessageId() == null ? null : snapshot.getAssistantMessageId().asLong());
         metadata.put("provider", snapshot.getModelSelection() == null ? null : snapshot.getModelSelection().getProvider());
         metadata.put("model", snapshot.getModelSelection() == null ? null : snapshot.getModelSelection().getModel());
-        metadata.put("chatMode", snapshot.getChatMode());
         metadata.put("bufferTextStored", snapshot.getRenderSnapshot() != null && snapshot.getRenderSnapshot().isBufferTextStored());
         metadata.put("bufferHash", snapshot.getRenderSnapshot() == null ? null : snapshot.getRenderSnapshot().getBufferHash());
         metadata.put("candidateFileCount", safeInteger(snapshot.getMetadata() == null ? null : snapshot.getMetadata().getCandidateFileCount()));

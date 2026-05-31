@@ -27,7 +27,6 @@ export interface BoltChatRunData extends BoltChatBaseData {
   assistantMessageId?: string;
   provider?: string;
   model?: string;
-  chatMode?: 'build' | 'discuss' | string;
   finishReason?: BoltChatFinishReason;
   usage?: Record<string, unknown>;
 }

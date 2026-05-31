@@ -32,7 +32,6 @@ class MyBatisChatRunRepositoryTest {
                 .requestMessageId(2L)
                 .provider("openai")
                 .model("gpt")
-                .mode("build")
                 .build());
 
         assertEquals(1001L, created.getId());
@@ -134,7 +133,6 @@ class MyBatisChatRunRepositoryTest {
                 .requestMessageId(2L)
                 .provider("openai")
                 .model("gpt")
-                .mode("build")
                 .status(status)
                 .build();
     }

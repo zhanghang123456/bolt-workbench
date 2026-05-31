@@ -135,7 +135,7 @@ public class EnhancePromptApplicationService {
         return lowRiskPromptAdapter.render(
                 PromptTemplates.ENHANCER_SYSTEM_ID,
                 PromptTemplateType.SYSTEM,
-                buildPromptContext(command, bridge, "enhancer"),
+                buildPromptContext(command, bridge),
                 Map.of(),
                 this::legacyEnhancerSystemPrompt).getContent();
     }
@@ -153,7 +153,7 @@ public class EnhancePromptApplicationService {
         return lowRiskPromptAdapter.render(
                 PromptTemplates.PROMPT_ENHANCER_ID,
                 PromptTemplateType.PROMPT_ENHANCER,
-                buildPromptContext(command, bridge, "enhancer"),
+                buildPromptContext(command, bridge),
                 variables,
                 () -> legacyEnhancerUserPrompt(variables)).getContent();
     }
@@ -163,15 +163,13 @@ public class EnhancePromptApplicationService {
      */
     private PromptRenderContext buildPromptContext(
             PromptEnhancementCommand command,
-            LlmCallApplicationService.ResolvedModelBridge bridge,
-            String chatMode) {
+            LlmCallApplicationService.ResolvedModelBridge bridge) {
         return PromptRenderContext.builder()
                 .traceId(command.getRequestContext() == null ? null : command.getRequestContext().getTraceId())
                 .runId(command.getRequestContext() == null ? null : command.getRequestContext().getRequestId())
                 .conversationId(command.getRequestContext() == null ? null : command.getRequestContext().getConversationId())
                 .provider(bridge.getModelSelection().getProvider())
                 .model(bridge.getModelSelection().getModel())
-                .chatMode(chatMode)
                 .environment("default")
                 .build();
     }

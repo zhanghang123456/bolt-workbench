@@ -26,7 +26,6 @@ import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumu
 import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationId;
@@ -119,7 +118,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
      * setter 注入，未注入或 flag 关闭时仅关闭 native tools，不再自动回退文本项目动作协议。
      */
     private ChatNativeToolGate chatNativeToolGate;
-    /** native-only 模式解析器：按 chatMode/feature/capability 决定是否下发项目工具。 */
+    /** native-only 模式解析器：按 feature/capability 决定是否下发项目工具。 */
     private ProjectActionNativeModeResolver projectActionNativeModeResolver;
 
     /**
@@ -213,7 +212,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 注入 native mode resolver；存在时优先使用它，确保 discuss 模式禁用项目动作。
+     * 注入 native mode resolver；存在时优先使用它，统一由能力与开关决定项目工具可用性。
      */
     @Autowired(required = false)
     public void setProjectActionNativeModeResolver(ProjectActionNativeModeResolver projectActionNativeModeResolver) {
@@ -403,7 +402,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             executionState.markResponseStarted(RESPONSE_PHASE);
             Map<String, Object> data = new LinkedHashMap<>(buildChatRunMetadata(persistenceSession, executionState));
             putRawIfPresent(data, "traceId", traceId);
-            putRawIfPresent(data, "chatMode", command == null ? null : command.getChatMode());
             return Flux.just(chatStreamV2Mapper.runStarted(data));
         });
     }
@@ -1010,9 +1008,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 : preparedExecution.getBridge().getRuntimeProfile().getCapability();
         ChatNativeToolSelection selection;
         if (projectActionNativeModeResolver != null) {
-            selection = projectActionNativeModeResolver.resolve(
-                    ChatMode.resolveValue(command == null ? null : command.getChatMode()),
-                    capability);
+            selection = projectActionNativeModeResolver.resolve(capability);
         } else if (chatNativeToolGate != null) {
             selection = chatNativeToolGate.select(capability);
         } else {
@@ -1762,7 +1758,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 .modelSelection(command == null ? null : command.getModelSelection())
                 .providerName(command == null ? null : command.getProviderName())
                 .providerConfig(command == null ? null : command.getProviderConfig())
-                .chatMode(ChatMode.resolveValue(command == null ? null : command.getChatMode()))
                 .promptId(command == null ? null : command.getPromptId())
                 .contextOptimization(command == null ? null : command.getContextOptimization())
                 .requestBodyApiKeys(command == null ? null : command.getRequestBodyApiKeys())

@@ -12,7 +12,6 @@ public final class AgentContextSnapshotTableDef {
     public static final String ASSISTANT_MESSAGE_ID = "assistant_message_id";
     public static final String PROVIDER = "provider";
     public static final String MODEL = "model";
-    public static final String CHAT_MODE = "chat_mode";
     public static final String STATUS = "status";
     public static final String SUMMARY_TEXT = "summary_text";
     public static final String CONTEXT_BUFFER_TEXT = "context_buffer_text";

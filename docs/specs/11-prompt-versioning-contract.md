@@ -25,15 +25,15 @@
 
 ### Resolution
 
-- Prompt resolution 输入维度固定为：`templateId`、`templateType`、`chatMode`、`provider`、`model`、`locale`、`environment`、`featureFlags`、`runId`、`conversationId`。
+- Prompt resolution 输入维度固定为：`templateId`、`templateType`、`provider`、`model`、`locale`、`environment`、`featureFlags`、`runId`、`conversationId`。
 - 默认 resolution 使用项目内置 prompt，source 标记为 `PROJECT_FILE`。
 - 只有当 `bolt.prompt.repository.primary=database-primary` 时才走 database binding/version；DB 缺失或异常时回退项目内置 prompt；项目内置 prompt 缺失时才使用 emergency default。
 - Cache 命中返回时 source 必须标记为 `CACHE`；DB 命中写入 cache 时仍以 `DATABASE` 结果为事实来源。项目内置默认路径不需要写入 resolution cache。
 - 线上默认只允许 `PUBLISHED` version。`DRAFT` 只有在 `allowDraft=true` 且 environment 非 `prod` 时可参与 resolution。
-- Binding 匹配只考虑 `ENABLED` binding。空字段表示通配；`chatMode`、`locale`、`environment` 为大小写不敏感精确匹配；`providerPattern`、`modelPattern` 支持 `*` 通配。
+- Binding 匹配只考虑 `ENABLED` binding。空字段表示通配；`locale`、`environment` 为大小写不敏感精确匹配；`providerPattern`、`modelPattern` 支持 `*` 通配。
 - Feature flag binding 只有在 resolution command 的 `featureFlags` 包含该 flag 时才命中；空 feature flag 表示不受 flag 限制。
 - Rollout 使用稳定 hash 分桶，seed 优先 `conversationId`，没有时使用 `runId`；无 seed 且 rollout 小于 100 时不得随机命中。
-- 多个 binding 同时命中时，按 `priority`、specificity、`versionNo` 依次选高者；specificity 由非空的 `chatMode/providerPattern/modelPattern/locale/environment/featureFlag` 数量决定。
+- 多个 binding 同时命中时，按 `priority`、specificity、`versionNo` 依次选高者；specificity 由非空的 `providerPattern/modelPattern/locale/environment/featureFlag` 数量决定。
 
 ### Rendering
 
@@ -65,7 +65,7 @@
 
 - Enhancer、Context summary、file selection 等低风险链路接入 Prompt 版本化时，应统一走 `LowRiskPromptAdapter` 风格：resolution -> render -> snapshot；任何 RuntimeException 回退旧模板输出。
 - Resolution 结果为 `EMERGENCY_DEFAULT` 时，adapter 不应把 emergency prompt 当作业务模板输出；应回退调用方提供的 legacy fallback。
-- Adapter 必须把 provider、model、chatMode、environment、featureFlags、runId、conversationId 等上下文传给 resolution，不能只传 template key。
+- Adapter 必须把 provider、model、environment、featureFlags、runId、conversationId 等上下文传给 resolution，不能只传 template key。
 
 ### Chat main prompt adapter
 
@@ -77,7 +77,7 @@
 - Chat 主 Prompt snapshot 的 `runId` 必须优先使用真实 `ChatExecutionState.runId`；没有真实 DB runId 时才 fallback 到 requestId。
 - `contextSnapshotId` 只能作为 additive metadata/变量参与，不得要求旧前端消费。
 - Chat 主 Prompt render 任意异常必须回退服务端内置 fallback，不能破坏 `/api/chat` stream。
-- Chat 主 Prompt 的 build profile 必须使用 `chat.main.system.native-tools`，output contract 记录 native ProjectAction tools；普通 discuss/profile 模板不得要求 legacy `<boltArtifact>/<boltAction>` 输出协议。
+- Chat 主 Prompt 的 native-tools 模板使用 `chat.main.system.native-tools`，output contract 记录 native ProjectAction tools；其他聊天模板不得要求 legacy `<boltArtifact>/<boltAction>` 输出协议。
 
 ### Frontend prompt selector
 

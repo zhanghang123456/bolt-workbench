@@ -5,7 +5,6 @@ import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatSupabaseConnectionDto;
 import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.context.domain.WorkspaceFileMap;
 import com.bolt.workbench.backend.modules.model.api.dto.ProviderSettingDto;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
@@ -33,7 +32,6 @@ public class ChatExecutionCommand {
     private ProviderConfigRefDto providerConfig;
     private String promptId;
     private Boolean contextOptimization;
-    private ChatMode chatMode;
     private Object designScheme;
     private ChatSupabaseConnectionDto supabaseConnection;
     private Integer maxLlmSteps;

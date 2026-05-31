@@ -137,7 +137,6 @@ class ContextPreparationApplicationServiceTest {
                         userMessage("u-1", "[Model: gpt-5]\n\n[Provider: OpenAI]\n\n请修改 App"),
                         assistantMessage("a-1", "好的")))
                 .modelSelection(new ModelSelection("openai", "gpt-5"))
-                .chatMode("build")
                 .maxContextFiles(5)
                 .build(), progressSink);
 

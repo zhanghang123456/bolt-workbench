@@ -92,7 +92,6 @@ class DefaultPromptSnapshotApplicationServiceTest {
                 .contextSnapshotId("ctx-1")
                 .provider("openai")
                 .model("gpt-4o")
-                .chatMode("build")
                 .locale("zh-CN")
                 .environment("test")
                 .metadata(Map.of("caller", "test"))

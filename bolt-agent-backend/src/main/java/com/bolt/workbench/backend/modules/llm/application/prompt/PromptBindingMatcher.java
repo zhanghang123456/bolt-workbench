@@ -14,8 +14,7 @@ public class PromptBindingMatcher {
         if (binding == null || binding.getStatus() != PromptBindingStatus.ENABLED) {
             return false;
         }
-        return matchesExactOrBlank(binding.getChatMode(), command.chatMode())
-                && matchesPatternOrBlank(binding.getProviderPattern(), command.provider())
+        return matchesPatternOrBlank(binding.getProviderPattern(), command.provider())
                 && matchesPatternOrBlank(binding.getModelPattern(), command.model())
                 && matchesExactOrBlank(binding.getLocale(), command.locale())
                 && matchesExactOrBlank(binding.getEnvironment(), command.environment())

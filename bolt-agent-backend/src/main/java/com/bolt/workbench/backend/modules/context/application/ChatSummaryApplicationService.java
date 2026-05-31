@@ -75,7 +75,6 @@ public class ChatSummaryApplicationService {
                 .conversationId(command.getRequestContext() == null ? null : command.getRequestContext().getConversationId())
                 .provider(command.getProviderName())
                 .model(command.getModelSelection() == null ? null : command.getModelSelection().getModel())
-                .chatMode("summary")
                 .environment("default")
                 .build();
         return lowRiskPromptAdapter.render(

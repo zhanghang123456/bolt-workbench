@@ -25,7 +25,6 @@ public class ChatRequestDto extends ChatUnknownFieldsAwareDto {
     private Map<String, WorkspaceFileInputDto> files;
     private String promptId;
     private Boolean contextOptimization;
-    private ChatModeDto chatMode;
     private ChatDesignSchemeDto designScheme;
     private ChatSupabaseConnectionDto supabase;
     private Integer maxLLMSteps;

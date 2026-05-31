@@ -47,7 +47,6 @@ public interface PromptPublicationApplicationService {
             String bindingId,
             PromptTemplateId templateKey,
             String versionId,
-            String chatMode,
             String providerPattern,
             String modelPattern,
             String locale,

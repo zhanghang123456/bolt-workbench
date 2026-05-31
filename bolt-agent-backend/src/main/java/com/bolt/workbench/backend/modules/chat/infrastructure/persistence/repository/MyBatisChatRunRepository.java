@@ -39,7 +39,6 @@ public class MyBatisChatRunRepository implements ChatRunRepository {
                     .provider(runRecord.getProvider())
                     .model(runRecord.getModel())
                     .status(runRecord.getStatus() == null ? ChatRunStatus.CREATED.name() : runRecord.getStatus())
-                    .mode(runRecord.getMode())
                     .createdAt(now)
                     .startedAt(runRecord.getStartedAt())
                     .contextPreparedAt(runRecord.getContextPreparedAt())

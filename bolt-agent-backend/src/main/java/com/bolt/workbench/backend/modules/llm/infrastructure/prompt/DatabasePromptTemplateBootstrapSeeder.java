@@ -152,7 +152,7 @@ public class DatabasePromptTemplateBootstrapSeeder {
     }
 
     /**
-     * 在 chat 主模板版本中记录当前输出契约；build profile 使用 native ProjectAction tools。
+     * 在 chat 主模板版本中记录当前输出契约；native-tools 模板使用 ProjectAction tools。
      */
     private Map<String, Object> outputContract(PromptTemplateSeedDescriptor descriptor) {
         String key = descriptor.templateId().value();

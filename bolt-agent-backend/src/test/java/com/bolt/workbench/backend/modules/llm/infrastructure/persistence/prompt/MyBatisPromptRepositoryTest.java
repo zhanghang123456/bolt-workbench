@@ -136,7 +136,6 @@ class MyBatisPromptRepositoryTest {
                 .id(9001L)
                 .templateId(1001L)
                 .versionId(2001L)
-                .chatMode("build")
                 .status(PromptBindingStatus.ENABLED.name())
                 .build();
         when(mapper.selectOneById(9001L)).thenReturn(null, po);
@@ -145,7 +144,6 @@ class MyBatisPromptRepositoryTest {
         PromptBinding saved = repository.save(PromptBinding.builder()
                 .templateId(PromptTemplateId.of("1001"))
                 .versionId("2001")
-                .chatMode("build")
                 .status(PromptBindingStatus.ENABLED)
                 .build());
         PromptBinding loaded = repository.findById("9001").orElseThrow();

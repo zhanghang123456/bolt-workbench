@@ -19,7 +19,6 @@ import com.bolt.workbench.backend.modules.chat.application.message.ChatMessageRe
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationRepository;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunRepository;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunUsageRepository;
@@ -137,7 +136,7 @@ class DefaultChatPersistenceOrchestratorTest {
         ArgumentCaptor<ChatRunRecord> captor = ArgumentCaptor.forClass(ChatRunRecord.class);
         verify(runRepository).create(captor.capture());
         assertEquals(ChatRunStatus.CREATED.name(), captor.getValue().getStatus());
-        assertEquals(ChatMode.DEFAULT_VALUE, captor.getValue().getMode());
+        assertEquals("OpenAI", captor.getValue().getProvider());
     }
 
 

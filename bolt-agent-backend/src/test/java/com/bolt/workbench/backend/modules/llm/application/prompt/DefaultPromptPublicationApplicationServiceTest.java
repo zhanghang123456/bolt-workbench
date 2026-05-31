@@ -78,7 +78,6 @@ class DefaultPromptPublicationApplicationServiceTest {
                 null,
                 TEMPLATE_KEY,
                 published.getId(),
-                "build",
                 "openai",
                 "gpt-4*",
                 "zh-CN",
@@ -99,11 +98,11 @@ class DefaultPromptPublicationApplicationServiceTest {
         PromptTemplateVersion oldVersion = seedVersion("old", PromptVersionStatus.PUBLISHED);
         PromptTemplateVersion newVersion = seedVersion("new", PromptVersionStatus.PUBLISHED);
         PromptBinding binding = service.upsertBinding(new PromptPublicationApplicationService.UpsertBindingCommand(
-                null, TEMPLATE_KEY, newVersion.getId(), null, null, null, null, "default", null, 0, 100));
+                null, TEMPLATE_KEY, newVersion.getId(), null, null, null, "default", null, 0, 100));
         invalidator.invalidated.clear();
 
         PromptBinding rolledBack = service.upsertBinding(new PromptPublicationApplicationService.UpsertBindingCommand(
-                binding.getId(), TEMPLATE_KEY, oldVersion.getId(), null, null, null, null, "default", null, 0, 100));
+                binding.getId(), TEMPLATE_KEY, oldVersion.getId(), null, null, null, "default", null, 0, 100));
 
         assertThat(rolledBack.getId()).isEqualTo(binding.getId());
         assertThat(rolledBack.getVersionId()).isEqualTo("old");
@@ -115,7 +114,7 @@ class DefaultPromptPublicationApplicationServiceTest {
     void shouldDisableBindingAndInvalidateCache() {
         PromptTemplateVersion published = seedVersion("v1", PromptVersionStatus.PUBLISHED);
         PromptBinding binding = service.upsertBinding(new PromptPublicationApplicationService.UpsertBindingCommand(
-                null, TEMPLATE_KEY, published.getId(), null, null, null, null, "default", null, 0, 100));
+                null, TEMPLATE_KEY, published.getId(), null, null, null, "default", null, 0, 100));
         invalidator.invalidated.clear();
 
         PromptBinding disabled = service.disableBinding(binding.getId());

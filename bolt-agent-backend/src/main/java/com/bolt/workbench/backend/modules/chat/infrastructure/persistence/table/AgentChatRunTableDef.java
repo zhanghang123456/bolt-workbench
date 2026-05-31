@@ -12,7 +12,6 @@ public final class AgentChatRunTableDef {
     public static final String PROVIDER = "provider";
     public static final String MODEL = "model";
     public static final String STATUS = "status";
-    public static final String MODE = "mode";
     public static final String CREATED_AT = "created_at";
     public static final String STARTED_AT = "started_at";
     public static final String CONTEXT_PREPARED_AT = "context_prepared_at";

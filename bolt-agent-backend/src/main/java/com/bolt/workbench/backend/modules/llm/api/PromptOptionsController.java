@@ -24,7 +24,7 @@ public class PromptOptionsController {
                 new ChatPromptOptionDto(
                         "default",
                         "Default Backend Prompt",
-                        "Backend-managed Bolt artifact prompt for normal build mode.",
+                        "Backend-managed prompt for the unified chat workflow.",
                         PromptTemplates.CHAT_MAIN_SYSTEM_ID.value(),
                         true),
                 new ChatPromptOptionDto(

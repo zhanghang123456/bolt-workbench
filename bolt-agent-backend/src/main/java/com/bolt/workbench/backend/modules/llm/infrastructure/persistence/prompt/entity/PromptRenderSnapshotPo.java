@@ -40,8 +40,6 @@ public class PromptRenderSnapshotPo {
     private String versionName;
     private String provider;
     private String model;
-    @Column("chat_mode")
-    private String chatMode;
     @Column("content_hash")
     private String contentHash;
     @Column("rendered_content_hash")

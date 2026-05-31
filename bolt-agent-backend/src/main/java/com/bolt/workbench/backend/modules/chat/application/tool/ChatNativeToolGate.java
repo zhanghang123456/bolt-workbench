@@ -41,11 +41,8 @@ public class ChatNativeToolGate {
         this(featureFlagService, null);
     }
 
-    /**
-     * 默认按 build 模式解析 native mode，保持旧调用点不传 chatMode 时的前端兼容默认。
-     */
     public ChatNativeToolSelection select(ModelCapabilityProfile profile) {
-        return resolver.resolve("build", profile);
+        return resolver.resolve(profile);
     }
 
     /**

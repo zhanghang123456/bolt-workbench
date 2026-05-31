@@ -60,7 +60,6 @@ class ChatRequestDtoTest {
                   },
                   "promptId": "starter",
                   "contextOptimization": true,
-                  "chatMode": "build",
                   "designScheme": {
                     "value": "modern",
                     "theme": "sunrise"
@@ -89,7 +88,6 @@ class ChatRequestDtoTest {
         assertNotNull(dto);
         assertEquals("starter", dto.getPromptId());
         assertTrue(Boolean.TRUE.equals(dto.getContextOptimization()));
-        assertEquals("build", dto.getChatMode().getValue());
         assertEquals("modern", dto.getDesignScheme().getValue());
         assertTrue(dto.getDesignScheme().getExtra().containsKey("theme"));
         assertEquals(8, dto.getMaxLLMSteps());

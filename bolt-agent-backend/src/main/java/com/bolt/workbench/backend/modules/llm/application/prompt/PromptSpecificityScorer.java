@@ -10,7 +10,6 @@ public class PromptSpecificityScorer {
 
     public int score(PromptBinding binding) {
         int score = 0;
-        score += StringUtils.hasText(binding.getChatMode()) ? 1 : 0;
         score += StringUtils.hasText(binding.getProviderPattern()) ? 1 : 0;
         score += StringUtils.hasText(binding.getModelPattern()) ? 1 : 0;
         score += StringUtils.hasText(binding.getLocale()) ? 1 : 0;

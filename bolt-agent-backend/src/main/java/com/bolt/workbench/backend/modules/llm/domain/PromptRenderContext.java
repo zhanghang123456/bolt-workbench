@@ -19,7 +19,6 @@ public class PromptRenderContext {
     private String runId;
     private String conversationId;
     private String contextSnapshotId;
-    private String chatMode;
     private String provider;
     private String model;
     private String locale;

@@ -27,7 +27,7 @@ class PromptTemplatesFragmentsTest {
     }
 
     /**
-     * build native profile 只描述工具调用行为，不能重新要求 XML-like 文本项目动作。
+     * native tools 模板只描述工具调用行为。
      */
     @Test
     void shouldRegisterNativeToolsProfileWithoutXmlLikeProjectActionTags() {
@@ -44,10 +44,10 @@ class PromptTemplatesFragmentsTest {
     }
 
     /**
-     * discuss/default profile 不包含项目动作工具要求，避免普通对话触发文件写入提示。
+     * 默认聊天模板不包含项目动作工具要求，避免普通对话触发文件写入提示。
      */
     @Test
-    void shouldKeepDiscussProfileFreeFromProjectToolRequirements() {
+    void shouldKeepDefaultChatProfileFreeFromProjectToolRequirements() {
         PromptTemplate template = findBuiltIn(PromptTemplates.CHAT_MAIN_SYSTEM_ID);
 
         assertThat(template.getContent())

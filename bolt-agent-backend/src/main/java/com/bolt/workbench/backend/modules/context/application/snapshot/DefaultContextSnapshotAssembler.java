@@ -90,7 +90,6 @@ public class DefaultContextSnapshotAssembler implements ContextSnapshotAssembler
                 .requestMessageId(command.getPreparationCommand() == null ? null : command.getPreparationCommand().getRequestMessageId())
                 .traceContext(command.getPreparationCommand() == null ? null : command.getPreparationCommand().getTraceContext())
                 .modelSelection(command.getPreparationCommand() == null ? null : command.getPreparationCommand().getModelSelection())
-                .chatMode(command.getPreparationCommand() == null ? null : command.getPreparationCommand().getChatMode())
                 .status(status)
                 .summary(summary)
                 .renderSnapshot(renderSnapshot)

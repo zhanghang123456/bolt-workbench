@@ -471,10 +471,10 @@ class DefaultChatApplicationServiceTest {
     }
 
     /**
-     * manifest 声明缺文件时应触发一次 repair，并在补齐 missing files 后才允许 run.completed。
+     * repair 关闭时，manifest 声明缺文件应直接收口为 run.failed，不能再自动续写补齐。
      */
     @Test
-    void shouldRepairTypedV2NativeBuildUntilManifestFilesAreComplete() {
+    void shouldFailTypedV2NativeBuildWhenManifestFilesRemainMissingAndRepairDisabled() {
         FakeChatStreamFactory factory = new FakeChatStreamFactory(
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
@@ -575,18 +575,17 @@ class DefaultChatApplicationServiceTest {
                 .requestContext(new RequestContext("trace-v2-repair", "request-v2-repair", null, null, null, Map.of(), Map.of()))
                 .providerName("OpenAI")
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
-                .chatMode(new com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode("build"))
                 .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "build app", List.of(), List.of(), List.of(), Map.of())))
                 .build();
 
         List<ChatStreamEvent> events = service.streamV2(command).collectList().block();
 
         org.assertj.core.api.Assertions.assertThat(events)
-                .noneMatch(event -> ChatStreamEventType.RUN_FAILED.equals(event.getType()))
-                .anyMatch(event -> ChatStreamEventType.RUN_COMPLETED.equals(event.getType()))
+                .noneMatch(event -> ChatStreamEventType.RUN_COMPLETED.equals(event.getType()))
+                .anyMatch(event -> ChatStreamEventType.RUN_FAILED.equals(event.getType()))
                 .anyMatch(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType())
                         && "package.json".equals(event.getData().get("path")))
-                .anyMatch(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType())
+                .noneMatch(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType())
                         && "src/App.tsx".equals(event.getData().get("path")));
         List<ChatStreamEvent> projectActionEvents = events.stream()
                 .filter(event -> event.getType().name().startsWith("PROJECT_ACTION"))
@@ -605,15 +604,18 @@ class DefaultChatApplicationServiceTest {
                 .map(event -> (Integer) event.getData().get("sequence"))
                 .findFirst()
                 .orElseThrow();
-        Integer repairClosedSequence = projectActionEvents.stream()
-                .filter(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType()))
-                .filter(event -> "src/App.tsx".equals(event.getData().get("path")))
-                .map(event -> (Integer) event.getData().get("sequence"))
+        ChatStreamEvent failedEvent = events.stream()
+                .filter(event -> ChatStreamEventType.RUN_FAILED.equals(event.getType()))
                 .findFirst()
                 .orElseThrow();
-        assertTrue(repairClosedSequence > packageClosedSequence);
-        Mockito.verify(llmCallApplicationService, Mockito.times(2)).streamPreparedEvents(any());
-        Mockito.verify(persistenceOrchestrator).complete(any(), any(), any());
+        assertEquals("INVALID_REQUEST", failedEvent.getData().get("code"));
+        assertEquals(
+                "Build run did not write all required files declared in project_declare_manifest",
+                failedEvent.getData().get("message"));
+        org.assertj.core.api.Assertions.assertThat(failedEvent.getData()).doesNotContainKey("sequence");
+        assertTrue(packageClosedSequence > 0);
+        Mockito.verify(llmCallApplicationService, Mockito.times(1)).streamPreparedEvents(any());
+        Mockito.verify(persistenceOrchestrator).fail(any(), any(), any(), any());
     }
 
     /**
@@ -1579,7 +1581,6 @@ class DefaultChatApplicationServiceTest {
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
                 .providerConfig(new ProviderConfigRefDto("OpenAI", "default"))
                 .requestBodyApiKeys(Map.of("OpenAI", "sk-test"))
-                .chatMode(new com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode("build"))
                 .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "hi", List.of(), List.of(), List.of(), Map.of())))
                 .build();
 

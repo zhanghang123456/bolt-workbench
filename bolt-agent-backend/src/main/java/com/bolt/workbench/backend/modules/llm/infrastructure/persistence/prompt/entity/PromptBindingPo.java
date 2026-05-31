@@ -25,8 +25,6 @@ public class PromptBindingPo {
     private Long templateId;
     @Column("version_id")
     private Long versionId;
-    @Column("chat_mode")
-    private String chatMode;
     @Column("provider_pattern")
     private String providerPattern;
     @Column("model_pattern")

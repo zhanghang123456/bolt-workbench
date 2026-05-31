@@ -3,7 +3,6 @@ package com.bolt.workbench.backend.modules.chat.application.prompt;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptor;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
 import com.bolt.workbench.backend.modules.llm.application.prompt.LowRiskPromptAdapter;
@@ -32,7 +31,7 @@ public class ChatMainPromptAdapter {
     private final LowRiskPromptAdapter lowRiskPromptAdapter;
 
     /**
-     * 渲染 Chat 主系统 Prompt；build 模式固定使用 native tool profile，文本项目动作 repair fragment 不再参与。
+     * 渲染 Chat 主系统 Prompt；统一使用单一路径模板，文本项目动作 repair fragment 不再参与。
      */
     public String renderSystemPrompt(
             ChatExecutionCommand command,
@@ -50,7 +49,7 @@ public class ChatMainPromptAdapter {
     }
 
     /**
-     * 渲染 Chat 主 prompt 基线。build/native 模式也走统一解析链路，项目内置模板仍是默认事实来源。
+     * 渲染 Chat 主 prompt 基线，项目内置模板仍是默认事实来源。
      */
     private String renderBasePrompt(
             ChatExecutionCommand command,
@@ -159,7 +158,7 @@ public class ChatMainPromptAdapter {
             String legacySystemPrompt,
             String contextBuffer) {
         Map<String, Object> variables = new LinkedHashMap<>();
-        variables.put("system", isBuildMode(command) ? "" : nullToEmpty(legacySystemPrompt));
+        variables.put("system", "");
         variables.put("contextBuffer", nullToEmpty(contextBuffer));
         variables.put("provider", nullToEmpty(command == null ? null : command.getProviderName()));
         variables.put("model", nullToEmpty(command == null || command.getModelSelection() == null
@@ -176,7 +175,7 @@ public class ChatMainPromptAdapter {
             ChatExecutionState executionState,
             Long contextSnapshotId,
             PromptTemplateId templateId) {
-        boolean nativeToolMode = isBuildMode(command);
+        boolean nativeToolMode = true;
         return PromptRenderContext.builder()
                 .traceId(resolveTraceId(command))
                 .runId(resolveRunId(command, executionState))
@@ -186,7 +185,6 @@ public class ChatMainPromptAdapter {
                 .model(command == null || command.getModelSelection() == null
                         ? null
                         : command.getModelSelection().getModel())
-                .chatMode(resolveChatMode(command))
                 .environment(resolveEnvironment())
                 .metadata(Map.of(
                         "chatPromptSource", "PROJECT_FILE_PRIMARY",
@@ -207,32 +205,21 @@ public class ChatMainPromptAdapter {
             Long contextSnapshotId,
             String renderedPrompt) {
         int length = renderedPrompt == null ? 0 : renderedPrompt.length();
-        log.info("Chat main prompt rendered templateId={} chatMode={} provider={} model={} nativeToolMode={} contextSnapshotId={} length={}",
+        log.info("Chat main prompt rendered templateId={} provider={} model={} nativeToolMode={} contextSnapshotId={} length={}",
                 templateId.value(),
-                resolveChatMode(command),
                 command == null ? null : command.getProviderName(),
                 command == null || command.getModelSelection() == null ? null : command.getModelSelection().getModel(),
-                isBuildMode(command),
+                true,
                 contextSnapshotId,
                 length);
         log.debug("Chat main prompt content templateId={} content={}", templateId.value(), nullToEmpty(renderedPrompt));
     }
 
     /**
-     * build 模式强制选择 native-tools profile；其他模式继续按后端 profile/template id 解析。
+     * Chat 主链路固定选择 native-tools profile，保留 promptId 仅供片段和快照等其他链路使用。
      */
     private PromptTemplateId resolveTemplateId(ChatExecutionCommand command) {
-        if (isBuildMode(command)) {
-            return PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID;
-        }
-        return PromptTemplates.resolveChatMainTemplateId(command == null ? null : command.getPromptId());
-    }
-
-    /**
-     * build 是项目动作唯一启用模式；空 chatMode 兼容旧请求并按 build 处理。
-     */
-    private boolean isBuildMode(ChatExecutionCommand command) {
-        return ChatMode.DEFAULT_VALUE.equalsIgnoreCase(resolveChatMode(command));
+        return PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID;
     }
 
     /**
@@ -272,13 +259,6 @@ public class ChatMainPromptAdapter {
     private String resolveConversationId(ChatExecutionCommand command) {
         RequestContext requestContext = command == null ? null : command.getRequestContext();
         return requestContext == null ? null : requestContext.getConversationId();
-    }
-
-    /**
-     * Prompt 版本匹配使用统一默认 mode，避免和 ChatRun 落库维度产生分叉。
-     */
-    private String resolveChatMode(ChatExecutionCommand command) {
-        return ChatMode.resolveValue(command == null ? null : command.getChatMode());
     }
 
     /**

@@ -24,7 +24,6 @@ public class ChatRunRecord {
     private String provider;
     private String model;
     private String status;
-    private String mode;
     private OffsetDateTime createdAt;
     private OffsetDateTime startedAt;
     private OffsetDateTime contextPreparedAt;

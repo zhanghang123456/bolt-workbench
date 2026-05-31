@@ -14,14 +14,12 @@ import com.bolt.workbench.backend.contract.parser.BoltContractRequestMapper;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatDesignSchemeDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessageDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessagePartDto;
-import com.bolt.workbench.backend.modules.chat.api.dto.ChatModeDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRuntimeOptionsDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.normalizer.ChatRequestNormalizer;
 import com.bolt.workbench.backend.modules.chat.contract.parser.LegacyChatMessageModelParser;
 import com.bolt.workbench.backend.modules.chat.contract.parser.LegacyChatRequestCompatibilityMapper;
-import com.bolt.workbench.backend.modules.chat.domain.mode.ChatMode;
 import com.bolt.workbench.backend.modules.context.contract.dto.WorkspaceFileInputDto;
 import com.bolt.workbench.backend.modules.context.contract.parser.LegacyModelProviderMessageParser;
 import com.bolt.workbench.backend.modules.context.infrastructure.workspace.WorkspaceFileMapMapper;
@@ -66,7 +64,6 @@ class ChatApiMapperTest {
         request.setProvider(Map.of("name", "OpenAI"));
         request.setModel("gpt-5-mini");
         request.setDesignScheme(new ChatDesignSchemeDto("modern", Map.of("palette", "sunrise")));
-        request.setChatMode(new ChatModeDto("build", Map.of()));
 
         RequestContext requestContext = new RequestContext("trace-1", "request-1", null, null, null, Map.of(), Map.of("providers", "..."));
         ChatExecutionCommand command = mapper.toExecutionCommand(request, requestContext);
@@ -76,7 +73,6 @@ class ChatApiMapperTest {
         assertEquals(4, command.getMaxLlmSteps());
         assertFalse(Boolean.TRUE.equals(command.getContextOptimization()));
         assertEquals("Build a new feature\n", command.getMessages().getFirst().getContent());
-        assertEquals("build", command.getChatMode().getValue());
         assertInstanceOf(Map.class, command.getDesignScheme());
         assertEquals("sunrise", ((Map<?, ?>) command.getDesignScheme()).get("palette"));
         assertTrue(Boolean.TRUE.equals(command.getEnableContinuation()));
@@ -114,36 +110,6 @@ class ChatApiMapperTest {
         assertEquals(1, command.getWorkspaceFiles().allFiles().size());
         assertEquals("/home/project/src/App.tsx", command.getWorkspaceFiles().allFiles().iterator().next().getPath().getAbsolutePath());
         assertEquals("hello", command.getMessages().getFirst().getContent());
-        assertEquals(ChatMode.DEFAULT_VALUE, command.getChatMode().getValue());
-    }
-
-    /**
-     * 验证旧请求缺失或空白 chatMode 时沿用前端默认 build，而不是把 null 传入应用层。
-     */
-    @Test
-    void shouldFallbackToDefaultChatModeWhenRequestModeIsMissingOrBlank() {
-        ProviderApplicationService providerApplicationService = Mockito.mock(ProviderApplicationService.class);
-        ModelProvider defaultProvider = provider("OpenAI", ProviderRuntimeConfig.builder().build());
-        Mockito.when(providerApplicationService.defaultProvider()).thenReturn(defaultProvider);
-        Mockito.when(providerApplicationService.requireProvider("OpenAI")).thenReturn(defaultProvider);
-        Mockito.when(providerApplicationService.resolveProviderSettings(any())).thenReturn(Map.of());
-
-        ChatApiMapper mapper = mapper(providerApplicationService);
-        ChatRequestDto missingModeRequest = new ChatRequestDto();
-        missingModeRequest.setMessages(List.of(simpleUserMessage("legacy hello")));
-        ChatExecutionCommand missingModeCommand = mapper.toExecutionCommand(
-                missingModeRequest,
-                new RequestContext("trace-missing", "request-missing", null, null, null, Map.of(), Map.of()));
-
-        ChatRequestDto blankModeRequest = new ChatRequestDto();
-        blankModeRequest.setMessages(List.of(simpleUserMessage("blank hello")));
-        blankModeRequest.setChatMode(new ChatModeDto(" ", Map.of()));
-        ChatExecutionCommand blankModeCommand = mapper.toExecutionCommand(
-                blankModeRequest,
-                new RequestContext("trace-blank", "request-blank", null, null, null, Map.of(), Map.of()));
-
-        assertEquals(ChatMode.DEFAULT_VALUE, missingModeCommand.getChatMode().getValue());
-        assertEquals(ChatMode.DEFAULT_VALUE, blankModeCommand.getChatMode().getValue());
     }
 
     /**
