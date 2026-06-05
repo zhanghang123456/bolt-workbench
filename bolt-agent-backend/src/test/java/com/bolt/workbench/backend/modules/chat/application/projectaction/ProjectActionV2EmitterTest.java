@@ -1,10 +1,12 @@
 package com.bolt.workbench.backend.modules.chat.application.projectaction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEventType;
@@ -29,7 +31,7 @@ class ProjectActionV2EmitterTest {
         List<ChatStreamEvent> events = new ArrayList<>();
 
         events.addAll(session.onArgumentsDelta(argumentsDelta("call-1",
-                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"hel")));
+                "{\"filePath\":\"src/App.tsx\",\"content\":\"hel")));
         events.addAll(session.onArgumentsDelta(argumentsDelta("call-1", "lo\"}")));
         List<ChatStreamEvent> completedEvents = session.onToolCallCompleted(
                 completed("call-1", ProjectActionToolDescriptors.PROJECT_WRITE_FILE));
@@ -59,7 +61,7 @@ class ProjectActionV2EmitterTest {
         ProjectActionV2Emitter.Session session = emitter.openSession("trace-incomplete", "run-incomplete");
 
         List<ChatStreamEvent> events = session.onArgumentsDelta(argumentsDelta("call-incomplete",
-                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"hel"));
+                "{\"filePath\":\"src/App.tsx\",\"content\":\"hel"));
 
         assertEquals(List.of(
                 ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED,
@@ -78,9 +80,9 @@ class ProjectActionV2EmitterTest {
         List<ChatStreamEvent> events = new ArrayList<>();
 
         events.addAll(session.onArgumentsDelta(argumentsDelta("call-a",
-                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/A.ts\",\"operation\":\"write\",\"content\":\"A")));
+                "{\"filePath\":\"src/A.ts\",\"content\":\"A")));
         events.addAll(session.onArgumentsDelta(argumentsDelta("call-b",
-                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/B.ts\",\"operation\":\"write\",\"content\":\"B")));
+                "{\"filePath\":\"src/B.ts\",\"content\":\"B")));
         events.addAll(session.onArgumentsDelta(argumentsDelta("call-a", "1\"}")));
         events.addAll(session.onToolCallCompleted(completed("call-a", ProjectActionToolDescriptors.PROJECT_WRITE_FILE)));
         events.addAll(session.onArgumentsDelta(argumentsDelta("call-b", "2\"}")));
@@ -126,7 +128,7 @@ class ProjectActionV2EmitterTest {
         List<ChatStreamEvent> events = new ArrayList<>();
 
         events.addAll(session.onArgumentsDelta(argumentsDelta("call-late",
-                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"ok\"}")));
+                "{\"filePath\":\"src/App.tsx\",\"content\":\"ok\"}")));
         events.addAll(session.onArgumentsDelta(argumentsDelta("call-late", "polluted")));
         events.addAll(session.onToolCallCompleted(completed("call-late", ProjectActionToolDescriptors.PROJECT_WRITE_FILE)));
 
@@ -146,11 +148,14 @@ class ProjectActionV2EmitterTest {
     @Test
     void shouldRejectIllegalPathBeforeFileOpened() {
         ProjectActionV2Emitter.Session session = emitter.openSession("trace-invalid", "run-invalid");
+        List<ChatStreamEvent> events = session.onArgumentsDelta(argumentsDelta("call-bad",
+                "{\"filePath\":\"../secret.txt\",\"content\":\"x"));
 
-        BizException error = assertThrows(BizException.class, () -> session.onArgumentsDelta(argumentsDelta("call-bad",
-                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"../secret.txt\",\"operation\":\"write\",\"content\":\"x")));
-
-        assertTrue(error.getMessage().contains("filePath") || error.getMessage().contains("traversal"));
+        assertEquals(List.of(ChatStreamEventType.PROJECT_ACTION_ACTION_ERROR),
+                events.stream().map(ChatStreamEvent::getType).toList());
+        ToolCallFailureResult failure = session.takeLastFailure().orElseThrow();
+        assertEquals(ProjectActionValidator.CODE_PATH_TRAVERSAL, failure.getErrorCode());
+        assertTrue(failure.shouldAutoObservation());
     }
 
     /**
@@ -159,11 +164,37 @@ class ProjectActionV2EmitterTest {
     @Test
     void shouldRejectInvalidFileContentBeforeClose() {
         ProjectActionV2Emitter.Session session = emitter.openSession("trace-binary", "run-binary");
+        List<ChatStreamEvent> events = session.onArgumentsDelta(argumentsDelta("call-binary",
+                "{\"filePath\":\"src/App.tsx\",\"content\":\"bad\\u0000content\"}"));
 
-        BizException error = assertThrows(BizException.class, () -> session.onArgumentsDelta(argumentsDelta("call-binary",
-                "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"bad\\u0000content\"}")));
+        assertEquals(List.of(
+                ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_ACTION_ERROR),
+                events.stream().map(ChatStreamEvent::getType).toList());
+        ToolCallFailureResult failure = session.takeLastFailure().orElseThrow();
+        assertEquals(ProjectActionValidator.CODE_BINARY_NOT_ALLOWED, failure.getErrorCode());
+        assertTrue(failure.shouldAutoObservation());
+    }
 
-        assertTrue(error.getMessage().contains("binary") || error.getMessage().contains("content"));
+    /**
+     * completed 阶段缺 content 时也应转成结构化失败结果，供 ReAct 自动回灌 observation。
+     */
+    @Test
+    void shouldExposeStructuredFailureForMissingWriteFileContent() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-schema", "run-schema");
+
+        session.onArgumentsDelta(argumentsDelta("call-schema", "{\"filePath\":\"src/App.tsx\"}"));
+        List<ChatStreamEvent> events = session.onToolCallCompleted(
+                completed("call-schema", ProjectActionToolDescriptors.PROJECT_WRITE_FILE));
+
+        assertEquals(List.of(ChatStreamEventType.PROJECT_ACTION_ACTION_ERROR),
+                events.stream().map(ChatStreamEvent::getType).toList());
+        ToolCallFailureResult failure = session.takeLastFailure().orElseThrow();
+        assertEquals(ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID, failure.getErrorCode());
+        assertEquals("project_write_file", failure.getToolName());
+        assertTrue(failure.shouldAutoObservation());
+        assertFalse(session.takeLastFailure().isPresent());
     }
 
     /**
@@ -178,7 +209,7 @@ class ProjectActionV2EmitterTest {
                 .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
                 .toolCallId("call-cmd")
                 .toolName(ProjectActionToolDescriptors.PROJECT_RUN_COMMAND)
-                .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"command\":\"npm test\"}")
+                .argumentsDelta("{\"command\":\"npm test\"}")
                 .build()));
         events.addAll(session.onToolCallCompleted(completed("call-cmd", ProjectActionToolDescriptors.PROJECT_RUN_COMMAND)));
 

@@ -299,7 +299,6 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         putIfPresent(metadata, "filePaths", safeList(executionState.getNativeFilePaths()));
         putIfPresent(metadata, "contentHashes", safeList(executionState.getNativeContentHashes()));
         putIfPresent(metadata, "validationCodes", safeList(executionState.getNativeValidationCodes()));
-        putIfPresent(metadata, "schemaVersion", executionState.getNativeToolSchemaVersion());
         putIfPresent(metadata, "toolSchemaHash", executionState.getNativeToolSchemaHash());
         putIfPresent(metadata, "nativeFailureCode", executionState.getNativeFailureCode());
         return metadata;

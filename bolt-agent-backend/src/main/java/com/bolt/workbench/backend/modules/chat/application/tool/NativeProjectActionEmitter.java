@@ -50,10 +50,6 @@ public class NativeProjectActionEmitter {
 
         for (int i = 0; i < toolCalls.size(); i++) {
             NativeToolCallEvent toolCall = toolCalls.get(i);
-            if (toolCall != null && ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST.equals(toolCall.toolName())) {
-                // manifest 只参与后端完成门禁，不向 legacy ProjectAction 事件层下发 UI 动作。
-                continue;
-            }
             String actionId = actionId(toolCall, i + 1);
             QuotaProbe quotaProbe = quotaProbe(toolCall);
             if (quotaProbe.validWriteFile()) {
@@ -179,11 +175,6 @@ public class NativeProjectActionEmitter {
         try {
             JsonNode node = objectMapper.readTree(toolCall.argumentsJson());
             if (node == null || !node.isObject()) {
-                return QuotaProbe.notApplicable();
-            }
-            String schemaVersion = textOrNull(node, "schemaVersion");
-            String operation = textOrNull(node, "operation");
-            if (!ProjectActionToolDescriptors.SCHEMA_VERSION.equals(schemaVersion) || !"write".equals(operation)) {
                 return QuotaProbe.notApplicable();
             }
             String content = textOrNull(node, "content");

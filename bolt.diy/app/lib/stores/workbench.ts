@@ -1,6 +1,6 @@
 import { atom, map, type MapStore, type ReadableAtom, type WritableAtom } from 'nanostores';
 import type { EditorDocument, ScrollPosition } from '~/components/editor/codemirror/CodeMirrorEditor';
-import { ActionRunner } from '~/lib/runtime/action-runner';
+import { ActionRunner, type ActionState } from '~/lib/runtime/action-runner';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import { webcontainer } from '~/lib/webcontainer';
 import type { ITerminal } from '~/types/terminal';
@@ -18,6 +18,7 @@ import { description } from '~/lib/persistence';
 import Cookies from 'js-cookie';
 import { createSampler } from '~/utils/sampler';
 import type { ActionAlert, DeployAlert, SupabaseAlert } from '~/types/actions';
+import { truncateCommandOutput, type ReactObservationExecutionEvent } from '~/lib/runtime/react-observation-coordinator';
 
 const { saveAs } = fileSaver;
 
@@ -35,6 +36,8 @@ export type ArtifactUpdateState = Pick<ArtifactState, 'title' | 'closed'>;
 type Artifacts = MapStore<Record<string, ArtifactState>>;
 
 export type WorkbenchViewType = 'code' | 'diff' | 'preview';
+
+export type WorkbenchExecutionListener = (event: ReactObservationExecutionEvent) => void;
 
 export class WorkbenchStore {
   #previewsStore = new PreviewsStore(webcontainer);
@@ -59,6 +62,7 @@ export class WorkbenchStore {
   artifactIdList: string[] = [];
   #globalExecutionQueue = Promise.resolve();
   #actionStreamSamplers = new Map<string, (data: ActionCallbackData, isStreaming?: boolean) => void>();
+  #executionListeners = new Set<WorkbenchExecutionListener>();
   constructor() {
     if (import.meta.hot) {
       import.meta.hot.data.artifacts = this.artifacts;
@@ -460,7 +464,24 @@ export class WorkbenchStore {
   }
 
   abortAllActions() {
-    // TODO: what do we wanna do and how do we wanna recover from this?
+    for (const artifact of Object.values(this.artifacts.get())) {
+      for (const action of Object.values(artifact.runner.actions.get())) {
+        if (action.status === 'pending' || action.status === 'running') {
+          action.abort();
+        }
+      }
+    }
+  }
+
+  /**
+   * 供 observation 协调器订阅执行结果，不把细节状态长期堆进 React 组件。
+   */
+  subscribeExecution(listener: WorkbenchExecutionListener): () => void {
+    this.#executionListeners.add(listener);
+
+    return () => {
+      this.#executionListeners.delete(listener);
+    };
   }
 
   setReloadedMessages(messages: string[]) {
@@ -625,10 +646,12 @@ export class WorkbenchStore {
 
       if (!isStreaming) {
         await artifact.runner.runAction(data);
+        this.#emitExecutionEvent(artifact, data, artifact.runner.actions.get()[data.actionId], artifact.runner.getExecutionResult(data.actionId));
         this.resetAllFileModifications();
       }
     } else {
       await artifact.runner.runAction(data);
+      this.#emitExecutionEvent(artifact, data, artifact.runner.actions.get()[data.actionId], artifact.runner.getExecutionResult(data.actionId));
     }
   }
 
@@ -648,6 +671,58 @@ export class WorkbenchStore {
   #getArtifact(id: string) {
     const artifacts = this.artifacts.get();
     return artifacts[id];
+  }
+
+  /**
+   * 统一把 file/shell/start 执行收口为轻量 observation 事件，供后续批次上报复用。
+   */
+  #emitExecutionEvent(
+    artifact: ArtifactState,
+    data: ActionCallbackData,
+    actionState: ActionState | undefined,
+    executionResult?: { output: string; exitCode: number },
+  ) {
+    if (!actionState) {
+      return;
+    }
+
+    const status = actionState.status;
+    if (status === 'pending' || status === 'running') {
+      return;
+    }
+
+    const baseEvent: ReactObservationExecutionEvent = {
+      runId: artifact.messageId,
+      artifactId: artifact.id,
+      actionId: data.actionId,
+      actionType: actionState.type === 'shell' || actionState.type === 'start' ? actionState.type : 'file',
+      status,
+      error: 'error' in actionState ? actionState.error : undefined,
+    };
+
+    if (actionState.type === 'file') {
+      const content = typeof actionState.content === 'string' ? actionState.content : '';
+      const sha256 = data.action && 'sha256' in data.action ? (data.action as { sha256?: string }).sha256 : undefined;
+      const event: ReactObservationExecutionEvent = {
+        ...baseEvent,
+        filePath: actionState.filePath,
+        byteLength: new TextEncoder().encode(content).length,
+        sha256,
+      };
+      this.#executionListeners.forEach((listener) => listener(event));
+      return;
+    }
+
+    const preview = truncateCommandOutput(executionResult?.output);
+    const event: ReactObservationExecutionEvent = {
+      ...baseEvent,
+      command: actionState.content,
+      commandPreview: {
+        ...preview,
+        exitCode: executionResult?.exitCode,
+      },
+    };
+    this.#executionListeners.forEach((listener) => listener(event));
   }
 
   async downloadZip() {

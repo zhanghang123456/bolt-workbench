@@ -6,6 +6,7 @@ import { createScopedLogger } from '~/utils/logger';
 import { unreachable } from '~/utils/unreachable';
 import type { ActionCallbackData } from './message-parser';
 import type { BoltShell } from '~/utils/shell';
+import type { ExecutionResult } from '~/utils/shell';
 import { actionRunnerDenyListEnabled } from '~/lib/stores/settings';
 import { validateShellCommand as validateShellDenyCommand } from './shell-deny-list';
 
@@ -78,6 +79,7 @@ export class ActionRunner {
   #shellTerminal: () => BoltShell;
   runnerId = atom<string>(`${Date.now()}`);
   actions: ActionsMap = map({});
+  #executionResults = new Map<string, ExecutionResult>();
   onAlert?: (alert: ActionAlert) => void;
   onSupabaseAlert?: (alert: SupabaseAlert) => void;
   onDeployAlert?: (alert: DeployAlert) => void;
@@ -161,6 +163,13 @@ export class ActionRunner {
     }
 
     this.#updateAction(actionId, { diffBaseline });
+  }
+
+  /**
+   * 暴露最近一次执行结果快照，供 observation 汇总器读取命令退出码与裁剪输出。
+   */
+  getExecutionResult(actionId: string): ExecutionResult {
+    return this.#executionResults.get(actionId);
   }
 
   failIncompleteActions(error = 'Chat run failed before this action completed') {
@@ -326,6 +335,7 @@ export class ActionRunner {
       action.abort();
     });
     logger.debug(`${action.type} Shell Response: [exit code:${resp?.exitCode}]`);
+    this.#executionResults.set(actionId, resp);
 
     if (resp?.exitCode != 0) {
       const enhancedError = this.#createEnhancedShellError(action.content, resp?.exitCode, resp?.output);

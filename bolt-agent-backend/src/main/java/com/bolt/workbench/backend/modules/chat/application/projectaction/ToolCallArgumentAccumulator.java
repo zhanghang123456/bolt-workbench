@@ -105,6 +105,10 @@ public class ToolCallArgumentAccumulator {
             return toolCallId == null || toolCallId.isBlank() ? key.replace(':', '-') : toolCallId;
         }
 
+        public String getToolCallId() {
+            return toolCallId;
+        }
+
         public String getToolName() {
             return toolName;
         }

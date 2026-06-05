@@ -31,7 +31,7 @@ public class ChatMainPromptAdapter {
     private final LowRiskPromptAdapter lowRiskPromptAdapter;
 
     /**
-     * 渲染 Chat 主系统 Prompt；统一使用单一路径模板，文本项目动作 repair fragment 不再参与。
+     * 渲染 Chat 主系统 Prompt；统一使用单一路径模板，避免重新引入历史分叉提示链路。
      */
     public String renderSystemPrompt(
             ChatExecutionCommand command,
@@ -191,13 +191,12 @@ public class ChatMainPromptAdapter {
                         "templateKey", templateId.value(),
                         "promptId", command == null ? "" : nullToEmpty(command.getPromptId()),
                         "nativeToolMode", nativeToolMode,
-                        "toolSchemaHash", nativeToolMode ? toolSchemaHash() : "",
-                        "toolDescriptorVersion", nativeToolMode ? ProjectActionToolDescriptors.SCHEMA_VERSION : ""))
+                        "toolSchemaHash", nativeToolMode ? toolSchemaHash() : ""))
                 .build();
     }
 
     /**
-     * 输出 Chat 主 prompt 最终形态；INFO 记录路由元数据，DEBUG 才打印完整内容便于本地排查。
+     * Chat 主 prompt 适配层只保留摘要日志，完整最终 prompt 统一在模型调用前打印。
      */
     private void logRenderedChatMainPrompt(
             PromptTemplateId templateId,
@@ -212,7 +211,6 @@ public class ChatMainPromptAdapter {
                 true,
                 contextSnapshotId,
                 length);
-        log.debug("Chat main prompt content templateId={} content={}", templateId.value(), nullToEmpty(renderedPrompt));
     }
 
     /**
@@ -223,10 +221,10 @@ public class ChatMainPromptAdapter {
     }
 
     /**
-     * 生成 BASIC_SET 聚合 hash，写入 prompt snapshot metadata 便于定位一次渲染使用的工具契约。
+     * 生成 ACTIVE_SET 聚合 hash，写入 prompt snapshot metadata 便于定位一次渲染使用的工具契约。
      */
     private String toolSchemaHash() {
-        String hashesJson = ProjectActionToolDescriptors.BASIC_SET.stream()
+        String hashesJson = ProjectActionToolDescriptors.ACTIVE_SET.stream()
                 .map(ProjectActionToolDescriptor::getSchemaHash)
                 .sorted()
                 .map(hash -> "\"" + hash + "\"")

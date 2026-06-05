@@ -25,9 +25,6 @@ public class ProjectAction {
     /** file action 的相对路径；shell/start 为 null。 */
     private final String filePath;
 
-    /** file action 的写入语义；v1 仅允许 "write"，其他类型为 null。 */
-    private final String operation;
-
     /** file action 的文本正文；shell/start 不使用此字段。 */
     private final String content;
 

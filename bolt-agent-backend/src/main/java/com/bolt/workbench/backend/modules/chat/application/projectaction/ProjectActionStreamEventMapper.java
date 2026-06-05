@@ -39,7 +39,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 构造 `file.open` 事件，operation 在 v1 仅允许 `write`，由调用方负责传入合法值。
+     * 构造 `file.open` 事件，最小字段只保留 filePath，写入语义由 tool name 固化。
      */
     public ProjectActionEventDto fileOpen(
             String traceId,
@@ -47,11 +47,9 @@ public class ProjectActionStreamEventMapper {
             String artifactId,
             String actionId,
             int sequence,
-            String filePath,
-            String operation) {
+            String filePath) {
         Map<String, Object> payload = new LinkedHashMap<>();
         payload.put("filePath", filePath);
-        payload.put("operation", operation);
         return event(traceId, runId, artifactId, actionId, sequence, "file.open", payload);
     }
 

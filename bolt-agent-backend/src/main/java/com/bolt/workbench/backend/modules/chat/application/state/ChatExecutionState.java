@@ -48,17 +48,14 @@ public class ChatExecutionState {
     private int nativeCommandActionCount;
     private int nativeRepairAttemptCount;
     private String nativeToolSchemaHash;
-    private String nativeToolSchemaVersion;
     private String nativeFailureCode;
-    private boolean nativeManifestDeclared;
+    private String reactStopReason;
     @Builder.Default
     private List<String> nativeFilePaths = new ArrayList<>();
     @Builder.Default
     private List<String> nativeContentHashes = new ArrayList<>();
     @Builder.Default
     private List<String> nativeValidationCodes = new ArrayList<>();
-    @Builder.Default
-    private List<String> nativeRequiredFilePaths = new ArrayList<>();
     @Builder.Default
     private List<String> nativeWrittenFilePaths = new ArrayList<>();
 
@@ -117,9 +114,8 @@ public class ChatExecutionState {
     /**
      * 记录 native tool schema 摘要，供 message/provider metadata 定位本次下发契约。
      */
-    public void recordNativeToolSchema(String schemaHash, String schemaVersion) {
+    public void recordNativeToolSchema(String schemaHash) {
         this.nativeToolSchemaHash = schemaHash;
-        this.nativeToolSchemaVersion = schemaVersion;
     }
 
     /**
@@ -140,23 +136,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * 记录模型声明的 required files，后续完成门禁只允许这些文件全部写完后 completed。
-     */
-    public void recordNativeManifest(List<String> requiredFiles) {
-        this.nativeManifestDeclared = true;
-        this.nativeRequiredFilePaths.clear();
-        if (requiredFiles == null) {
-            return;
-        }
-        for (String requiredFile : requiredFiles) {
-            if (requiredFile != null && !requiredFile.isBlank() && !this.nativeRequiredFilePaths.contains(requiredFile)) {
-                this.nativeRequiredFilePaths.add(requiredFile);
-            }
-        }
-    }
-
-    /**
-     * 记录已完成写入的文件路径，供 manifest 门禁与 repair prompt 计算缺失文件。
+     * 记录已完成写入的文件路径，供后续摘要、调试与执行结果统计复用。
      */
     public void recordNativeWrittenFile(String filePath) {
         if (filePath != null && !filePath.isBlank() && !this.nativeWrittenFilePaths.contains(filePath)) {

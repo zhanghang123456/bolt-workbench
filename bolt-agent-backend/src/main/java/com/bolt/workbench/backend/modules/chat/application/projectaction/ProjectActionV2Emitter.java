@@ -2,6 +2,8 @@ package com.bolt.workbench.backend.modules.chat.application.projectaction;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureCategory;
+import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
 import com.bolt.workbench.backend.modules.chat.domain.projectaction.ProjectActionValidationResult;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
@@ -14,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -46,6 +49,7 @@ public class ProjectActionV2Emitter {
         private int nextSequence = 1;
         private boolean artifactOpened;
         private String activeFileKey;
+        private ToolCallFailureResult lastFailure;
 
         private Session(String traceId, String runId) {
             this.traceId = traceId;
@@ -87,10 +91,6 @@ public class ProjectActionV2Emitter {
             if (state.isFailed() || state.isClosed()) {
                 return List.of();
             }
-            if (ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST.equals(state.getToolName())) {
-                state.markClosed();
-                return List.of();
-            }
             if (ProjectActionToolDescriptors.PROJECT_WRITE_FILE.equals(state.getToolName())) {
                 if (!canEmitFile(state)) {
                     validateCompleteWriteFile(state);
@@ -103,39 +103,60 @@ public class ProjectActionV2Emitter {
             if (ProjectActionToolDescriptors.PROJECT_RUN_COMMAND.equals(state.getToolName())) {
                 return completeRunCommand(state);
             }
-            state.markFailed();
-            throw invalidArguments("Unsupported native project action tool");
+            return failState(
+                    state,
+                    ToolCallFailureCategory.INPUT_SCHEMA_ERROR,
+                    ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                    "Unsupported native project action tool");
+        }
+
+        /**
+         * 读取最近一次前置失败结果；消费后即清空，避免同一错误跨多个 tool call 泄漏。
+         */
+        public Optional<ToolCallFailureResult> takeLastFailure() {
+            ToolCallFailureResult failure = lastFailure;
+            lastFailure = null;
+            return Optional.ofNullable(failure);
         }
 
         private void tryOpenFile(ToolCallArgumentAccumulator.State state, List<ChatStreamEvent> events) {
             if (state.isFileOpened()) {
                 return;
             }
-            String schemaVersion = parser.readStringField(state.getArgumentsJson(), "schemaVersion");
-            String operation = parser.readStringField(state.getArgumentsJson(), "operation");
             String path = parser.readStringField(state.getArgumentsJson(), "filePath");
-            if (schemaVersion == null || operation == null || path == null) {
+            if (path == null) {
                 return;
             }
-            validateWriteMetadata(schemaVersion, operation, path, state);
+            validateWriteMetadata(path, state);
+            if (state.isFailed()) {
+                events.addAll(failureDisplayEvents(state));
+                return;
+            }
             ensureArtifactOpened(events);
             events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_OPENED, Map.of(
                     "path", path,
-                    "operation", operation,
                     "actionId", state.getActionId())));
             state.markFileOpened();
             activeFileKey = state.getKey();
         }
 
         private List<ChatStreamEvent> completeWriteFile(ToolCallArgumentAccumulator.State state) {
+            if (state != null && state.isFailed()) {
+                return List.of();
+            }
             CompletedWriteFile writeFile = validateCompleteWriteFile(state);
+            if (writeFile == null || state.isFailed()) {
+                return failureDisplayEvents(state);
+            }
             List<ChatStreamEvent> events = new ArrayList<>();
             tryOpenFile(state, events);
+            if (state.isFailed()) {
+                return events;
+            }
             emitContentDelta(state, writeFile.content(), events);
             events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED, Map.of(
                     "actionId", state.getActionId(),
                     "path", writeFile.path(),
-                    "operation", writeFile.operation(),
                     "byteLength", writeFile.content().getBytes(StandardCharsets.UTF_8).length,
                     "sha256", sha256(writeFile.content()))));
             state.markClosed();
@@ -183,16 +204,12 @@ public class ProjectActionV2Emitter {
         }
 
         private boolean hasCompleteWriteMetadata(ToolCallArgumentAccumulator.State state) {
-            return parser.readStringField(state.getArgumentsJson(), "schemaVersion") != null
-                    && parser.readStringField(state.getArgumentsJson(), "operation") != null
-                    && parser.readStringField(state.getArgumentsJson(), "filePath") != null;
+            return parser.readStringField(state.getArgumentsJson(), "filePath") != null;
         }
 
         private boolean hasCompleteWriteFileJson(ToolCallArgumentAccumulator.State state) {
             JsonNode fullArguments = parser.tryParseObject(state == null ? null : state.getArgumentsJson());
-            return textOrNull(fullArguments, "schemaVersion") != null
-                    && textOrNull(fullArguments, "operation") != null
-                    && textOrNull(fullArguments, "filePath") != null
+            return textOrNull(fullArguments, "filePath") != null
                     && textOrNull(fullArguments, "content") != null;
         }
 
@@ -200,50 +217,48 @@ public class ProjectActionV2Emitter {
          * 元数据一旦完整出现就先校验，即使该文件仍在等待 active 文件关闭也不延迟安全拒绝。
          */
         private void validateWriteMetadataIfAvailable(ToolCallArgumentAccumulator.State state) {
-            String schemaVersion = parser.readStringField(state.getArgumentsJson(), "schemaVersion");
-            String operation = parser.readStringField(state.getArgumentsJson(), "operation");
             String path = parser.readStringField(state.getArgumentsJson(), "filePath");
-            if (schemaVersion == null || operation == null || path == null) {
+            if (path == null) {
                 return;
             }
-            validateWriteMetadata(schemaVersion, operation, path, state);
+            validateWriteMetadata(path, state);
         }
 
         private CompletedWriteFile validateCompleteWriteFile(ToolCallArgumentAccumulator.State state) {
             JsonNode fullArguments = parser.tryParseObject(state.getArgumentsJson());
             if (fullArguments == null) {
-                state.markFailed();
-                throw invalidArguments("project_write_file arguments must be a complete JSON object");
+                failState(
+                        state,
+                        ToolCallFailureCategory.INPUT_SCHEMA_ERROR,
+                        ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                        "project_write_file arguments must be a complete JSON object");
+                return null;
             }
-            String schemaVersion = textOrNull(fullArguments, "schemaVersion");
-            String operation = textOrNull(fullArguments, "operation");
             String path = textOrNull(fullArguments, "filePath");
             String content = textOrNull(fullArguments, "content");
-            validateWriteMetadata(schemaVersion, operation, path, state);
+            validateWriteMetadata(path, state);
             if (content == null) {
-                state.markFailed();
-                throw invalidArguments("project_write_file content is required");
+                failState(
+                        state,
+                        ToolCallFailureCategory.INPUT_SCHEMA_ERROR,
+                        ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                        "project_write_file content is required");
+                return null;
             }
             ProjectActionValidationResult contentResult = validator.validateFileContent(content);
             if (contentResult.isRejected()) {
-                state.markFailed();
-                throw invalidArguments(contentResult.getMessage());
+                failValidation(state, contentResult);
+                return null;
             }
-            return new CompletedWriteFile(path, operation, content);
+            return new CompletedWriteFile(path, content);
         }
 
         private List<ChatStreamEvent> completeRunCommand(ToolCallArgumentAccumulator.State state) {
             JsonNode fullArguments = parser.tryParseObject(state.getArgumentsJson());
-            String schemaVersion = textOrNull(fullArguments, "schemaVersion");
             String command = textOrNull(fullArguments, "command");
-            if (!ProjectActionToolDescriptors.SCHEMA_VERSION.equals(schemaVersion)) {
-                state.markFailed();
-                throw invalidArguments("schemaVersion must be " + ProjectActionToolDescriptors.SCHEMA_VERSION);
-            }
             ProjectActionValidationResult commandResult = validator.validateCommand(command);
             if (commandResult.isRejected()) {
-                state.markFailed();
-                throw invalidArguments(commandResult.getMessage());
+                return failValidation(state, commandResult);
             }
             List<ChatStreamEvent> events = new ArrayList<>();
             ensureArtifactOpened(events);
@@ -270,8 +285,8 @@ public class ProjectActionV2Emitter {
             }
             ProjectActionValidationResult contentResult = validator.validateFileContent(content);
             if (contentResult.isRejected()) {
-                state.markFailed();
-                throw invalidArguments(contentResult.getMessage());
+                events.addAll(failValidation(state, contentResult));
+                return;
             }
             String delta = content.substring(state.getEmittedContentChars());
             events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_DELTA, Map.of(
@@ -280,20 +295,95 @@ public class ProjectActionV2Emitter {
             state.setEmittedContentChars(content.length());
         }
 
-        private void validateWriteMetadata(String schemaVersion, String operation, String path, ToolCallArgumentAccumulator.State state) {
-            if (!ProjectActionToolDescriptors.SCHEMA_VERSION.equals(schemaVersion)) {
-                state.markFailed();
-                throw invalidArguments("schemaVersion must be " + ProjectActionToolDescriptors.SCHEMA_VERSION);
-            }
-            if (!"write".equals(operation)) {
-                state.markFailed();
-                throw invalidArguments("project_write_file operation must be write");
-            }
+        private void validateWriteMetadata(String path, ToolCallArgumentAccumulator.State state) {
             ProjectActionValidationResult pathResult = validator.validateFilePath(path);
             if (pathResult.isRejected()) {
-                state.markFailed();
-                throw invalidArguments(pathResult.getMessage());
+                failValidation(state, pathResult);
             }
+        }
+
+        /**
+         * 将 validator rejection 同时映射为展示事件与自动 observation 候选结果。
+         */
+        private List<ChatStreamEvent> failValidation(
+                ToolCallArgumentAccumulator.State state,
+                ProjectActionValidationResult validationResult) {
+            if (validationResult == null) {
+                return failState(
+                        state,
+                        ToolCallFailureCategory.INPUT_SCHEMA_ERROR,
+                        ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                        "Invalid project action arguments");
+            }
+            return failState(
+                    state,
+                    semanticCategory(validationResult.getCode()),
+                    validationResult.getCode(),
+                    validationResult.getMessage());
+        }
+
+        /**
+         * 统一记录最近一次失败，供 ReAct 层自动回灌 observation，同时保留 action.error 展示事件。
+         */
+        private List<ChatStreamEvent> failState(
+                ToolCallArgumentAccumulator.State state,
+                ToolCallFailureCategory category,
+                String errorCode,
+                String message) {
+            if (state != null) {
+                state.markFailed();
+            }
+            lastFailure = ToolCallFailureResult.builder()
+                    .success(false)
+                    .category(category)
+                    .errorCode(errorCode)
+                    .message(message == null ? "Invalid project action arguments" : message)
+                    .retryable(true)
+                    .toolName(state == null ? null : state.getToolName())
+                    .toolCallId(state == null ? null : state.getToolCallId())
+                    .actionId(state == null ? null : state.getActionId())
+                    .safeArgumentsSummary(argumentsSummary(state))
+                    .build();
+            return failureDisplayEvents(state);
+        }
+
+        private List<ChatStreamEvent> failureDisplayEvents(ToolCallArgumentAccumulator.State state) {
+            if (lastFailure == null) {
+                return List.of();
+            }
+            Map<String, Object> data = new LinkedHashMap<>();
+            putIfPresent(data, "actionId", state == null ? null : state.getActionId());
+            putIfPresent(data, "code", lastFailure.getErrorCode());
+            putIfPresent(data, "message", lastFailure.getMessage());
+            return List.of(event(ChatStreamEventType.PROJECT_ACTION_ACTION_ERROR, data));
+        }
+
+        /**
+         * 只保留稳定安全字段，避免把完整 arguments 原文写回 observation 或运行态。
+         */
+        private Map<String, Object> argumentsSummary(ToolCallArgumentAccumulator.State state) {
+            Map<String, Object> summary = new LinkedHashMap<>();
+            if (state == null) {
+                return summary;
+            }
+            putIfPresent(summary, "toolCallId", state.getToolCallId());
+            putIfPresent(summary, "actionId", state.getActionId());
+            putIfPresent(summary, "toolName", state.getToolName());
+            String filePath = parser.readStringField(state.getArgumentsJson(), "filePath");
+            String command = parser.readStringField(state.getArgumentsJson(), "command");
+            putIfPresent(summary, "filePath", filePath);
+            putIfPresent(summary, "command", command);
+            return summary;
+        }
+
+        /**
+         * 缺字段/类型/JSON 结构归 schema；路径/大小/命令策略等 validator 拒绝归 semantic。
+         */
+        private ToolCallFailureCategory semanticCategory(String errorCode) {
+            if (ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID.equals(errorCode)) {
+                return ToolCallFailureCategory.INPUT_SCHEMA_ERROR;
+            }
+            return ToolCallFailureCategory.INPUT_SEMANTIC_ERROR;
         }
 
         private void ensureArtifactOpened(List<ChatStreamEvent> events) {
@@ -327,6 +417,12 @@ public class ProjectActionV2Emitter {
         return value != null && value.isTextual() ? value.asText() : null;
     }
 
+    private void putIfPresent(Map<String, Object> data, String key, Object value) {
+        if (value != null) {
+            data.put(key, value);
+        }
+    }
+
     private BizException invalidArguments(String message) {
         return new BizException(ErrorCodes.INVALID_REQUEST, message == null ? "Invalid project action arguments" : message);
     }
@@ -345,6 +441,6 @@ public class ProjectActionV2Emitter {
         }
     }
 
-    private record CompletedWriteFile(String path, String operation, String content) {
+    private record CompletedWriteFile(String path, String content) {
     }
 }

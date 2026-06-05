@@ -4,6 +4,7 @@
  */
 import type { JSONValue, Message } from 'ai';
 import React, { type RefCallback, useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { ClientOnly } from 'remix-utils/client-only';
 import { Menu } from '~/components/sidebar/Menu.client';
 import { Workbench } from '~/components/workbench/Workbench.client';
@@ -74,6 +75,7 @@ interface BaseChatProps {
   clearLlmErrorAlert?: () => void;
   data?: JSONValue[] | undefined;
   append?: (message: Message) => void;
+  agentStepPanel?: ReactNode;
   designScheme?: DesignScheme;
   setDesignScheme?: (scheme: DesignScheme) => void;
   selectedElement?: ElementInfo | null;
@@ -120,6 +122,7 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
       clearLlmErrorAlert,
       data,
       append,
+      agentStepPanel,
       designScheme,
       setDesignScheme,
       selectedElement,
@@ -370,15 +373,17 @@ export const BaseChat = React.forwardRef<HTMLDivElement, BaseChatProps>(
                 <ClientOnly>
                   {() => {
                     return chatStarted ? (
-                      <Messages
-                        className="flex flex-col w-full flex-1 max-w-chat pb-4 mx-auto z-1"
-                        messages={messages}
-                        isStreaming={isStreaming}
-                        append={append}
-                        provider={provider}
-                        model={model}
-                        addToolResult={addToolResult}
-                      />
+                      <div className="flex flex-col w-full flex-1 max-w-chat pb-4 mx-auto z-1">
+                        {agentStepPanel}
+                        <Messages
+                          messages={messages}
+                          isStreaming={isStreaming}
+                          append={append}
+                          provider={provider}
+                          model={model}
+                          addToolResult={addToolResult}
+                        />
+                      </div>
                     ) : null;
                   }}
                 </ClientOnly>

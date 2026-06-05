@@ -53,7 +53,7 @@ public class ProjectActionNativeModeResolver {
         if (nativeProjectActionDisabled) {
             return ChatNativeToolSelection.disabled("provider_model_native_disabled", capabilitySummary);
         }
-        List<ProjectActionToolDescriptor> descriptors = ProjectActionToolDescriptors.BASIC_SET;
+        List<ProjectActionToolDescriptor> descriptors = ProjectActionToolDescriptors.ACTIVE_SET;
         ProjectActionValidationResult validation = projectActionValidator == null
                 ? ProjectActionValidationResult.accepted()
                 : projectActionValidator.validateMinimalToolDescriptorSet(descriptors);

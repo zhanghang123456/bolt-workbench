@@ -31,7 +31,7 @@ public class ProjectActionIncrementalJsonParser {
     }
 
     /**
-     * 读取已完整出现的字符串字段；JSON 尚未闭合时也能提取 schemaVersion/filePath/operation 等元数据。
+     * 读取已完整出现的字符串字段；JSON 尚未闭合时也能提取 filePath 等元数据。
      */
     public String readStringField(String argumentsJson, String fieldName) {
         if (argumentsJson == null || fieldName == null || fieldName.isBlank()) {

@@ -90,6 +90,65 @@ public class ChatStreamV2Mapper {
         return event(ChatStreamEventType.RUN_FAILED, data);
     }
 
+    /**
+     * step 创建后立即输出 started 事件，让前端只围绕四态渲染当前 step。
+     */
+    public ChatStreamEvent agentStepCreated(String runId, int stepIndex) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        putIfPresent(data, "runId", runId);
+        data.put("stepIndex", stepIndex);
+        data.put("stepStatus", "CREATED");
+        return event(ChatStreamEventType.AGENT_STEP_STARTED, data);
+    }
+
+    /**
+     * tool batch 下发后只进入 WAITING_FOR_OBSERVATION，不暴露额外中间态名称。
+     */
+    public ChatStreamEvent agentStepWaitingForObservation(String runId, int stepIndex, int toolCallCount) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        putIfPresent(data, "runId", runId);
+        data.put("stepIndex", stepIndex);
+        data.put("stepStatus", "WAITING_FOR_OBSERVATION");
+        data.put("toolCallCount", toolCallCount);
+        return event(ChatStreamEventType.AGENT_STEP_WAITING_OBSERVATION, data);
+    }
+
+    /**
+     * observation 回传到达后显式发出 observed 事件，但 stepStatus 仍只允许四态中的 COMPLETED。
+     */
+    public ChatStreamEvent agentStepObserved(String runId, int stepIndex) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        putIfPresent(data, "runId", runId);
+        data.put("stepIndex", stepIndex);
+        data.put("stepStatus", "COMPLETED");
+        return event(ChatStreamEventType.AGENT_STEP_OBSERVED, data);
+    }
+
+    /**
+     * step 收口事件固定回传四态结果，并在需要时携带 stop reason。
+     */
+    public ChatStreamEvent agentStepCompleted(String runId, int stepIndex, String stopReason) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        putIfPresent(data, "runId", runId);
+        data.put("stepIndex", stepIndex);
+        data.put("stepStatus", "COMPLETED");
+        putIfPresent(data, "stopReason", stopReason);
+        return event(ChatStreamEventType.AGENT_STEP_COMPLETED, data);
+    }
+
+    /**
+     * step 失败仍通过同一个 completed 事件类型收口，但 `stepStatus` 固定写 FAILED。
+     */
+    public ChatStreamEvent agentStepFailed(String runId, int stepIndex, String stopReason, String failureCode) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        putIfPresent(data, "runId", runId);
+        data.put("stepIndex", stepIndex);
+        data.put("stepStatus", "FAILED");
+        putIfPresent(data, "stopReason", stopReason);
+        putIfPresent(data, "failureCode", failureCode);
+        return event(ChatStreamEventType.AGENT_STEP_COMPLETED, data);
+    }
+
     public ChatStreamEvent event(ChatStreamEventType type, Map<String, Object> data) {
         return ChatStreamEvent.of(type, data == null ? Map.of() : data);
     }

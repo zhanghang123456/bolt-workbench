@@ -42,7 +42,7 @@ public class FakeChatStreamFactory {
         List<StreamEventDto> events = List.of(
                 chatProgressCoordinator.createProgressEvent(traceId, RESPONSE_PHASE, "in-progress", 5, RESPONSE_IN_PROGRESS),
                 projectActionStreamEventMapper.artifactOpen(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, 1, "Fake Replay"),
-                projectActionStreamEventMapper.fileOpen(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 2, FAKE_FILE_PATH, "write"),
+                projectActionStreamEventMapper.fileOpen(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 2, FAKE_FILE_PATH),
                 projectActionStreamEventMapper.fileDelta(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 3, FAKE_FILE_CONTENT),
                 projectActionStreamEventMapper.fileClose(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 4, byteLength, null),
                 projectActionStreamEventMapper.artifactClose(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, 5),

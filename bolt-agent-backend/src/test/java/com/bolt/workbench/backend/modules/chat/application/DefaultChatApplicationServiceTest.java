@@ -26,12 +26,14 @@ import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersi
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.DefaultChatProgressCoordinator;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.NativeBuildCompletionGate;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.NativeBuildManifestTracker;
 import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionIncrementalJsonParser;
 import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionStreamEventMapper;
 import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionV2Emitter;
 import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionValidator;
+import com.bolt.workbench.backend.modules.chat.application.react.dispatch.AgentObservationMessageAssembler;
+import com.bolt.workbench.backend.modules.chat.application.react.orchestration.DefaultChatReactOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSessionRegistry;
+import com.bolt.workbench.backend.modules.chat.infrastructure.state.InMemoryAgentRunSessionRegistry;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolGate;
@@ -80,6 +82,7 @@ import com.bolt.workbench.backend.modules.model.domain.provider.ProviderEndpoint
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderProfileId;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderResolutionTrace;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -144,7 +147,6 @@ class DefaultChatApplicationServiceTest {
         assertEquals("fake-action", fileOpen.getActionId());
         assertEquals(2, fileOpen.getSequence());
         assertEquals("src/App.tsx", fileOpen.getPayload().get("filePath"));
-        assertEquals("write", fileOpen.getPayload().get("operation"));
         ProjectActionEventDto fileDelta = assertInstanceOf(ProjectActionEventDto.class, events.get(3));
         assertEquals("file.delta", fileDelta.getEvent());
         assertEquals(3, fileDelta.getSequence());
@@ -401,7 +403,7 @@ class DefaultChatApplicationServiceTest {
                                 .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
                                 .toolCallId("call-v2-file")
                                 .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
-                                .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"hel")
+                                .argumentsDelta("{\"filePath\":\"src/App.tsx\",\"content\":\"hel")
                                 .build(),
                         LlmStreamEvent.builder()
                                 .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
@@ -471,10 +473,10 @@ class DefaultChatApplicationServiceTest {
     }
 
     /**
-     * repair 关闭时，manifest 声明缺文件应直接收口为 run.failed，不能再自动续写补齐。
+     * 前置参数校验失败应转成自动 observation 并直接续步，不能让同一 run 进入 WAITING_FOR_OBSERVATION。
      */
     @Test
-    void shouldFailTypedV2NativeBuildWhenManifestFilesRemainMissingAndRepairDisabled() {
+    void shouldAutoObserveToolValidationFailureWithoutWaitingObservation() {
         FakeChatStreamFactory factory = new FakeChatStreamFactory(
                 new ChatStreamEventMapper(),
                 new DefaultChatProgressCoordinator(),
@@ -485,61 +487,43 @@ class DefaultChatApplicationServiceTest {
         ChatRunStateGateway chatRunStateGateway = Mockito.mock(ChatRunStateGateway.class);
         Mockito.when(chatRunStateGateway.tryAcquireLock(any())).thenReturn(true);
         Mockito.when(persistenceOrchestrator.begin(any())).thenReturn(ChatPersistenceSession.builder()
-                .conversation(ChatConversation.builder().id(2601L).build())
-                .userMessage(ChatMessageRecord.builder().id(2602L).build())
-                .run(ChatRunRecord.builder().id(2603L).build())
+                .conversation(ChatConversation.builder().id(2311L).build())
+                .userMessage(ChatMessageRecord.builder().id(2312L).build())
+                .run(ChatRunRecord.builder().id(2313L).build())
                 .build());
         Mockito.when(persistenceOrchestrator.complete(any(), any(), any())).thenReturn(ChatPersistenceSession.builder()
-                .conversation(ChatConversation.builder().id(2601L).build())
-                .userMessage(ChatMessageRecord.builder().id(2602L).build())
-                .assistantMessage(ChatMessageRecord.builder().id(2604L).build())
-                .run(ChatRunRecord.builder().id(2603L).assistantMessageId(2604L).build())
+                .conversation(ChatConversation.builder().id(2311L).build())
+                .userMessage(ChatMessageRecord.builder().id(2312L).build())
+                .assistantMessage(ChatMessageRecord.builder().id(2314L).build())
+                .run(ChatRunRecord.builder().id(2313L).assistantMessageId(2314L).build())
                 .build());
-        Mockito.when(llmCallApplicationService.prepareExecution(any(LlmExecutionCommand.class), Mockito.eq(ProviderRuntimeUseCase.CHAT_STREAM)))
-                .thenAnswer(invocation -> preparedExecutionWithToolCalling(invocation.getArgument(0)));
-        AtomicInteger attempt = new AtomicInteger();
+        stubPreparedExecution(llmCallApplicationService);
+        AtomicInteger streamCall = new AtomicInteger();
         Mockito.when(llmCallApplicationService.streamPreparedEvents(any()))
                 .thenAnswer(invocation -> {
-                    int currentAttempt = attempt.getAndIncrement();
-                    if (currentAttempt == 0) {
+                    if (streamCall.getAndIncrement() == 0) {
                         return Flux.just(
                                 LlmStreamEvent.builder()
-                                        .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
-                                        .toolCallId("manifest-1")
-                                        .toolName(ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST)
-                                        .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"requiredFiles\":[\"package.json\",\"src/App.tsx\"]}")
-                                        .build(),
-                                LlmStreamEvent.builder()
-                                        .type(LlmStreamEvent.Type.TOOL_CALL_COMPLETED)
-                                        .toolCallId("manifest-1")
-                                        .toolName(ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST)
-                                        .build(),
-                                LlmStreamEvent.builder()
-                                        .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
-                                        .toolCallId("write-1")
+                                        .type(LlmStreamEvent.Type.TOOL_CALL_STARTED)
+                                        .toolCallId("call-auto-fail")
                                         .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
-                                        .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"package.json\",\"operation\":\"write\",\"content\":\"{}\"}")
+                                        .build(),
+                                LlmStreamEvent.builder()
+                                        .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
+                                        .toolCallId("call-auto-fail")
+                                        .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                                        .argumentsDelta("{\"filePath\":\"../secret.txt\",\"content\":\"bad\"}")
                                         .build(),
                                 LlmStreamEvent.builder()
                                         .type(LlmStreamEvent.Type.TOOL_CALL_COMPLETED)
-                                        .toolCallId("write-1")
+                                        .toolCallId("call-auto-fail")
                                         .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
                                         .build(),
                                 LlmStreamEvent.finish("tool_calls"));
                     }
                     return Flux.just(
-                            LlmStreamEvent.builder()
-                                    .type(LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA)
-                                    .toolCallId("write-2")
-                                    .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
-                                    .argumentsDelta("{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"export default function App() { return null; }\"}")
-                                    .build(),
-                            LlmStreamEvent.builder()
-                                    .type(LlmStreamEvent.Type.TOOL_CALL_COMPLETED)
-                                    .toolCallId("write-2")
-                                    .toolName(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
-                                    .build(),
-                            LlmStreamEvent.finish("tool_calls"));
+                            LlmStreamEvent.textDelta("fixed"),
+                            LlmStreamEvent.finish("stop"));
                 });
 
         DefaultChatApplicationService service = new DefaultChatApplicationService(
@@ -558,64 +542,34 @@ class DefaultChatApplicationServiceTest {
                 new ContextProperties(),
                 false,
                 Duration.ofMillis(300));
-        ChatNativeToolGate gate = Mockito.mock(ChatNativeToolGate.class);
-        Mockito.when(gate.select(any(ModelCapabilityProfile.class)))
-                .thenReturn(ChatNativeToolSelection.enabled(ProjectActionToolDescriptors.BASIC_SET));
-        service.setChatNativeToolGate(gate);
-        service.setProjectActionToolSpecificationMapper(new ProjectActionToolSpecificationMapper(new com.fasterxml.jackson.databind.ObjectMapper()));
         service.setProjectActionV2Emitter(new ProjectActionV2Emitter(
                 new ProjectActionValidator(),
-                new ProjectActionIncrementalJsonParser(new com.fasterxml.jackson.databind.ObjectMapper())));
-        service.setNativeBuildManifestTracker(new NativeBuildManifestTracker(
-                new ProjectActionValidator(),
-                new ProjectActionIncrementalJsonParser(new com.fasterxml.jackson.databind.ObjectMapper())));
-        service.setNativeBuildCompletionGate(new NativeBuildCompletionGate());
-
+                new ProjectActionIncrementalJsonParser(new ObjectMapper())));
+        service.setChatReactOrchestrator(new DefaultChatReactOrchestrator(
+                new com.bolt.workbench.backend.modules.chat.stream.ChatStreamV2Mapper(),
+                new AgentObservationMessageAssembler(),
+                new com.bolt.workbench.backend.modules.chat.application.react.policy.AgentStepStopPolicy()));
+        AgentRunSessionRegistry runSessionRegistry = new InMemoryAgentRunSessionRegistry();
+        service.setAgentRunSessionRegistry(runSessionRegistry);
         ChatExecutionCommand command = ChatExecutionCommand.builder()
-                .requestContext(new RequestContext("trace-v2-repair", "request-v2-repair", null, null, null, Map.of(), Map.of()))
+                .requestContext(new RequestContext("trace-react-auto", "request-react-auto", null, null, null, Map.of(), Map.of()))
                 .providerName("OpenAI")
                 .modelSelection(new ModelSelection("OpenAI", "gpt-4o-mini"))
-                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "build app", List.of(), List.of(), List.of(), Map.of())))
+                .maxLlmSteps(2)
+                .messages(List.of(new ChatMessage("user", ChatMessageRole.USER, "write file safely", List.of(), List.of(), List.of(), Map.of())))
                 .build();
 
         List<ChatStreamEvent> events = service.streamV2(command).collectList().block();
+        List<ChatStreamEventType> eventTypes = events.stream().map(ChatStreamEvent::getType).toList();
 
-        org.assertj.core.api.Assertions.assertThat(events)
-                .noneMatch(event -> ChatStreamEventType.RUN_COMPLETED.equals(event.getType()))
-                .anyMatch(event -> ChatStreamEventType.RUN_FAILED.equals(event.getType()))
-                .anyMatch(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType())
-                        && "package.json".equals(event.getData().get("path")))
-                .noneMatch(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType())
-                        && "src/App.tsx".equals(event.getData().get("path")));
-        List<ChatStreamEvent> projectActionEvents = events.stream()
-                .filter(event -> event.getType().name().startsWith("PROJECT_ACTION"))
-                .toList();
-        org.assertj.core.api.Assertions.assertThat(projectActionEvents)
-                .filteredOn(event -> ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED.equals(event.getType()))
-                .hasSize(1);
-        org.assertj.core.api.Assertions.assertThat(projectActionEvents.stream()
-                        .map(event -> (Integer) event.getData().get("sequence"))
-                        .toList())
-                .doesNotHaveDuplicates()
-                .isSorted();
-        Integer packageClosedSequence = projectActionEvents.stream()
-                .filter(event -> ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED.equals(event.getType()))
-                .filter(event -> "package.json".equals(event.getData().get("path")))
-                .map(event -> (Integer) event.getData().get("sequence"))
-                .findFirst()
-                .orElseThrow();
-        ChatStreamEvent failedEvent = events.stream()
-                .filter(event -> ChatStreamEventType.RUN_FAILED.equals(event.getType()))
-                .findFirst()
-                .orElseThrow();
-        assertEquals("INVALID_REQUEST", failedEvent.getData().get("code"));
-        assertEquals(
-                "Build run did not write all required files declared in project_declare_manifest",
-                failedEvent.getData().get("message"));
-        org.assertj.core.api.Assertions.assertThat(failedEvent.getData()).doesNotContainKey("sequence");
-        assertTrue(packageClosedSequence > 0);
-        Mockito.verify(llmCallApplicationService, Mockito.times(1)).streamPreparedEvents(any());
-        Mockito.verify(persistenceOrchestrator).fail(any(), any(), any(), any());
+        assertTrue(eventTypes.contains(ChatStreamEventType.PROJECT_ACTION_ACTION_ERROR));
+        assertTrue(eventTypes.contains(ChatStreamEventType.AGENT_STEP_STARTED));
+        assertTrue(eventTypes.contains(ChatStreamEventType.AGENT_STEP_OBSERVED));
+        assertTrue(eventTypes.contains(ChatStreamEventType.MESSAGE_DELTA));
+        assertTrue(eventTypes.contains(ChatStreamEventType.RUN_COMPLETED));
+        org.assertj.core.api.Assertions.assertThat(eventTypes)
+                .doesNotContain(ChatStreamEventType.AGENT_STEP_WAITING_OBSERVATION);
+        assertEquals(2, streamCall.get());
     }
 
     /**
@@ -1500,7 +1454,7 @@ class DefaultChatApplicationServiceTest {
     }
 
     /**
-     * T07 第三阶段子阶段 B：闸门开启且 ModelCapability=SUPPORTED 时，主链路必须把 MINIMAL_SET
+     * T07 第三阶段子阶段 B：闸门开启且 ModelCapability=SUPPORTED 时，主链路必须把 ACTIVE_SET
      * 映射后的 ToolSpecification 与 nativeToolMode=true 写回 LlmExecutionOptions，供 LangChain4j toRequest 透传。
      */
     @Test
@@ -1534,7 +1488,7 @@ class DefaultChatApplicationServiceTest {
                     toolCallConsumer.accept(new NativeToolCallEvent(
                             "call-1",
                             ProjectActionToolDescriptors.PROJECT_WRITE_FILE,
-                            "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"ok\"}"));
+                            "{\"filePath\":\"src/App.tsx\",\"content\":\"ok\"}"));
                     completionConsumer.accept(LlmTextResult.builder()
                             .finishReason("STOP")
                             .usage(new LlmUsage(1, 2, 3))
@@ -1590,7 +1544,7 @@ class DefaultChatApplicationServiceTest {
                 ArgumentCaptor.forClass(LlmCallApplicationService.PreparedExecution.class);
         Mockito.verify(llmCallApplicationService).streamPreparedExecution(captor.capture(), nullable(Consumer.class), any());
         LlmCallApplicationService.PreparedExecution prepared = captor.getValue();
-        assertEquals(3, prepared.getOptions().getToolSpecifications().size());
+        assertEquals(2, prepared.getOptions().getToolSpecifications().size());
         assertEquals(true, prepared.getOptions().nativeToolModeEnabled());
         assertEquals(5L, events.stream().filter(ProjectActionEventDto.class::isInstance).count());
     }

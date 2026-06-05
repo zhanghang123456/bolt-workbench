@@ -14,6 +14,10 @@ public enum ChatStreamEventType {
     RUN_STARTED("run.started"),
     RUN_COMPLETED("run.completed"),
     RUN_FAILED("run.failed"),
+    AGENT_STEP_STARTED("agent.step.started"),
+    AGENT_STEP_WAITING_OBSERVATION("agent.step.waiting_observation"),
+    AGENT_STEP_OBSERVED("agent.step.observed"),
+    AGENT_STEP_COMPLETED("agent.step.completed"),
     MESSAGE_DELTA("message.delta"),
     MESSAGE_COMPLETED("message.completed"),
     TOOL_CALL_STARTED("tool.call.started"),
@@ -24,6 +28,7 @@ public enum ChatStreamEventType {
     PROJECT_ACTION_FILE_DELTA("project.action.file.delta"),
     PROJECT_ACTION_FILE_CLOSED("project.action.file.closed"),
     PROJECT_ACTION_COMMAND_REQUESTED("project.action.command.requested"),
+    PROJECT_ACTION_ACTION_ERROR("project.action.action.error"),
     REASONING_DELTA("reasoning.delta");
 
     private final String wireName;

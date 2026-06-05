@@ -31,7 +31,7 @@ class LangChain4jLlmExecutorTest {
                 ToolExecutionRequest.builder()
                         .id("call-1")
                         .name("project_write_file")
-                        .arguments("{\"schemaVersion\":\"project-action.v1\"}")
+                        .arguments("{\"filePath\":\"src/App.tsx\"}")
                         .build());
         AtomicReference<ChatRequest> requestRef = new AtomicReference<>();
         ChatModel chatModel = Mockito.mock(ChatModel.class);
@@ -50,7 +50,7 @@ class LangChain4jLlmExecutorTest {
         assertEquals(1, observed.size());
         assertEquals("call-1", observed.get(0).toolCallId());
         assertEquals("project_write_file", observed.get(0).toolName());
-        assertEquals("{\"schemaVersion\":\"project-action.v1\"}", observed.get(0).argumentsJson());
+        assertEquals("{\"filePath\":\"src/App.tsx\"}", observed.get(0).argumentsJson());
         assertEquals("Deepseek", requestRef.get().parameters().modelName() == null ? "Deepseek" : "Deepseek");
     }
 

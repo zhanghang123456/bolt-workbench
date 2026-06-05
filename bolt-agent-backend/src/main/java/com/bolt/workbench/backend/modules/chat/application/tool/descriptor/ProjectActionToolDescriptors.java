@@ -21,17 +21,11 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  */
 public final class ProjectActionToolDescriptors {
 
-    /** 当前工具参数 schema 版本，所有 ProjectAction native tool 参数必须携带。 */
-    public static final String SCHEMA_VERSION = "project-action.v1";
-
     /** 文件写入工具名，须与 T01 ProjectAction v1 契约的 file action 对齐。 */
     public static final String PROJECT_WRITE_FILE = "project_write_file";
 
     /** 命令执行工具名，须与 T01 ProjectAction v1 契约的 shell action 对齐。 */
     public static final String PROJECT_RUN_COMMAND = "project_run_command";
-
-    /** 构建计划声明工具名，要求模型先显式声明本轮必须完成的文件集合。 */
-    public static final String PROJECT_DECLARE_MANIFEST = "project_declare_manifest";
 
     /** 文件写入工具严格参数 schema：只允许写完整文件内容，不允许 append/patch。 */
     public static final String PROJECT_WRITE_FILE_SCHEMA_JSON =
@@ -41,26 +35,16 @@ public final class ProjectActionToolDescriptors {
               "description": "Create or replace a project file with complete text content.",
               "additionalProperties": false,
               "properties": {
-                "schemaVersion": {
-                  "type": "string",
-                  "description": "ProjectAction tool schema version.",
-                  "enum": ["project-action.v1"]
-                },
                 "filePath": {
                   "type": "string",
                   "description": "Workspace-relative file path to create or replace."
-                },
-                "operation": {
-                  "type": "string",
-                  "description": "File operation. The first native ProjectAction phase only supports write.",
-                  "enum": ["write"]
                 },
                 "content": {
                   "type": "string",
                   "description": "Complete text file content without markdown fences or explanations."
                 }
               },
-              "required": ["schemaVersion", "filePath", "operation", "content"]
+              "required": ["filePath", "content"]
             }
             """;
 
@@ -72,42 +56,12 @@ public final class ProjectActionToolDescriptors {
               "description": "Suggest a project workspace command for the user to run.",
               "additionalProperties": false,
               "properties": {
-                "schemaVersion": {
-                  "type": "string",
-                  "description": "ProjectAction tool schema version.",
-                  "enum": ["project-action.v1"]
-                },
                 "command": {
                   "type": "string",
                   "description": "Project workspace command suggestion."
                 }
               },
-              "required": ["schemaVersion", "command"]
-            }
-            """;
-
-    /** 构建计划声明 schema：要求模型先给出 required files，再进入文件写入。 */
-    public static final String PROJECT_DECLARE_MANIFEST_SCHEMA_JSON =
-            """
-            {
-              "type": "object",
-              "description": "Declare the required workspace files that must exist before the build run can be considered complete.",
-              "additionalProperties": false,
-              "properties": {
-                "schemaVersion": {
-                  "type": "string",
-                  "description": "ProjectAction tool schema version.",
-                  "enum": ["project-action.v1"]
-                },
-                "requiredFiles": {
-                  "type": "array",
-                  "description": "Workspace-relative files that must be created or replaced in this build run.",
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              },
-              "required": ["schemaVersion", "requiredFiles"]
+              "required": ["command"]
             }
             """;
 
@@ -115,7 +69,6 @@ public final class ProjectActionToolDescriptors {
     public static final ProjectActionToolDescriptor WRITE_FILE = ProjectActionToolDescriptor.builder()
             .name(PROJECT_WRITE_FILE)
             .description("Create or replace a project file with complete text content.")
-            .schemaVersion(SCHEMA_VERSION)
             .parameterSchemaJson(PROJECT_WRITE_FILE_SCHEMA_JSON)
             .schemaHash(schemaHash(PROJECT_WRITE_FILE_SCHEMA_JSON))
             .build();
@@ -124,26 +77,16 @@ public final class ProjectActionToolDescriptors {
     public static final ProjectActionToolDescriptor RUN_COMMAND = ProjectActionToolDescriptor.builder()
             .name(PROJECT_RUN_COMMAND)
             .description("Suggest a project workspace command for the user to run.")
-            .schemaVersion(SCHEMA_VERSION)
             .parameterSchemaJson(PROJECT_RUN_COMMAND_SCHEMA_JSON)
             .schemaHash(schemaHash(PROJECT_RUN_COMMAND_SCHEMA_JSON))
             .build();
 
-    /** 构建计划声明描述符实例，供后端完成门禁与 repair 续写使用。 */
-    public static final ProjectActionToolDescriptor DECLARE_MANIFEST = ProjectActionToolDescriptor.builder()
-            .name(PROJECT_DECLARE_MANIFEST)
-            .description("Declare the required workspace files for the current build run before writing files.")
-            .schemaVersion(SCHEMA_VERSION)
-            .parameterSchemaJson(PROJECT_DECLARE_MANIFEST_SCHEMA_JSON)
-            .schemaHash(schemaHash(PROJECT_DECLARE_MANIFEST_SCHEMA_JSON))
-            .build();
+    /** 当前 ReAct 闭环主路径只保留真实执行工具。 */
+    public static final List<ProjectActionToolDescriptor> ACTIVE_SET = List.of(WRITE_FILE, RUN_COMMAND);
 
-    /** 当前阶段冻结的基础描述符集合，供 native mode resolver 下游引用。 */
-    public static final List<ProjectActionToolDescriptor> BASIC_SET = List.of(DECLARE_MANIFEST, WRITE_FILE, RUN_COMMAND);
-
-    /** 兼容旧测试和旧调用点的别名；新代码应引用 BASIC_SET。 */
+    /** 当前最小可用集合与 ACTIVE_SET 同义，供旧调用点平滑迁移。 */
     @Deprecated
-    public static final List<ProjectActionToolDescriptor> MINIMAL_SET = BASIC_SET;
+    public static final List<ProjectActionToolDescriptor> MINIMAL_SET = ACTIVE_SET;
 
     private ProjectActionToolDescriptors() {
         // 工具常量类，禁止实例化。

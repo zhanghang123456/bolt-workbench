@@ -9,6 +9,18 @@ import { useProjectActionEventsV2 } from '~/lib/hooks/useProjectActionEventsV2';
 import { description, useChatHistory } from '~/lib/persistence';
 import { buildArtifactPlaceholderMessage, importStarterTemplate } from '~/lib/runtime/starter-template-importer';
 import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
+import {
+  clearObservationExecutionEvents,
+  ReactObservationCoordinator,
+  recordObservationExecutionEvent,
+  type ReactObservationPendingSubmission,
+} from '~/lib/runtime/react-observation-coordinator';
+import {
+  applyExecutionEventToAgentRunViewState,
+  createInitialAgentRunViewState,
+  reduceAgentRunViewState,
+  type AgentRunViewState,
+} from '~/lib/runtime/react-step-state';
 import { chatStore } from '~/lib/stores/chat';
 import type { FileMap } from '~/lib/stores/files';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -32,6 +44,7 @@ import type { ElementInfo } from '~/components/workbench/Inspector';
 import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
 import { useMCPStore } from '~/lib/stores/mcp';
 import type { LlmErrorAlertType } from '~/types/actions';
+import { AgentStepPanel } from './agent-step-panel/AgentStepPanel';
 
 const logger = createScopedLogger('Chat');
 
@@ -127,6 +140,9 @@ export const ChatImpl = memo(
     const mcpSettings = useMCPStore((state) => state.settings);
     const currentRunIdRef = useRef<string | undefined>(undefined);
     const cancelledRunIdsRef = useRef<Set<string>>(new Set());
+    const observationCoordinatorRef = useRef<ReactObservationCoordinator | null>(null);
+    const [agentRunViewState, setAgentRunViewState] = useState<AgentRunViewState>(() => createInitialAgentRunViewState());
+    const [agentStepPanelOpen, setAgentStepPanelOpen] = useState(false);
 
     const [messages, setMessagesState] = useState<Message[]>(initialMessages);
     const messagesRef = useRef<Message[]>(initialMessages);
@@ -140,9 +156,61 @@ export const ChatImpl = memo(
       messages: streamAssistantMessages,
       start: startBoltChatStream,
       stop,
-    } = useBoltChatStream({ api: '/api/chat' });
+    } = useBoltChatStream({
+      api: '/api/chat',
+      onEvent: (event) => {
+        setAgentRunViewState((current) => {
+          const next = reduceAgentRunViewState(current, event);
+          if (next.autoExpanded) {
+            setAgentStepPanelOpen(true);
+          }
+          return next;
+        });
+        const submission = ensureObservationCoordinator().onChatEvent(event);
+        if (submission) {
+          void submitObservationBatch(submission).catch((submitError) => {
+            logger.error('observation submit failed', submitError);
+          });
+        }
+      },
+      onReset: () => {
+        const previousRunId = currentRunIdRef.current;
+        if (previousRunId) {
+          clearObservationExecutionEvents(previousRunId);
+          ensureObservationCoordinator().resetRun(previousRunId);
+        } else {
+          ensureObservationCoordinator().resetRun();
+        }
+        setAgentRunViewState(createInitialAgentRunViewState());
+        setAgentStepPanelOpen(false);
+      },
+    });
     const streamAssistantMessageIdsRef = useRef<Set<string>>(new Set());
     const projectActionArtifactMessageIdsRef = useRef<Set<string>>(new Set());
+
+    const ensureObservationCoordinator = useCallback(() => {
+      if (observationCoordinatorRef.current == null) {
+        observationCoordinatorRef.current = new ReactObservationCoordinator();
+      }
+      return observationCoordinatorRef.current;
+    }, []);
+
+    const submitObservationBatch = useCallback(
+      async (submission: ReactObservationPendingSubmission) => {
+        const response = await fetch(`/api/chat/runs/${encodeURIComponent(submission.runId)}/observations`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(submission.body),
+        });
+
+        if (!response.ok) {
+          throw new Error(`Observation submit failed: HTTP ${response.status}`);
+        }
+
+        ensureObservationCoordinator().markSubmissionCompleted(submission.runId, submission.body.batchId);
+      },
+      [ensureObservationCoordinator],
+    );
 
     useEffect(() => {
       messagesRef.current = messages;
@@ -322,17 +390,65 @@ export const ChatImpl = memo(
      * typed SSE v2 主路径直接消费 project.action.* 事件；legacy data part consumer
      * 仅保留在隔离兼容代码中，不再参与默认 /api/chat 主路径。
      */
-    useProjectActionEventsV2(chatStreamEvents, { onArtifactOpened: appendProjectActionArtifactPlaceholder });
+    useProjectActionEventsV2(chatStreamEvents, {
+      onArtifactOpened: appendProjectActionArtifactPlaceholder,
+      onEffect: (effect) => {
+        if (
+          effect.kind === 'fileOpen' ||
+          effect.kind === 'fileStream' ||
+          effect.kind === 'fileClose' ||
+          effect.kind === 'shellAction' ||
+          effect.kind === 'startAction'
+        ) {
+          ensureObservationCoordinator().onProjectAction(
+            effect.runId,
+            effect.actionId,
+            effect.kind === 'shellAction' || effect.kind === 'startAction'
+              ? 'project_run_command'
+              : 'project_write_file',
+          );
+        }
+      },
+    });
 
     useEffect(() => {
       if (currentStreamRunId) {
         currentRunIdRef.current = currentStreamRunId;
+        ensureObservationCoordinator().updateRuntimeSnapshot(currentStreamRunId, {
+          workspaceFiles: Object.keys(files ?? {}),
+          previewState: {
+            previews: workbenchStore.previews.get().map((preview) => ({
+              port: preview.port,
+              ready: preview.ready,
+              baseUrl: preview.baseUrl,
+            })),
+          },
+        });
       }
-    }, [currentStreamRunId]);
+    }, [currentStreamRunId, ensureObservationCoordinator, files]);
+
+    useEffect(() => {
+      const unsubscribe = workbenchStore.subscribeExecution((event) => {
+        recordObservationExecutionEvent(event);
+        setAgentRunViewState((current) => applyExecutionEventToAgentRunViewState(current, event));
+        const submission = ensureObservationCoordinator().onExecutionEvent(event);
+        if (submission) {
+          void submitObservationBatch(submission).catch((submitError) => {
+            logger.error('observation submit failed', submitError);
+          });
+        }
+      });
+
+      return unsubscribe;
+    }, [ensureObservationCoordinator, submitObservationBatch]);
 
     useEffect(() => {
       if (!error) {
         return;
+      }
+
+      if (currentRunIdRef.current) {
+        ensureObservationCoordinator().markRunFailed(currentRunIdRef.current);
       }
 
       setLlmErrorAlert({
@@ -342,7 +458,7 @@ export const ChatImpl = memo(
         provider: provider.name,
         errorType: error.retryable === false ? 'unknown' : 'network',
       });
-    }, [error, provider.name]);
+    }, [ensureObservationCoordinator, error, provider.name]);
 
     useEffect(() => {
       if (!streamUsage) {
@@ -390,6 +506,7 @@ export const ChatImpl = memo(
       // 先通知后端写入 Redis cancel 信号，再中断浏览器本地 stream。
       if (runId && !cancelledRunIdsRef.current.has(runId)) {
         cancelledRunIdsRef.current.add(runId);
+        ensureObservationCoordinator().markRunCancelled(runId);
         fetch(`/api/chat/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', keepalive: true }).catch(
           (error) => {
             logger.warn('Failed to request chat run cancellation', error);
@@ -870,6 +987,13 @@ export const ChatImpl = memo(
         clearLlmErrorAlert={clearApiErrorAlert}
         data={undefined}
         append={append}
+        agentStepPanel={
+          <AgentStepPanel
+            state={agentRunViewState}
+            open={agentStepPanelOpen}
+            onOpenChange={setAgentStepPanelOpen}
+          />
+        }
         designScheme={designScheme}
         setDesignScheme={setDesignScheme}
         selectedElement={selectedElement}

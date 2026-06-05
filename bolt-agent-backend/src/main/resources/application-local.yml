@@ -3,9 +3,9 @@ spring:
     activate:
       on-profile: local
   datasource:
-    url: ${BOLT_DB_URL:jdbc:postgresql://localhost:55432/bolt_workbench_local?currentSchema=${BOLT_DB_SCHEMA:bolt_local}}
-    username: ${BOLT_DB_USERNAME:bolt}
-    password: ${BOLT_DB_PASSWORD:bolt}
+    url: ${BOLT_DB_URL:jdbc:postgresql://localhost:5432/bolt_workbench_local?currentSchema=${BOLT_DB_SCHEMA:bolt_local}}
+    username: ${BOLT_DB_USERNAME:ZhangHang}
+    password: ${BOLT_DB_PASSWORD:123456}
     driver-class-name: org.postgresql.Driver
     hikari:
       pool-name: bolt-agent-local-pool
@@ -15,11 +15,11 @@ spring:
       validation-timeout: ${BOLT_DB_VALIDATION_TIMEOUT_MS:1000}
       initialization-fail-timeout: ${BOLT_DB_INIT_FAIL_TIMEOUT_MS:1}
   flyway:
-    enabled: false
+    enabled: true
     schemas: ${BOLT_DB_SCHEMA:bolt_local}
     default-schema: ${BOLT_DB_SCHEMA:bolt_local}
     create-schemas: true
-    baseline-on-migrate: ${BOLT_FLYWAY_BASELINE_ON_MIGRATE:false}
+    baseline-on-migrate: ${BOLT_FLYWAY_BASELINE_ON_MIGRATE:true}
   data:
     redis:
       host: ${BOLT_REDIS_HOST:localhost}

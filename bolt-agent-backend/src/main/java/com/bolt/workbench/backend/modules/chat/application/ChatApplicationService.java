@@ -2,6 +2,8 @@ package com.bolt.workbench.backend.modules.chat.application;
 
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.react.observation.AgentObservationSubmitCommand;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentObservationAcceptResult;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import reactor.core.publisher.Flux;
 
@@ -19,4 +21,9 @@ public interface ChatApplicationService {
      * typed SSE v2 入口：返回标准 ChatStreamEvent，不再输出 legacy Vercel data stream part。
      */
     Flux<ChatStreamEvent> streamV2(ChatExecutionCommand command);
+
+    /**
+     * observation POST 入口：把前端执行结果交回当前 run，并继续推进等待中的 step。
+     */
+    AgentObservationAcceptResult submitObservation(AgentObservationSubmitCommand command);
 }

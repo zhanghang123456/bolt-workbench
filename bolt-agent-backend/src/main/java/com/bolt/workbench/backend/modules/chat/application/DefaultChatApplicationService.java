@@ -8,18 +8,23 @@ import com.bolt.workbench.backend.modules.chat.application.continuation.ChatCont
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
 import com.bolt.workbench.backend.modules.chat.application.prompt.ChatMainPromptAdapter;
+import com.bolt.workbench.backend.modules.chat.application.react.observation.AgentObservationIngestService;
+import com.bolt.workbench.backend.modules.chat.application.react.observation.AgentObservationSubmitCommand;
+import com.bolt.workbench.backend.modules.chat.application.react.orchestration.ChatReactExecutionContext;
+import com.bolt.workbench.backend.modules.chat.application.react.orchestration.ChatReactOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentObservationAcceptResult;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSessionRegistry;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolGate;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolSelection;
 import com.bolt.workbench.backend.modules.chat.application.tool.NativeProjectActionEmissionResult;
 import com.bolt.workbench.backend.modules.chat.application.tool.NativeProjectActionEmitter;
 import com.bolt.workbench.backend.modules.chat.application.tool.ProjectActionNativeModeResolver;
-import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
+import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolSpecificationMapper;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
 import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionV2Emitter;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.NativeBuildCompletionGate;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.NativeBuildManifestTracker;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumulator;
@@ -103,16 +108,15 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ChatExceptionMapper chatExceptionMapper;
     private final com.bolt.workbench.backend.modules.context.application.ContextProperties contextProperties;
     private final ChatMainPromptAdapter chatMainPromptAdapter;
+    private ChatReactOrchestrator chatReactOrchestrator;
+    private AgentRunSessionRegistry agentRunSessionRegistry;
+    private AgentObservationIngestService agentObservationIngestService;
     private final boolean fakeStreamEnabled;
     private final Duration cancellationPollInterval;
     /** native tool calls 到 ProjectAction SSE 的主链路发射器；未注入时仅保留 token/usage 兼容路径。 */
     private NativeProjectActionEmitter nativeProjectActionEmitter;
     /** typed SSE v2 ProjectAction 增量发射器；未注入时只保留 tool.call 状态事件。 */
     private ProjectActionV2Emitter projectActionV2Emitter;
-    /** manifest 追踪器：只在后端记录 required files，不直接产生前端 project.action 事件。 */
-    private NativeBuildManifestTracker nativeBuildManifestTracker;
-    /** build/native 完成门禁：负责 manifest 校验、repair 续写与稳定失败码。 */
-    private NativeBuildCompletionGate nativeBuildCompletionGate;
     /**
      * T07 第二阶段：native tool calling 灰度闸门。
      * setter 注入，未注入或 flag 关闭时仅关闭 native tools，不再自动回退文本项目动作协议。
@@ -203,6 +207,30 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
+     * 注入 ReAct 主编排器；未注入时 v2 主链路保守回退到现有单段流逻辑，避免测试装配直接崩溃。
+     */
+    @Autowired(required = false)
+    public void setChatReactOrchestrator(ChatReactOrchestrator chatReactOrchestrator) {
+        this.chatReactOrchestrator = chatReactOrchestrator;
+    }
+
+    /**
+     * 注入 run session registry，供 observation 回传与 step 等待点在同一进程内对接。
+     */
+    @Autowired(required = false)
+    public void setAgentRunSessionRegistry(AgentRunSessionRegistry agentRunSessionRegistry) {
+        this.agentRunSessionRegistry = agentRunSessionRegistry;
+    }
+
+    /**
+     * 注入 observation ingest service；控制器 submitObservation 会通过它进入 ReAct 子层。
+     */
+    @Autowired(required = false)
+    public void setAgentObservationIngestService(AgentObservationIngestService agentObservationIngestService) {
+        this.agentObservationIngestService = agentObservationIngestService;
+    }
+
+    /**
      * T07 第二阶段：setter 注入 native tool calling 灰度闸门，避免改动现有 3 个构造器签名。
      * 未注入时 selectNativeTools 强制返回 disabled，只保留普通 token/usage 兼容路径。
      */
@@ -245,22 +273,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 注入 manifest tracker，供 v2 tool arguments 完成后记录 required files。
-     */
-    @Autowired(required = false)
-    public void setNativeBuildManifestTracker(NativeBuildManifestTracker nativeBuildManifestTracker) {
-        this.nativeBuildManifestTracker = nativeBuildManifestTracker;
-    }
-
-    /**
-     * 注入 native build 完成门禁，统一判定 complete / repair / failed。
-     */
-    @Autowired(required = false)
-    public void setNativeBuildCompletionGate(NativeBuildCompletionGate nativeBuildCompletionGate) {
-        this.nativeBuildCompletionGate = nativeBuildCompletionGate;
-    }
-
-    /**
      * fake 开关打开时回放固定协议流；真实模式桥接 llm streaming 并维持最小事件顺序。
      */
     @Override
@@ -288,6 +300,17 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
+     * observation POST 入口只委托 react ingest service，保证幂等和步进逻辑不回流到 controller。
+     */
+    @Override
+    public AgentObservationAcceptResult submitObservation(AgentObservationSubmitCommand command) {
+        if (agentObservationIngestService == null) {
+            throw new BizException(ErrorCodes.INVALID_REQUEST, "ReAct observation ingest service is not configured");
+        }
+        return agentObservationIngestService.ingest(command);
+    }
+
+    /**
      * v2 主链路在首个 run.started 前完成 context 与 runtime preflight，避免 started 后泄露 resolver 异常。
      */
     private Flux<ChatStreamEvent> createRealStreamV2(ChatExecutionCommand command, ChatPersistenceSession persistenceSession) {
@@ -312,10 +335,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                     contextOutput.messages());
             Flux<ChatStreamEvent> stream = Flux.concat(
                             createRunStartedEventV2(traceId, command, persistenceSession, executionState),
-                            streamResponseSegmentsV2(
+                            streamReactSegmentsV2(
                                     traceId,
                                     command,
                                     contextOutput.withContextSnapshotId(contextSnapshotId),
+                                    persistenceSession,
                                     executionState,
                                     contextOutput.messages(),
                                     preparedExecution),
@@ -325,6 +349,95 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         } catch (Throwable error) {
             return handleStreamingErrorV2(command, executionState, error);
         }
+    }
+
+    /**
+     * build/native typed SSE v2 主路径统一切到 react 子层，保留同一 run 的 SSE 和 observation 续步。
+     */
+    private Flux<ChatStreamEvent> streamReactSegmentsV2(
+            String traceId,
+            ChatExecutionCommand command,
+            ContextOutput contextOutput,
+            ChatPersistenceSession persistenceSession,
+            ChatExecutionState executionState,
+            List<ChatMessage> messages,
+            LlmCallApplicationService.PreparedExecution preparedExecution) {
+        if (chatReactOrchestrator == null || agentRunSessionRegistry == null) {
+            return streamResponseSegmentsV2(
+                    traceId,
+                    command,
+                    contextOutput,
+                    executionState,
+                    messages,
+                    preparedExecution);
+        }
+        String runId = resolveRunId(executionState);
+        int maxSteps = command != null && command.getMaxLlmSteps() != null && command.getMaxLlmSteps() > 0
+                ? command.getMaxLlmSteps()
+                : 1;
+        AgentRunSession session = agentRunSessionRegistry.create(runId == null ? traceId : runId, maxSteps);
+        ProjectActionV2Emitter.Session projectActionSession = projectActionV2Emitter == null
+                ? null
+                : projectActionV2Emitter.openSession(traceId, resolveRunId(executionState));
+        ChatReactExecutionContext reactExecutionContext = ChatReactExecutionContext.builder()
+                .traceId(traceId)
+                .command(command)
+                .executionState(executionState)
+                .runSession(session)
+                .initialMessages(messages)
+                .observationTimeout(Duration.ofMinutes(5))
+                .preparedExecutionFactory(nextMessages -> prepareStreamingExecution(command, contextOutput, executionState, nextMessages))
+                .llmStreamFactory(llmCallApplicationService::streamPreparedEvents)
+                .continuationPlanner(nextMessages -> chatContinuationOrchestrator.planNextSegment(
+                        command,
+                        executionState,
+                        command == null ? null : command.getContinuationPolicy(),
+                        nextMessages,
+                        executionState.getAssistantContent()))
+                .supplementalEventMapper(event -> mapReactSupplementalEventsV2(projectActionSession, executionState, event))
+                .autoObservationFailureExtractor(event -> extractReactAutoObservationFailure(projectActionSession, event))
+                .stopReasonRecorder(executionState::setReactStopReason)
+                .cancellationSignalSupplier(() -> createCancellationPollingSignal(executionState))
+                .build();
+        return chatReactOrchestrator.orchestrate(reactExecutionContext)
+                .doFinally(signalType -> agentRunSessionRegistry.remove(runId == null ? traceId : runId));
+    }
+
+    /**
+     * react 主循环内仍复用既有 project.action 安全边界，避免新子层复制工具协议逻辑。
+     */
+    private List<ChatStreamEvent> mapReactSupplementalEventsV2(
+            ProjectActionV2Emitter.Session projectActionSession,
+            ChatExecutionState executionState,
+            LlmStreamEvent event) {
+        if (event == null || event.getType() == null) {
+            return List.of();
+        }
+        if (event.getType() == LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA) {
+            List<ChatStreamEvent> projectActionEvents = emitProjectActionDeltaEventsV2(projectActionSession, event);
+            recordNativeProjectActionSummary(executionState, projectActionEvents);
+            return projectActionEvents;
+        }
+        if (event.getType() == LlmStreamEvent.Type.TOOL_CALL_COMPLETED) {
+            List<ChatStreamEvent> projectActionEvents = emitProjectActionCompletedV2(projectActionSession, event);
+            recordNativeProjectActionSummary(executionState, projectActionEvents);
+            return projectActionEvents;
+        }
+        return List.of();
+    }
+
+    /**
+     * 仅在 tool call 完成后读取一次最近失败，避免 arguments delta 阶段的局部不完整 JSON被误判成最终失败。
+     */
+    private ToolCallFailureResult extractReactAutoObservationFailure(
+            ProjectActionV2Emitter.Session projectActionSession,
+            LlmStreamEvent event) {
+        if (projectActionSession == null
+                || event == null
+                || event.getType() != LlmStreamEvent.Type.TOOL_CALL_COMPLETED) {
+            return null;
+        }
+        return projectActionSession.takeLastFailure().orElse(null);
     }
 
     /**
@@ -340,9 +453,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         ProjectActionV2Emitter.Session projectActionSession = projectActionV2Emitter == null
                 ? null
                 : projectActionV2Emitter.openSession(traceId, resolveRunId(executionState));
-        NativeBuildManifestTracker.Session manifestSession = nativeBuildManifestTracker == null
-                ? null
-                : nativeBuildManifestTracker.openSession();
         return streamResponseSegmentsV2(
                 traceId,
                 command,
@@ -350,12 +460,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 executionState,
                 messages,
                 preparedExecution,
-                projectActionSession,
-                manifestSession);
+                projectActionSession);
     }
 
     /**
-     * repair/continuation 递归段复用同一 project.action/manifest session，保证 sequence 与 artifact 状态不重置。
+     * repair/continuation 递归段复用同一 project.action session，保证 sequence 与 artifact 状态不重置。
      */
     private Flux<ChatStreamEvent> streamResponseSegmentsV2(
             String traceId,
@@ -364,8 +473,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ChatExecutionState executionState,
             List<ChatMessage> messages,
             LlmCallApplicationService.PreparedExecution preparedExecution,
-            ProjectActionV2Emitter.Session projectActionSession,
-            NativeBuildManifestTracker.Session manifestSession) {
+            ProjectActionV2Emitter.Session projectActionSession) {
         Flux<Long> cancellationSignal = createCancellationPollingSignal(executionState);
         String messageId = resolveAssistantMessageId(executionState, traceId);
         StringBuilder assistantResponse = new StringBuilder();
@@ -375,7 +483,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         executionState,
                         assistantResponse,
                         projectActionSession,
-                        manifestSession,
                         event))
                 .takeUntilOther(cancellationSignal)
                 .concatWith(Flux.defer(() -> continueIfNecessaryV2(
@@ -385,8 +492,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         executionState,
                         messages,
                         assistantResponse.toString(),
-                        projectActionSession,
-                        manifestSession)));
+                        projectActionSession)));
     }
 
     /**
@@ -414,7 +520,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ChatExecutionState executionState,
             StringBuilder assistantResponse,
             ProjectActionV2Emitter.Session projectActionSession,
-            NativeBuildManifestTracker.Session manifestSession,
             LlmStreamEvent event) {
         if (event == null || event.getType() == null) {
             return Flux.empty();
@@ -424,17 +529,13 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             case REASONING_DELTA, USAGE -> Flux.empty();
             case TOOL_CALL_STARTED -> Flux.just(chatStreamV2Mapper.toolCallStarted(event.getToolCallId(), event.getToolName()));
             case TOOL_CALL_ARGUMENTS_DELTA -> {
-                if (manifestSession != null) {
-                    manifestSession.onArgumentsDelta(event);
-                }
-                // arguments delta 高频且无前端展示价值，只保留 manifest/project.action 后端主链路。
+                // arguments delta 高频且无前端展示价值，只保留 project.action 后端主链路。
                 List<ChatStreamEvent> projectActionEvents = emitProjectActionDeltaEventsV2(projectActionSession, event);
                 recordNativeProjectActionSummary(executionState, projectActionEvents);
                 yield Flux.fromIterable(projectActionEvents);
             }
             case TOOL_CALL_COMPLETED -> {
                 executionState.recordNativeToolCalls(1);
-                recordManifestDeclaration(executionState, manifestSession, event);
                 List<ChatStreamEvent> projectActionEvents = emitProjectActionCompletedV2(projectActionSession, event);
                 recordNativeProjectActionSummary(executionState, projectActionEvents);
                 yield Flux.concat(
@@ -493,7 +594,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * tool_calls 收束后先走 native build 门禁，再按既有 length 规则决定是否继续下一段。
+     * tool_calls 收束后直接切回 observation / continuation 主语义，不再经过旧完成门禁。
      */
     private Flux<ChatStreamEvent> continueIfNecessaryV2(
             String traceId,
@@ -502,35 +603,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ChatExecutionState executionState,
             List<ChatMessage> messages,
             String assistantResponse,
-            ProjectActionV2Emitter.Session projectActionSession,
-            NativeBuildManifestTracker.Session manifestSession) {
-        if (isNativeToolModeEnabled(executionState)) {
-            NativeBuildCompletionGate.Decision decision = evaluateNativeBuildCompletion(
-                    command,
-                    executionState,
-                    messages,
-                    assistantResponse);
-            if (decision.shouldRepair()) {
-                LlmCallApplicationService.PreparedExecution repairExecution = prepareStreamingExecution(
-                        command,
-                        contextOutput,
-                        executionState,
-                        decision.getNextMessages());
-                return streamResponseSegmentsV2(
-                        traceId,
-                        command,
-                        contextOutput,
-                        executionState,
-                        decision.getNextMessages(),
-                        repairExecution,
-                        projectActionSession,
-                        manifestSession);
-            }
-            if (!decision.shouldComplete()) {
-                executionState.recordNativeFailureCode(decision.getFailureCode());
-                return Flux.error(nativeToolFailure(decision.getFailureCode(), decision.getFailureMessage()));
-            }
-        }
+            ProjectActionV2Emitter.Session projectActionSession) {
         ChatContinuationOrchestrator.ContinuationPlan continuationPlan = chatContinuationOrchestrator.planNextSegment(
                 command,
                 executionState,
@@ -557,44 +630,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 executionState,
                 continuationPlan.nextMessages(),
                 continuationExecution,
-                projectActionSession,
-                manifestSession);
+                projectActionSession);
     }
 
     /**
-     * manifest tracker / gate 缺失时保守失败，避免表面 completed 但缺 required files 事实来源。
-     */
-    private NativeBuildCompletionGate.Decision evaluateNativeBuildCompletion(
-            ChatExecutionCommand command,
-            ChatExecutionState executionState,
-            List<ChatMessage> messages,
-            String assistantResponse) {
-        if (nativeBuildCompletionGate == null) {
-            return NativeBuildCompletionGate.Decision.fail(
-                    "native_tool_manifest_gate_unavailable",
-                    "Native build completion gate is not configured");
-        }
-        return nativeBuildCompletionGate.evaluate(command, executionState, messages, assistantResponse);
-    }
-
-    /**
-     * manifest 工具完成后只把 required files 写入运行态，不向前端 project.action 流暴露该工具参数。
-     */
-    private void recordManifestDeclaration(
-            ChatExecutionState executionState,
-            NativeBuildManifestTracker.Session manifestSession,
-            LlmStreamEvent event) {
-        if (executionState == null || manifestSession == null) {
-            return;
-        }
-        NativeBuildManifestTracker.ManifestDeclaration declaration = manifestSession.onToolCallCompleted(event);
-        if (declaration != null) {
-            executionState.recordNativeManifest(declaration.requiredFiles());
-        }
-    }
-
-    /**
-     * v2 project.action 事件只回填安全摘要，供 manifest 门禁判断已写文件与命令补充动作。
+     * v2 project.action 事件只回填安全摘要，供运行态统计与调试元数据复用。
      */
     private void recordNativeProjectActionSummary(
             ChatExecutionState executionState,
@@ -616,7 +656,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                     executionState.recordNativeCommandAction(command == null ? null : String.valueOf(command));
                 }
                 default -> {
-                    // 其他 project.action 事件不影响 manifest 门禁。
+                    // 其他 project.action 事件当前不影响运行态摘要统计。
                 }
             }
         }
@@ -989,7 +1029,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         boolean enabled = options != null && options.nativeToolModeEnabled();
         if (enabled) {
             executionState.setNativeToolModeEnabled(true);
-            executionState.recordNativeToolSchema(options.getNativeToolSchemaHash(), ProjectActionToolDescriptors.SCHEMA_VERSION);
+            executionState.recordNativeToolSchema(options.getNativeToolSchemaHash());
         }
         return enabled;
     }

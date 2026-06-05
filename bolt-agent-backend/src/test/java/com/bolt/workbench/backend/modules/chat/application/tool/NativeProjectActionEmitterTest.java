@@ -83,34 +83,6 @@ class NativeProjectActionEmitterTest {
     }
 
     /**
-     * 缺 schemaVersion 由 adapter/validator 转为 action.error。
-     */
-    @Test
-    void shouldEmitActionErrorForMissingSchemaVersion() {
-        NativeProjectActionEmissionResult result = emitter.emit("trace", "run-1", List.of(
-                new NativeToolCallEvent("bad-1", "project_write_file",
-                        "{\"filePath\":\"src/App.tsx\",\"operation\":\"write\",\"content\":\"x\"}")));
-
-        ProjectActionEventDto error = result.getEvents().get(1);
-        assertThat(error.getEvent()).isEqualTo("action.error");
-        assertThat(error.getPayload()).containsEntry("code", ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID);
-    }
-
-    /**
-     * operation 非 write 由 adapter/validator 转为 action.error。
-     */
-    @Test
-    void shouldEmitActionErrorForUnsupportedOperation() {
-        NativeProjectActionEmissionResult result = emitter.emit("trace", "run-1", List.of(
-                new NativeToolCallEvent("bad-1", "project_write_file",
-                        "{\"schemaVersion\":\"project-action.v1\",\"filePath\":\"src/App.tsx\",\"operation\":\"append\",\"content\":\"x\"}")));
-
-        ProjectActionEventDto error = result.getEvents().get(1);
-        assertThat(error.getEvent()).isEqualTo("action.error");
-        assertThat(error.getPayload()).containsEntry("code", ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID);
-    }
-
-    /**
      * 超过单响应文件数量配额时，超额 action 只生成 action.error。
      */
     @Test
@@ -148,7 +120,7 @@ class NativeProjectActionEmitterTest {
      */
     private NativeToolCallEvent writeFile(String id, String filePath, String content) {
         String json = """
-                {"schemaVersion":"project-action.v1","filePath":"%s","operation":"write","content":"%s"}
+                {"filePath":"%s","content":"%s"}
                 """.formatted(filePath, content);
         return new NativeToolCallEvent(id, "project_write_file", json);
     }
@@ -158,7 +130,7 @@ class NativeProjectActionEmitterTest {
      */
     private NativeToolCallEvent runCommand(String id, String command) {
         String json = """
-                {"schemaVersion":"project-action.v1","command":"%s"}
+                {"command":"%s"}
                 """.formatted(command);
         return new NativeToolCallEvent(id, "project_run_command", json);
     }

@@ -29,7 +29,7 @@ class ProjectActionNativeModeResolverTest {
         resolver = new ProjectActionNativeModeResolver(featureFlagService, validator);
         when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
-        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.BASIC_SET))
+        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.ACTIVE_SET))
                 .thenReturn(ProjectActionValidationResult.accepted());
     }
 
@@ -42,7 +42,7 @@ class ProjectActionNativeModeResolverTest {
 
         assertTrue(selection.isNativeEnabled());
         assertEquals("native_tools", selection.getReasonCode());
-        assertEquals(ProjectActionToolDescriptors.BASIC_SET.size(), selection.getToolDescriptors().size());
+        assertEquals(ProjectActionToolDescriptors.ACTIVE_SET.size(), selection.getToolDescriptors().size());
         assertEquals("UNKNOWN", selection.getCapabilitySummary().get("toolCalling"));
         assertNotNull(selection.getToolSchemaHash());
     }
@@ -78,7 +78,7 @@ class ProjectActionNativeModeResolverTest {
      */
     @Test
     void shouldDisableWhenDescriptorInvalid() {
-        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.BASIC_SET))
+        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.ACTIVE_SET))
                 .thenReturn(ProjectActionValidationResult.rejected("TOOL_DESCRIPTOR_INVALID", "bad"));
 
         ChatNativeToolSelection selection = resolver.resolve((ModelCapabilityProfile) null);

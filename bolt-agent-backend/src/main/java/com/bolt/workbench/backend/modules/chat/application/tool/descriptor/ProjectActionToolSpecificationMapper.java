@@ -69,9 +69,6 @@ public class ProjectActionToolSpecificationMapper {
         if (parameters != null) {
             builder.parameters(parameters);
         }
-        if (descriptor.getSchemaVersion() != null) {
-            builder.addMetadata("schemaVersion", descriptor.getSchemaVersion());
-        }
         if (descriptor.getSchemaHash() != null) {
             builder.addMetadata("schemaHash", descriptor.getSchemaHash());
         }
@@ -133,7 +130,7 @@ public class ProjectActionToolSpecificationMapper {
     }
 
     /**
-     * 映射单个字段；manifest requiredFiles 需要 string array，其余当前仍限制为 string。
+     * 映射单个字段；当前主路径只支持 string 与 string-array 两类 schema 字段。
      */
     private void addProperty(JsonObjectSchema.Builder paramsBuilder, String name, JsonNode propertyNode) {
         if (propertyNode == null || !propertyNode.isObject()) {
@@ -166,7 +163,7 @@ public class ProjectActionToolSpecificationMapper {
     }
 
     /**
-     * manifest requiredFiles 等数组字段当前只允许 string items，避免把复杂嵌套结构直接暴露给 provider。
+     * 数组字段当前只允许 string items，避免把复杂嵌套结构直接暴露给 provider。
      */
     private JsonArraySchema buildStringArraySchema(String name, JsonNode propertyNode, String description) {
         JsonNode itemsNode = propertyNode.get("items");

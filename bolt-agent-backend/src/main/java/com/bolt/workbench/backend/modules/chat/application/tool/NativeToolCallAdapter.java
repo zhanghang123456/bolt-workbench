@@ -81,19 +81,6 @@ public class NativeToolCallAdapter {
             String actionId,
             int sequenceStart,
             JsonNode arguments) {
-        ProjectActionValidationResult schemaResult = validateSchemaVersion(arguments);
-        if (schemaResult.isRejected()) {
-            return Collections.singletonList(eventMapper.actionError(
-                    traceId, runId, artifactId, actionId, sequenceStart,
-                    schemaResult.getCode(), schemaResult.getMessage()));
-        }
-        String operation = textOrNull(arguments, "operation");
-        if (!"write".equals(operation)) {
-            return Collections.singletonList(eventMapper.actionError(
-                    traceId, runId, artifactId, actionId, sequenceStart,
-                    ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
-                    "project_write_file operation must be write"));
-        }
         String filePath = textOrNull(arguments, "filePath");
         ProjectActionValidationResult pathResult = validator.validateFilePath(filePath);
         if (pathResult.isRejected()) {
@@ -117,7 +104,7 @@ public class NativeToolCallAdapter {
         long byteLength = content.getBytes(StandardCharsets.UTF_8).length;
         List<ProjectActionEventDto> events = new ArrayList<>(3);
         int seq = sequenceStart;
-        events.add(eventMapper.fileOpen(traceId, runId, artifactId, actionId, seq++, filePath, "write"));
+        events.add(eventMapper.fileOpen(traceId, runId, artifactId, actionId, seq++, filePath));
         if (!content.isEmpty()) {
             events.add(eventMapper.fileDelta(traceId, runId, artifactId, actionId, seq++, content));
         }
@@ -136,12 +123,6 @@ public class NativeToolCallAdapter {
             String actionId,
             int sequenceStart,
             JsonNode arguments) {
-        ProjectActionValidationResult schemaResult = validateSchemaVersion(arguments);
-        if (schemaResult.isRejected()) {
-            return Collections.singletonList(eventMapper.actionError(
-                    traceId, runId, artifactId, actionId, sequenceStart,
-                    schemaResult.getCode(), schemaResult.getMessage()));
-        }
         String command = textOrNull(arguments, "command");
         ProjectActionValidationResult commandResult = validator.validateCommand(command);
         if (commandResult.isRejected()) {
@@ -151,19 +132,6 @@ public class NativeToolCallAdapter {
         }
         return Collections.singletonList(eventMapper.shellAction(
                 traceId, runId, artifactId, actionId, sequenceStart, command, true));
-    }
-
-    /**
-     * native tool 参数必须携带冻结 schemaVersion；缺失或不匹配统一视为参数无效。
-     */
-    private ProjectActionValidationResult validateSchemaVersion(JsonNode arguments) {
-        String schemaVersion = textOrNull(arguments, "schemaVersion");
-        if (!ProjectActionToolDescriptors.SCHEMA_VERSION.equals(schemaVersion)) {
-            return ProjectActionValidationResult.rejected(
-                    ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
-                    "schemaVersion must be " + ProjectActionToolDescriptors.SCHEMA_VERSION);
-        }
-        return ProjectActionValidationResult.accepted();
     }
 
     /**

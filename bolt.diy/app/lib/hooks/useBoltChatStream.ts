@@ -10,6 +10,7 @@ import {
 export interface UseBoltChatStreamOptions {
   api?: string;
   onEvent?: (event: BoltChatStreamEvent) => void;
+  onReset?: () => void;
 }
 
 export interface StartBoltChatStreamOptions {
@@ -57,6 +58,7 @@ export function useBoltChatStream(options: UseBoltChatStreamOptions = {}) {
 
       setEvents([]);
       setState(createInitialBoltChatStreamState());
+      options.onReset?.();
 
       const response = await fetch(api, {
         method: 'POST',
@@ -98,7 +100,7 @@ export function useBoltChatStream(options: UseBoltChatStreamOptions = {}) {
         }
       }
     },
-    [api, emitEvents, stop],
+    [api, emitEvents, options, stop],
   );
 
   return {

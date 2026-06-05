@@ -7,13 +7,14 @@ import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
 
 export interface UseProjectActionEventsV2Options {
   onArtifactOpened?: (effect: Extract<ProjectActionEffect, { kind: 'artifactOpen' }>) => void;
+  onEffect?: (effect: ProjectActionEffect) => void;
 }
 
 export function useProjectActionEventsV2(
   events: BoltChatStreamEvent[] | undefined,
   options: UseProjectActionEventsV2Options = {},
 ): void {
-  const { onArtifactOpened } = options;
+  const { onArtifactOpened, onEffect } = options;
   const aggregatorRef = useRef<ProjectActionV2Aggregator | null>(null);
   const processedIndexRef = useRef(0);
 
@@ -52,6 +53,7 @@ export function useProjectActionEventsV2(
 
       for (const effect of effects) {
         applyProjectActionEffect(effect);
+        onEffect?.(effect);
 
         // artifact.opened 同时驱动聊天区 placeholder，workbench 副作用仍保持在 applyProjectActionEffect 内。
         if (effect.kind === 'artifactOpen') {
@@ -59,5 +61,5 @@ export function useProjectActionEventsV2(
         }
       }
     }
-  }, [events, onArtifactOpened]);
+  }, [events, onArtifactOpened, onEffect]);
 }

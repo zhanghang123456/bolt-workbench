@@ -1,6 +1,5 @@
 package com.bolt.workbench.backend.modules.chat.application.tool.descriptor;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,7 +14,7 @@ class ProjectActionToolDescriptorsTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     /**
-     * project_write_file schema 必须严格包含版本、写入操作、路径与完整内容字段。
+     * project_write_file schema 必须严格包含路径与完整内容字段。
      */
     @Test
     void shouldExposeStrictWriteFileSchema() throws Exception {
@@ -23,14 +22,9 @@ class ProjectActionToolDescriptorsTest {
 
         assertEquals("object", root.get("type").asText());
         assertFalse(root.get("additionalProperties").asBoolean());
-        assertEquals(ProjectActionToolDescriptors.SCHEMA_VERSION,
-                root.at("/properties/schemaVersion/enum/0").asText());
-        assertEquals("write", root.at("/properties/operation/enum/0").asText());
         assertEquals(
-                "[\"schemaVersion\",\"filePath\",\"operation\",\"content\"]",
+                "[\"filePath\",\"content\"]",
                 root.get("required").toString());
-        assertEquals(ProjectActionToolDescriptors.SCHEMA_VERSION,
-                ProjectActionToolDescriptors.WRITE_FILE.getSchemaVersion());
         assertNotNull(ProjectActionToolDescriptors.WRITE_FILE.getSchemaHash());
     }
 
@@ -42,25 +36,8 @@ class ProjectActionToolDescriptorsTest {
         JsonNode root = objectMapper.readTree(ProjectActionToolDescriptors.RUN_COMMAND.getParameterSchemaJson());
 
         assertFalse(root.get("additionalProperties").asBoolean());
-        assertEquals(ProjectActionToolDescriptors.SCHEMA_VERSION,
-                root.at("/properties/schemaVersion/enum/0").asText());
-        assertEquals("[\"schemaVersion\",\"command\"]", root.get("required").toString());
+        assertEquals("[\"command\"]", root.get("required").toString());
         assertTrue(root.at("/properties/requiresApproval").isMissingNode());
-    }
-
-    /**
-     * manifest schema 必须要求 requiredFiles string array，保证完成门禁来源是显式结构化声明。
-     */
-    @Test
-    void shouldExposeStrictManifestSchema() throws Exception {
-        JsonNode root = objectMapper.readTree(ProjectActionToolDescriptors.DECLARE_MANIFEST.getParameterSchemaJson());
-
-        assertFalse(root.get("additionalProperties").asBoolean());
-        assertEquals(ProjectActionToolDescriptors.SCHEMA_VERSION,
-                root.at("/properties/schemaVersion/enum/0").asText());
-        assertEquals("array", root.at("/properties/requiredFiles/type").asText());
-        assertEquals("string", root.at("/properties/requiredFiles/items/type").asText());
-        assertEquals("[\"schemaVersion\",\"requiredFiles\"]", root.get("required").toString());
     }
 
     /**

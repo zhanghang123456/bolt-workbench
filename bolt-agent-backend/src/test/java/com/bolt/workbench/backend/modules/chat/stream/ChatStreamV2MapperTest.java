@@ -49,4 +49,24 @@ class ChatStreamV2MapperTest {
                 "message", "Provider unavailable",
                 "recoverable", true), event.getData());
     }
+
+    /**
+     * step 事件中的 stepStatus 必须只落四态，避免重新引入额外中间态名称。
+     */
+    @Test
+    void shouldMapAgentStepStatusesUsingFourStateOnly() {
+        ChatStreamEvent created = mapper.agentStepCreated("run-1", 1);
+        ChatStreamEvent waiting = mapper.agentStepWaitingForObservation("run-1", 1, 2);
+        ChatStreamEvent observed = mapper.agentStepObserved("run-1", 1);
+        ChatStreamEvent failed = mapper.agentStepFailed("run-1", 1, "runtime_error", "runtime_error");
+
+        assertEquals("CREATED", created.getData().get("stepStatus"));
+        assertEquals("WAITING_FOR_OBSERVATION", waiting.getData().get("stepStatus"));
+        assertEquals("COMPLETED", observed.getData().get("stepStatus"));
+        assertEquals("FAILED", failed.getData().get("stepStatus"));
+        assertEquals("run-1", created.getData().get("runId"));
+        assertEquals("run-1", waiting.getData().get("runId"));
+        assertEquals("run-1", observed.getData().get("runId"));
+        assertEquals("run-1", failed.getData().get("runId"));
+    }
 }

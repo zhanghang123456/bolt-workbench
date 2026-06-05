@@ -50,13 +50,13 @@ X-Bolt-Chat-Stream: v2
 - v2 主路径不得输出 legacy `x-vercel-ai-data-stream: v1` header，也不得输出 `0:` / `2:` / `8:` / `d:` legacy 前缀行。
 - v2 frame 必须使用 `event: <type>` + `data: <json>` + 空行；`data.protocolVersion` 固定为 `2`。
 - v2 主路径至少覆盖 `run.started`、`message.delta`、`message.completed`、`run.completed`、`run.failed` 与 `project.action.*` 事件。
+- 若启用 ReAct step additive 事件，只允许输出 `agent.step.started`、`agent.step.waiting_observation`、`agent.step.observed`、`agent.step.completed`，且 `stepStatus` 只能取 `CREATED`、`WAITING_FOR_OBSERVATION`、`COMPLETED`、`FAILED`。
 - `project.action.file.delta` 是 build 模式文件增量写入主路径；前端主路径不得依赖 `useChat.data -> useProjectActionEvents` 或 legacy 文本 `<boltArtifact>` / `<boltAction>` parser。
 - raw OpenAI-compatible SSE 主链路启用 native ProjectAction 时，provider 请求体需要携带 `tools`；`tool_calls[].function.arguments` 仍只进入后端 accumulator，不进入前端事件。
-- build/native 模式的 tools 集合至少包含：
-  - `project_declare_manifest`
+- build/native 模式的 active tools 集合只包含：
   - `project_write_file`
   - `project_run_command`
-- `project_declare_manifest` 只作为后端完成门禁事实来源，不向前端 project.action 事件层直接映射 UI 动作。
+- `project_write_file` 参数当前固定包含 `filePath`、`content`；整文件写入/替换语义由工具名本身表达。
 - 显式 `/api/chat/legacy` 可继续保留旧响应头与 AI SDK data stream body，用于隔离兼容；不得作为 `/api/chat` 的长期回退路径。
 - Context progress / `chatRun` metadata / `contextSnapshotId` 等旧 annotation 语义如需继续兼容，应以 v2 安全事件或 additive metadata 表达；不得要求旧前端必须消费 `chatRun` 或 `contextSnapshotId`。
 
@@ -64,6 +64,7 @@ X-Bolt-Chat-Stream: v2
 
 - 一个 `/api/chat` 请求默认对应一个 ChatRun；continuation segment 不单独创建新的 Conversation 或 ChatRun。
 - 一个 ChatRun 最多关联一个 primary ContextSnapshot；ChatRun 应能通过 `contextSnapshotId` 快速定位该 primary snapshot。
+- `agent_chat_run.mode` 已废弃，不再作为 ChatRun 事实字段，也不得在代码、数据库或文档中重新引入。
 - Context 模块可以引用 `ChatRunId` / `ChatConversationId` / `ChatMessageId` 值对象，但不得调用 Chat 应用服务，也不得直接变更 ChatRun 状态。
 - ChatRun 状态集合固定为：
   - `CREATED`
@@ -129,11 +130,7 @@ X-Bolt-Chat-Stream: v2
 - continuation 续写必须复用同一 ChatRun，并累计 usage。
 - continuation 续写段不得重新调用 `ContextPreparationApplicationService`；复用第一次 context preparation 产物。
 - build/native 模式下，当主模型返回 `finishReason=tool_calls` 时，不得直接等价为业务完成。
-- native build 完成判定必须基于同一 ChatRun 内的 manifest 与已成功写入文件：
-  - 先由 `project_declare_manifest` 声明 required files
-  - 再由后端校验 `project_write_file` 成功写入的文件集合
-  - 只有 required files 全部完成后才允许 `run.completed`
-- command-only、no-tool、只写部分 required files 的响应必须进入受控 repair/continuation 或稳定失败码；不得直接 `run.completed`。
+- native build 的唯一闭环语义是“首轮 action / 命令建议下发 -> 前端真实执行 -> observation 回传 -> 后端续步或收口”；不得再以 manifest gate 或 required-files gate 判定 `run.completed`。
 
 ## Required Regression Checks
 
@@ -148,9 +145,7 @@ X-Bolt-Chat-Stream: v2
 - provider/credential 错误进入失败路径，错误结构兼容，partial message 策略正确。
 - cancellation flag 可把 run 标记为 `CANCELLED`，释放 runtime state，并输出取消 metadata/error。
 - `finishReason=length` 续写保持同一 run，不提前 completed，最终 assistant message 只保存一次，usage 累计。
-- build/native 下仅声明 manifest 或仅返回 command 时不能 `run.completed`。
-- build/native 下缺失 required files 时会进入受控 repair；达到上限后返回稳定失败码。
-- build/native 下 required files 全部写完后才 `run.completed`。
+- build/native 下 observation 回传是续步与收口唯一事实来源；不得再依赖 manifest 或 required files gate。
 - 数据库事实链路无孤儿 run、孤儿 message。
 
 ## Forbidden Patterns

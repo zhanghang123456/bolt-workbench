@@ -55,9 +55,8 @@ class ChatMainPromptAdapterTest {
         assertThat(rendered)
                 .startsWith("You are Bolt")
                 .contains("CRITICAL NATIVE TOOL CALLING REQUIREMENTS")
-                .contains("Ignore legacy text-protocol or XML-like project instructions")
-                .contains("zero native tool calls is invalid")
-                .doesNotContain("stale <project_write_file> text protocol");
+                .contains("MUST use native tool calls whenever you create or modify project files")
+                .doesNotContain("project_declare_manifest");
         verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID), eq(PromptTemplateType.CHAT_SYSTEM),
                 any(PromptRenderContext.class), anyMap(), any());
     }
@@ -69,19 +68,8 @@ class ChatMainPromptAdapterTest {
         assertThat(rendered)
                 .startsWith("You are Bolt")
                 .contains("MUST use native tool calls")
-                .contains("Ignore legacy text-protocol or XML-like project instructions");
+                .doesNotContain("project_declare_manifest");
         verify(promptAdapter).render(eq(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID),
-                eq(PromptTemplateType.CHAT_SYSTEM), any(PromptRenderContext.class), anyMap(), any());
-    }
-
-    @Test
-    void shouldNotAppendProjectActionRepairFragment() {
-        String rendered = adapter.renderSystemPrompt(command("default"), state(), "", "", null);
-
-        assertThat(rendered)
-                .startsWith("You are Bolt")
-                .contains("CRITICAL NATIVE TOOL CALLING REQUIREMENTS");
-        verify(promptAdapter, never()).render(eq(PromptTemplates.PROJECT_ACTION_REPAIR_FRAGMENT_ID),
                 eq(PromptTemplateType.CHAT_SYSTEM), any(PromptRenderContext.class), anyMap(), any());
     }
 

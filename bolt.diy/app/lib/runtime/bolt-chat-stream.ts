@@ -2,6 +2,10 @@ export type BoltChatStreamKnownEventName =
   | 'run.started'
   | 'run.completed'
   | 'run.failed'
+  | 'agent.step.started'
+  | 'agent.step.waiting_observation'
+  | 'agent.step.observed'
+  | 'agent.step.completed'
   | 'message.delta'
   | 'message.completed'
   | 'tool.call.started'
@@ -54,13 +58,20 @@ export interface BoltChatProjectActionData extends BoltChatBaseData {
   sequence: number;
   title?: string;
   path?: string;
-  operation?: string;
   delta?: string;
   byteLength?: number;
   sha256?: string;
   command?: string;
   requiresApproval?: boolean;
   riskLevel?: string;
+}
+
+export interface BoltChatAgentStepData extends BoltChatBaseData {
+  stepIndex: number;
+  stepStatus: 'CREATED' | 'WAITING_FOR_OBSERVATION' | 'COMPLETED' | 'FAILED';
+  toolCallCount?: number;
+  stopReason?: string;
+  failureCode?: string;
 }
 
 export interface BoltChatErrorData extends BoltChatBaseData {
@@ -75,6 +86,10 @@ export type BoltChatStreamEvent =
   | { event: 'run.started'; data: BoltChatRunData }
   | { event: 'run.completed'; data: BoltChatRunData }
   | { event: 'run.failed'; data: BoltChatErrorData }
+  | { event: 'agent.step.started'; data: BoltChatAgentStepData }
+  | { event: 'agent.step.waiting_observation'; data: BoltChatAgentStepData }
+  | { event: 'agent.step.observed'; data: BoltChatAgentStepData }
+  | { event: 'agent.step.completed'; data: BoltChatAgentStepData }
   | { event: 'message.delta'; data: BoltChatMessageDeltaData }
   | { event: 'message.completed'; data: BoltChatMessageCompletedData }
   | { event: 'tool.call.started'; data: BoltChatToolCallData }
@@ -105,10 +120,16 @@ export interface BoltChatStreamState {
   ignoredUnknownEvents: string[];
 }
 
+export type BoltChatAgentStepEvent = Extract<BoltChatStreamEvent, { event: `agent.step.${string}` }>;
+
 const KNOWN_EVENTS = new Set<string>([
   'run.started',
   'run.completed',
   'run.failed',
+  'agent.step.started',
+  'agent.step.waiting_observation',
+  'agent.step.observed',
+  'agent.step.completed',
   'message.delta',
   'message.completed',
   'tool.call.started',

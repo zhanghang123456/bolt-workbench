@@ -9,7 +9,10 @@ import com.bolt.workbench.backend.infrastructure.web.SseResponseWriter;
 import com.bolt.workbench.backend.infrastructure.web.TypedSseResponseWriter;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRunCancelResponseDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
+import com.bolt.workbench.backend.modules.chat.api.dto.observation.ChatObservationRequestDto;
+import com.bolt.workbench.backend.modules.chat.api.dto.observation.ChatObservationResponseDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
+import com.bolt.workbench.backend.modules.chat.api.mapper.observation.ChatObservationApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import lombok.RequiredArgsConstructor;
@@ -41,6 +44,7 @@ public class ChatController {
     private final FeatureFlagService featureFlagService;
     private final RequestContextExtractor requestContextExtractor;
     private final ChatApiMapper chatApiMapper;
+    private final ChatObservationApiMapper chatObservationApiMapper;
     private final SseResponseWriter sseResponseWriter;
     private final TypedSseResponseWriter typedSseResponseWriter;
     private final ChatRunStateGateway chatRunStateGateway;
@@ -87,6 +91,23 @@ public class ChatController {
         return Mono.fromRunnable(() -> chatRunStateGateway.markCancelled(normalizedRunId))
                 .subscribeOn(Schedulers.boundedElastic())
                 .thenReturn(new ChatRunCancelResponseDto(normalizedRunId, true));
+    }
+
+    /**
+     * observation 回传只做 DTO 映射与应用层调用，幂等与步进校验统一交给 react 子层。
+     */
+    @PostMapping(path = "/runs/{runId}/observations", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<ChatObservationResponseDto> submitObservation(
+            @PathVariable String runId,
+            @RequestBody Mono<ChatObservationRequestDto> requestBody) {
+        if (!featureFlagService.useSpringForChat()) {
+            return Mono.error(new BizException(ErrorCodes.ROUTE_NOT_ENABLED, CHAT_ROUTE_DISABLED_MESSAGE));
+        }
+        return requestBody
+                .switchIfEmpty(Mono.error(new BizException(ErrorCodes.INVALID_REQUEST, "Request body is required")))
+                .map(request -> chatObservationApiMapper.toSubmitCommand(runId, request))
+                .map(chatApplicationService::submitObservation)
+                .map(chatObservationApiMapper::toResponse);
     }
 
     /**

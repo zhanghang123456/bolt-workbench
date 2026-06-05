@@ -21,7 +21,7 @@ import static org.mockito.Mockito.when;
 class ChatNativeToolGateTest {
 
     /**
-     * build 默认 native：总开关与 native-tools 开启时输出 BASIC_SET descriptors。
+     * build 默认 native：总开关与 native-tools 开启时输出 ACTIVE_SET descriptors。
      */
     @Test
     void shouldOpenGateWhenFlagEnabledAndCapabilitySupported() {
@@ -36,9 +36,9 @@ class ChatNativeToolGateTest {
         ChatNativeToolSelection selection = gate.select(profile);
 
         assertTrue(selection.isNativeEnabled());
-        assertEquals(ProjectActionToolDescriptors.BASIC_SET.size(), selection.getToolDescriptors().size());
+        assertEquals(ProjectActionToolDescriptors.ACTIVE_SET.size(), selection.getToolDescriptors().size());
         assertEquals(
-                ProjectActionToolDescriptors.BASIC_SET.get(0).getName(),
+                ProjectActionToolDescriptors.ACTIVE_SET.get(0).getName(),
                 selection.getToolDescriptors().get(0).getName());
     }
 
@@ -137,7 +137,7 @@ class ChatNativeToolGateTest {
     }
 
     /**
-     * validator 拒绝 BASIC_SET 时 native mode 必须 disabled，避免下发不完整 descriptors。
+     * validator 拒绝 ACTIVE_SET 时 native mode 必须 disabled，避免下发不完整 descriptors。
      */
     @Test
     void shouldFallbackWhenValidatorRejectsDescriptors() {
@@ -145,7 +145,7 @@ class ChatNativeToolGateTest {
         when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ProjectActionValidator validator = mock(ProjectActionValidator.class);
-        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.BASIC_SET))
+        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.ACTIVE_SET))
                 .thenReturn(ProjectActionValidationResult.rejected("TOOL_DESCRIPTOR_INVALID", "forced reject"));
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService, validator);
 
@@ -160,7 +160,7 @@ class ChatNativeToolGateTest {
     }
 
     /**
-     * validator 接受 BASIC_SET 时 gate 仍委托 resolver 输出 native 路径。
+     * validator 接受 ACTIVE_SET 时 gate 仍委托 resolver 输出 native 路径。
      */
     @Test
     void shouldOpenGateWhenValidatorAccepts() {
@@ -168,13 +168,13 @@ class ChatNativeToolGateTest {
         when(featureFlagService.useProjectActionEvents()).thenReturn(true);
         when(featureFlagService.useProjectActionNativeTools()).thenReturn(true);
         ProjectActionValidator validator = mock(ProjectActionValidator.class);
-        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.BASIC_SET))
+        when(validator.validateMinimalToolDescriptorSet(ProjectActionToolDescriptors.ACTIVE_SET))
                 .thenReturn(ProjectActionValidationResult.accepted());
         ChatNativeToolGate gate = new ChatNativeToolGate(featureFlagService, validator);
 
         ChatNativeToolSelection selection = gate.select(CapabilitySupport.SUPPORTED);
 
         assertTrue(selection.isNativeEnabled());
-        assertEquals(ProjectActionToolDescriptors.BASIC_SET.size(), selection.getToolDescriptors().size());
+        assertEquals(ProjectActionToolDescriptors.ACTIVE_SET.size(), selection.getToolDescriptors().size());
     }
 }

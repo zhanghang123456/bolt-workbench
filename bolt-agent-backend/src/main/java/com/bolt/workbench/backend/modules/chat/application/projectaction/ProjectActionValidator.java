@@ -263,7 +263,7 @@ public class ProjectActionValidator {
     }
 
     /**
-     * native descriptor 出闸校验：在向 LLM gateway 下发前确认 BASIC_SET 名称与严格 schema 必备字段。
+     * native descriptor 出闸校验：在向 LLM gateway 下发前确认 ACTIVE_SET 名称与严格 schema 必备字段。
      * 任何缺失都返回拒绝；上游只能关闭 native mode，不得自动回退文本项目动作协议。
      */
     public ProjectActionValidationResult validateMinimalToolDescriptorSet(
@@ -294,36 +294,21 @@ public class ProjectActionValidator {
                         "tool descriptor schema must not be blank: " + name);
             }
             switch (name) {
-                case ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST -> {
-                    if (!schema.contains("\"schemaVersion\"")
-                            || !schema.contains("\"requiredFiles\"")
-                            || !schema.contains("\"type\": \"array\"")
-                            || !schema.contains("\"items\"")
+                case ProjectActionToolDescriptors.PROJECT_WRITE_FILE -> {
+                    if (!schema.contains("\"filePath\"")
+                            || !schema.contains("\"content\"")
                             || !schema.contains("\"additionalProperties\"")) {
                         return ProjectActionValidationResult.rejected(
                                 CODE_TOOL_DESCRIPTOR_INVALID,
-                                "project_declare_manifest schema must declare requiredFiles string array");
-                    }
-                }
-                case ProjectActionToolDescriptors.PROJECT_WRITE_FILE -> {
-                    if (!schema.contains("\"schemaVersion\"")
-                            || !schema.contains("\"filePath\"")
-                            || !schema.contains("\"operation\"")
-                            || !schema.contains("\"content\"")
-                            || !schema.contains("\"additionalProperties\"")
-                            || !schema.contains("\"write\"")) {
-                        return ProjectActionValidationResult.rejected(
-                                CODE_TOOL_DESCRIPTOR_INVALID,
-                                "project_write_file schema must declare strict project-action.v1 write fields");
+                                "project_write_file schema must declare strict write-file fields");
                     }
                 }
                 case ProjectActionToolDescriptors.PROJECT_RUN_COMMAND -> {
-                    if (!schema.contains("\"schemaVersion\"")
-                            || !schema.contains("\"command\"")
+                    if (!schema.contains("\"command\"")
                             || !schema.contains("\"additionalProperties\"")) {
                         return ProjectActionValidationResult.rejected(
                                 CODE_TOOL_DESCRIPTOR_INVALID,
-                                "project_run_command schema must declare strict project-action.v1 command fields");
+                                "project_run_command schema must declare strict command fields");
                     }
                 }
                 default -> {
@@ -333,12 +318,11 @@ public class ProjectActionValidator {
                 }
             }
         }
-        if (!seen.contains(ProjectActionToolDescriptors.PROJECT_DECLARE_MANIFEST)
-                || !seen.contains(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+        if (!seen.contains(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
                 || !seen.contains(ProjectActionToolDescriptors.PROJECT_RUN_COMMAND)) {
             return ProjectActionValidationResult.rejected(
                     CODE_TOOL_DESCRIPTOR_INVALID,
-                    "BASIC_SET must contain project_declare_manifest, project_write_file and project_run_command");
+                    "ACTIVE_SET must contain project_write_file and project_run_command");
         }
         return ProjectActionValidationResult.accepted();
     }

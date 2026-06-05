@@ -160,7 +160,6 @@ public class DatabasePromptTemplateBootstrapSeeder {
             return Map.of(
                     "protocol", "native-project-action-tools-v1",
                     "nativeToolMode", true,
-                    "toolDescriptorVersion", "project-action.v1",
                     "tools", List.of("project_write_file", "project_run_command"));
         }
         if (key.startsWith("chat.main")) {

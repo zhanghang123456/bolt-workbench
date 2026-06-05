@@ -2,7 +2,7 @@
 {"event":"tool.call.started","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","toolCallId":"tool-1","toolName":"project_action","status":"started"}}
 {"event":"tool.call.delta","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","toolCallId":"tool-1","toolName":"project_action","status":"streaming"}}
 {"event":"project.action.artifact.opened","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","artifactId":"artifact-1","actionId":"artifact-1","sequence":1,"title":"Create app"}}
-{"event":"project.action.file.opened","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","artifactId":"artifact-1","actionId":"action-1","sequence":2,"path":"src/App.tsx","operation":"create"}}
+{"event":"project.action.file.opened","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","artifactId":"artifact-1","actionId":"action-1","sequence":2,"path":"src/App.tsx"}}
 {"event":"project.action.file.delta","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","artifactId":"artifact-1","actionId":"action-1","sequence":3,"delta":"export default function App() {"}}
 {"event":"project.action.file.delta","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","artifactId":"artifact-1","actionId":"action-1","sequence":4,"delta":" return 'hi'; }"}}
 {"event":"project.action.file.closed","data":{"protocolVersion":2,"traceId":"trace-build","runId":"run-build","artifactId":"artifact-1","actionId":"action-1","sequence":5,"path":"src/App.tsx","byteLength":44,"sha256":"a66c4f8f1d0c8a6b14e87b7e630056f8cb115bdfa27a7909b37220f4fdb2e02f"}}

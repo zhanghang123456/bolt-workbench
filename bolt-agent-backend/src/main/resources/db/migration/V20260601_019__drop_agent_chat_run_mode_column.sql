@@ -1,0 +1,2 @@
+ALTER TABLE IF EXISTS agent_chat_run
+    DROP COLUMN IF EXISTS mode;

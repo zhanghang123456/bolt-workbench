@@ -78,7 +78,7 @@ public class LowRiskPromptAdapter {
     }
 
     /**
-     * 标准链路成功时记录 prompt 来源、版本与 hash，完整内容仅在 DEBUG 输出。
+     * 标准链路成功时仅记录 prompt 摘要，避免中间渲染内容重复打印到终端。
      */
     private void logRenderedPrompt(
             PromptTemplateId templateId,
@@ -94,17 +94,15 @@ public class LowRiskPromptAdapter {
                 versionName,
                 renderResult == null ? null : renderResult.renderedContentHash(),
                 renderedContent == null ? 0 : renderedContent.length());
-        log.debug("Prompt rendered content templateId={} content={}", templateId.value(), renderedContent);
     }
 
     /**
-     * fallback 路径保留可观测性；source 表示触发 fallback 的解析结果或异常路径。
+     * fallback 路径同样只记录摘要，避免服务端兜底模板正文重复暴露。
      */
     private void logFallbackPrompt(PromptResolutionSource source, String fallbackContent) {
         log.info("Prompt fallback rendered source={} length={}",
                 source,
                 fallbackContent == null ? 0 : fallbackContent.length());
-        log.debug("Prompt fallback content source={} content={}", source, fallbackContent);
     }
 
     /**

@@ -204,7 +204,6 @@ class ProjectActionValidatorTest {
                 .actionId("1")
                 .type(ProjectActionType.FILE)
                 .filePath("src/App.tsx")
-                .operation("write")
                 .content("hello")
                 .build();
         assertTrue(validator.validate(action).isAccepted());
@@ -228,7 +227,7 @@ class ProjectActionValidatorTest {
         assertEquals(ProjectActionValidator.CODE_UNSUPPORTED_ACTION_TYPE, result.getCode());
     }
 
-    // ----- T07 第三阶段：MINIMAL_SET 出闸校验 -----
+    // ----- T07 第三阶段：ACTIVE_SET 出闸校验 -----
 
     @Test
     void shouldAcceptFrozenMinimalToolDescriptorSet() {

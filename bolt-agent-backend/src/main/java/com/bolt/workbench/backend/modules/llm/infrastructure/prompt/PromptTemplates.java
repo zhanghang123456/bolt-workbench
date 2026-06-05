@@ -1,15 +1,15 @@
 package com.bolt.workbench.backend.modules.llm.infrastructure.prompt;
 
-import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextPromptTemplateIds;
-import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
-import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
-import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
-import com.bolt.workbench.backend.modules.llm.domain.PromptRendererType;
-
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+
+import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextPromptTemplateIds;
+import com.bolt.workbench.backend.modules.llm.domain.PromptRendererType;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
+import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateType;
 
 /**
  * 固化阶段 1.3 所需模板，确保 prompt 不再散落在调用方。
@@ -25,9 +25,6 @@ public final class PromptTemplates {
     public static final PromptTemplateId CHAT_MAIN_SYSTEM_OPTIMIZED_ID = PromptTemplateId.of("chat.main.system.optimized");
     public static final PromptTemplateId PROMPT_ENHANCER_ID = PromptTemplateId.of("llm.prompt-enhancer");
     public static final PromptTemplateId LLM_DIRECT_CALL_ID = PromptTemplateId.of("llm.direct-call");
-    /** 已退役的 ProjectAction Repair 提示增量段模板 id，仅保留给历史 seed/审计路径识别。 */
-    public static final PromptTemplateId PROJECT_ACTION_REPAIR_FRAGMENT_ID =
-            PromptTemplateId.of("chat.main.project-action.repair-fragment");
     /**
      * Chat main 完整 WebContainer 运行时约束片段，由后端 registry 渲染后按配置追加。
      */
@@ -66,16 +63,11 @@ public final class PromptTemplates {
             Native project tools are available when the user's request requires creating or modifying project files.
 
             CRITICAL NATIVE TOOL CALLING REQUIREMENTS:
-            - Native project tool mode is active. 
+            - Native project tool mode is active.
             - You MUST use native tool calls whenever you create or modify project files.
-            - For every implementation request that requires file changes, call project_declare_manifest exactly once before writing files. The manifest must list every required workspace-relative file for this run.
-            - In the same response, after project_declare_manifest, immediately call project_write_file for the required files. Do not stop after declaring the manifest.
             - Call project_write_file for every source or config file with complete file content.
             - Call project_run_command for project setup, install, start, or verification command suggestions.
-            - Do not use project_run_command to scaffold files instead of writing the required project files.
-            - Do not describe file creation in normal text instead of calling tools.
-            - Do not wrap file content in markdown fences.
-            - A run is only complete after all files declared in project_declare_manifest have been written with project_write_file.
+            - After all file writing and modifications are complete, you need to call `project_run_command` to start the project.
             - Visible explanatory prose is optional and must never replace native tool calls.""";
 
     private static final String CHAT_MAIN_SYSTEM_ORIGINAL_CONTENT = CHAT_MAIN_SYSTEM_CONTENT + "\n\n" + """
@@ -83,10 +75,6 @@ public final class PromptTemplates {
 
     private static final String CHAT_MAIN_SYSTEM_OPTIMIZED_CONTENT = CHAT_MAIN_SYSTEM_CONTENT + "\n\n" + """
             Optimized profile: keep prose short, avoid repeating unchanged context, and prioritize actionable next steps.""";
-
-    /** 已退役 repair fragment 原文；保留空内容，避免历史引用回退到 XML-like 修复协议。 */
-    private static final String PROJECT_ACTION_REPAIR_FRAGMENT_CONTENT =
-            "";
 
     /**
      * WebContainer 运行时约束原文，来自前端 getSystemPrompt 的 system_constraints 运行时文本。
@@ -398,12 +386,6 @@ public final class PromptTemplates {
                         ph("message"),
                         IN_MEMORY_TEMPLATE_VERSION),
                 new PromptTemplate(
-                        PROJECT_ACTION_REPAIR_FRAGMENT_ID,
-                        PromptTemplateType.CHAT_SYSTEM,
-                        PROJECT_ACTION_REPAIR_FRAGMENT_CONTENT,
-                        PromptRendererType.RAW,
-                        IN_MEMORY_TEMPLATE_VERSION),
-                new PromptTemplate(
                         CHAT_MAIN_RUNTIME_CONSTRAINTS_ID,
                         PromptTemplateType.CHAT_SYSTEM,
                         RUNTIME_CONSTRAINTS_FRAGMENT_CONTENT,
@@ -445,14 +427,6 @@ public final class PromptTemplates {
      */
     public static String fallbackContent(PromptTemplateId id) {
         return findBuiltInContent(id, CHAT_MAIN_SYSTEM_CONTENT);
-    }
-
-    /**
-     * 返回 ProjectAction Repair 提示增量段原文。
-     * 与 v1 增量段保持独立查询路径，便于后续按 id 单独替换或埋点。
-     */
-    public static String projectActionRepairFragment() {
-        return findBuiltInContent(PROJECT_ACTION_REPAIR_FRAGMENT_ID, PROJECT_ACTION_REPAIR_FRAGMENT_CONTENT);
     }
 
     /**

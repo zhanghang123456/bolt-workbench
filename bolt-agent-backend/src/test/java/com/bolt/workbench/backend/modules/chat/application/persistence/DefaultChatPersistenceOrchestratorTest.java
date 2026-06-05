@@ -197,7 +197,6 @@ class DefaultChatPersistenceOrchestratorTest {
                 .nativeAcceptedActionCount(1)
                 .nativeRejectedActionCount(0)
                 .nativeToolSchemaHash("schema-hash")
-                .nativeToolSchemaVersion("project-action.v1")
                 .nativeFilePaths(List.of("src/App.tsx"))
                 .nativeContentHashes(List.of("content-hash"))
                 .build();

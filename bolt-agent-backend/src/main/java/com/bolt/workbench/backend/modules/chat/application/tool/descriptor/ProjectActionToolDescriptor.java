@@ -17,9 +17,6 @@ public class ProjectActionToolDescriptor {
     /** 工具用途描述，透传给 provider 作为 native tool 的说明文本。 */
     String description;
 
-    /** 工具参数契约版本，当前固定为 project-action.v1。 */
-    String schemaVersion;
-
     /** 工具参数 JSON Schema 严格定义，validator 仍是最终安全边界。 */
     String parameterSchemaJson;
 

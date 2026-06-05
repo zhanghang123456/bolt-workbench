@@ -65,8 +65,7 @@ class OpenAiCompatibleRawStreamClientTest {
                 .parameters(JsonObjectSchema.builder()
                         .description("Create file")
                         .addStringProperty("filePath", "path")
-                        .addEnumProperty("operation", List.of("write"), "operation")
-                        .required("filePath", "operation")
+                        .required("filePath")
                         .additionalProperties(false)
                         .build())
                 .build();
@@ -92,6 +91,5 @@ class OpenAiCompatibleRawStreamClientTest {
         assertEquals(false, parameters.get("additionalProperties"));
         Map<String, Object> properties = (Map<String, Object>) parameters.get("properties");
         assertTrue(properties.containsKey("filePath"));
-        assertEquals(List.of("write"), ((Map<String, Object>) properties.get("operation")).get("enum"));
     }
 }
