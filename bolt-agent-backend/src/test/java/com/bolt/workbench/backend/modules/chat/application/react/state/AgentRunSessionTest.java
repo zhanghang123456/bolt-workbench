@@ -4,70 +4,73 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
+import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
 import java.util.List;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class AgentRunSessionTest {
 
-    /**
-     * step 从创建到等待 observation 再到完成，必须只使用四态中的合法值。
-     */
     @Test
-    void shouldUseFourStateOnlyDuringObservationFlow() {
+    void shouldUseFourStateOnlyDuringToolResultFlow() {
         AgentRunSession session = new AgentRunSession("run-1", 3);
-        session.createStep(1, "plan", List.of());
+        session.createStep(1, assistantToolCallMessage(), List.of(), Set.of("tool-1"), "run-1-step-1-tools-tool-1");
 
         assertEquals(AgentStepStatus.CREATED, session.getStep(1).getStatus());
 
-        session.waitForObservation(1);
+        session.waitForToolResults(1);
         assertEquals(AgentStepStatus.WAITING_FOR_OBSERVATION, session.getStep(1).getStatus());
 
-        AgentObservationAcceptResult acceptResult = session.acceptObservation(
-                AgentObservationBatch.builder()
+        AgentToolResultAcceptResult acceptResult = session.acceptToolResults(
+                AgentToolResultBatch.builder()
                         .stepIndex(1)
-                        .batchId("batch-1")
-                        .results(List.of())
-                        .build(),
-                "done");
+                        .submissionId("run-1-step-1-tools-tool-1")
+                        .toolResults(List.of(AgentToolResultItem.builder()
+                                .toolCallId("tool-1")
+                                .status("success")
+                                .build()))
+                        .build());
 
         assertFalse(acceptResult.isDuplicate());
         assertEquals(AgentStepStatus.COMPLETED, session.getStep(1).getStatus());
     }
 
-    /**
-     * 重复 observation 只能确认幂等命中，不能再次推进当前 step。
-     */
     @Test
-    void shouldDeduplicateObservationByRunStepAndBatch() {
+    void shouldDeduplicateToolResultsByRunStepAndSubmissionId() {
         AgentRunSession session = new AgentRunSession("run-1", 3);
-        session.createStep(1, "plan", List.of());
-        session.waitForObservation(1);
+        session.createStep(1, assistantToolCallMessage(), List.of(), Set.of("tool-1"), "run-1-step-1-tools-tool-1");
+        session.waitForToolResults(1);
 
-        AgentObservationBatch batch = AgentObservationBatch.builder()
+        AgentToolResultBatch batch = AgentToolResultBatch.builder()
                 .stepIndex(1)
-                .batchId("batch-1")
-                .results(List.of())
+                .submissionId("run-1-step-1-tools-tool-1")
+                .toolResults(List.of(AgentToolResultItem.builder()
+                        .toolCallId("tool-1")
+                        .status("success")
+                        .build()))
                 .build();
 
-        AgentObservationAcceptResult first = session.acceptObservation(batch, "done");
-        AgentObservationAcceptResult second = session.acceptObservation(batch, "done");
+        AgentToolResultAcceptResult first = session.acceptToolResults(batch);
+        AgentToolResultAcceptResult second = session.acceptToolResults(batch);
 
         assertFalse(first.isDuplicate());
         assertTrue(second.isDuplicate());
         assertEquals(AgentStepStatus.COMPLETED, second.getStepStatus());
     }
 
-    /**
-     * 运行异常时当前 step 必须落到 FAILED，不允许额外中间态残留。
-     */
     @Test
     void shouldFailCurrentStepUsingFailedStatusOnly() {
         AgentRunSession session = new AgentRunSession("run-1", 3);
-        session.createStep(1, "plan", List.of());
+        session.createStep(1, assistantToolCallMessage(), List.of(), Set.of(), null);
 
         session.failRun(1, AgentStopReason.RUNTIME_ERROR, "runtime_error", "boom");
 
         assertEquals(AgentStepStatus.FAILED, session.getStep(1).getStatus());
         assertEquals(AgentStopReason.RUNTIME_ERROR, session.getRunState().getStopReason());
+    }
+
+    private ChatMessage assistantToolCallMessage() {
+        return new ChatMessage("assistant-1", ChatMessageRole.ASSISTANT, "plan", List.of(), List.of(), List.of(), java.util.Map.of());
     }
 }

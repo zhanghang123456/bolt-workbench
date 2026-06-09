@@ -199,6 +199,7 @@ public class ProviderModelFactoryRouter {
                 .modelName(runtimeProfile.getModel())
                 .baseUrl(resolveRequiredBaseUrl(runtimeProfile, "https://api.deepseek.com", false))
                 .apiKey(requireApiKey(runtimeProfile))
+                .returnThinking(true)
                 .build();
     }
 
@@ -210,6 +211,8 @@ public class ProviderModelFactoryRouter {
                 .modelName(runtimeProfile.getModel())
                 .baseUrl(resolveRequiredBaseUrl(runtimeProfile, "https://api.deepseek.com", false))
                 .apiKey(requireApiKey(runtimeProfile))
+                .returnThinking(true)
+                .accumulateToolCallId(false)
                 .build();
     }
 

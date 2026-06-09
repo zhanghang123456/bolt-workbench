@@ -35,13 +35,12 @@ public class DeepseekProviderAdapter extends AbstractModelProviderAdapter implem
                 ProviderDescriptor.builder()
                         .name("Deepseek")
                         .displayName("DeepSeek")
-                        .apiKeyLink("https://platform.deepseek.com/apiKeys")
+                        .apiKeyLink("https://platform.deepseek.com/")
                         .openAiCompatible(true)
                         .capabilities(new ProviderCapabilities(true, true, true, true, false, true))
                         .build(),
                 ProviderRuntimeConfig.builder()
                         .defaultBaseUrl("https://api.deepseek.com")
-                        .apiTokenEnvKey("DEEPSEEK_API_KEY")
                         .supportsCustomBaseUrl(true)
                         .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.CREDENTIAL_REQUIRED)
                         .build(),

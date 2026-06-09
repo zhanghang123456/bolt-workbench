@@ -140,8 +140,9 @@ class ProviderAdapterTest {
 
     @Test
     void shouldFallbackOpenAiLikeToLegacyModelsSettingAndRewriteDockerUrl() {
+        // OpenAI-like 目录回退只依赖后端透传的 raw settings，本地地址改写仍由 LocalRuntimeUrlResolver 负责。
         MockEnvironment environment = new MockEnvironment().withProperty("RUNNING_IN_DOCKER", "true");
-        OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter(objectMapper, environment);
+        OpenAiCompatibleProviderAdapter adapter = new OpenAiCompatibleProviderAdapter(objectMapper);
         LocalRuntimeUrlResolver resolver = new LocalRuntimeUrlResolver(environment);
 
         var models = adapter.fetchDynamicModels(ProviderCredentialContext.builder()

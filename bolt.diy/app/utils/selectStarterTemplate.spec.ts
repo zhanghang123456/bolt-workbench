@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getTemplates } from './selectStarterTemplate';
+import { getTemplates, selectStarterTemplate } from './selectStarterTemplate';
+import type { ProviderInfo } from '~/types/model';
+
+const provider = {
+  name: 'OpenAI',
+  staticModels: [],
+} as ProviderInfo;
 
 describe('getTemplates', () => {
   afterEach(() => {
@@ -33,5 +39,33 @@ describe('getTemplates', () => {
     expect(result?.hiddenContext).toContain('TEMPLATE INSTRUCTIONS:');
     expect(result?.hiddenContext).toContain('- README.md');
     expect(result?.hiddenContext).toContain('Now that the Template is imported please continue with my original request');
+  });
+
+  it('selectStarterTemplate 改调新专用路由，且请求体不再携带 system/apiKeys', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ template: 'Vite React', title: 'Todo App' }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await selectStarterTemplate({
+      message: 'Build a todo app',
+      model: 'gpt-4.1',
+      provider,
+    });
+
+    expect(result).toEqual({ template: 'Vite React', title: 'Todo App' });
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/starter-templates/select',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'Build a todo app',
+          model: 'gpt-4.1',
+          provider: { name: 'OpenAI' },
+        }),
+      }),
+    );
   });
 });

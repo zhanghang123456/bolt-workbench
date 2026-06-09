@@ -1,9 +1,9 @@
 package com.bolt.workbench.backend.modules.chat.application.react.policy;
 
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentObservationBatch;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentObservationResult;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunState;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStopReason;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultBatch;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultItem;
 import org.springframework.stereotype.Component;
 
 /**
@@ -20,23 +20,23 @@ public class AgentStepStopPolicy {
     }
 
     /**
-     * 当前 run 还要继续下一步时检查 maxSteps 与 observation 中的失败结果。
+     * 当前 run 还要继续下一步时检查 maxSteps 与 tool results 中的失败结果。
      */
-    public AgentStopReason afterObservation(AgentRunState runState, AgentObservationBatch observationBatch) {
+    public AgentStopReason afterToolResults(AgentRunState runState, AgentToolResultBatch toolResultBatch) {
         if (runState != null && runState.getCurrentStepIndex() != null && runState.getCurrentStepIndex() >= runState.getMaxSteps()) {
-            return hasFailure(observationBatch) ? AgentStopReason.TOOL_FAILED : AgentStopReason.MAX_STEPS_REACHED;
+            return hasFailure(toolResultBatch) ? AgentStopReason.TOOL_FAILED : AgentStopReason.MAX_STEPS_REACHED;
         }
         return null;
     }
 
     /**
-     * observation 结果中出现 error/timeout/cancelled 时视为工具失败事实，供上限场景收口。
+     * tool result 中出现 error/timeout/cancelled 时视为工具失败事实，供上限场景收口。
      */
-    private boolean hasFailure(AgentObservationBatch observationBatch) {
-        if (observationBatch == null || observationBatch.getResults() == null) {
+    private boolean hasFailure(AgentToolResultBatch toolResultBatch) {
+        if (toolResultBatch == null || toolResultBatch.getToolResults() == null) {
             return false;
         }
-        for (AgentObservationResult result : observationBatch.getResults()) {
+        for (AgentToolResultItem result : toolResultBatch.getToolResults()) {
             String status = result == null ? null : result.getStatus();
             if (status != null
                     && !"success".equalsIgnoreCase(status)

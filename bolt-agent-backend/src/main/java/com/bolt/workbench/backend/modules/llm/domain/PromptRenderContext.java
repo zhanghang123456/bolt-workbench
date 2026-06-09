@@ -18,7 +18,6 @@ public class PromptRenderContext {
     private String traceId;
     private String runId;
     private String conversationId;
-    private String contextSnapshotId;
     private String provider;
     private String model;
     private String locale;

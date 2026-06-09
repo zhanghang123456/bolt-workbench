@@ -17,10 +17,15 @@
 
 - `ChatModel.chat(ChatRequest)` -> `ChatResponse`
 - `ChatResponse.aiMessage().text()`
+- `ChatResponse.aiMessage().thinking()`
+- `ChatResponse.aiMessage().toolExecutionRequests()`
 - `ChatResponse.finishReason()`
 - `ChatResponse.tokenUsage()`
 - `StreamingChatModel.chat(ChatRequest, StreamingChatResponseHandler)`
 - `StreamingChatResponseHandler.onPartialResponse(String)`
+- `StreamingChatResponseHandler.onPartialThinking(PartialThinking)`
+- `StreamingChatResponseHandler.onPartialToolCall(PartialToolCall)`
+- `StreamingChatResponseHandler.onCompleteToolCall(CompleteToolCall)`
 - `StreamingChatResponseHandler.onCompleteResponse(ChatResponse)`
 - `StreamingChatResponseHandler.onError(Throwable)`
 
@@ -28,7 +33,9 @@
 
 - system prompt -> `SystemMessage.from(...)`
 - user prompt -> `UserMessage.from(...)`
-- assistant message 预留 -> `AiMessage.from(...)`
+- assistant 纯文本消息 -> `AiMessage.from(...)`
+- assistant tool-call message -> `AiMessage.builder().text(...).toolExecutionRequests(...)`
+- tool result message -> `ToolExecutionResultMessage.builder().id(toolCallId).toolName(...).text(...)`
 
 ## Request Construction Rules
 
@@ -62,6 +69,7 @@ OpenAiChatRequestParameters.builder()
 ## Response Mapping Rules
 
 - 主字段永远是 `text`
+- `thinking` 与完整 tool call 列表允许为空，但若 provider 返回则必须保留在领域结果
 - `finishReason` 允许为 null，但若有必须映射
 - `usage` 允许为 null
 - `providerMetadata` 当前只保留最小必要信息，如 `id`、`modelName`
@@ -72,10 +80,11 @@ OpenAiChatRequestParameters.builder()
 - executor 只负责：
   - `messageMapper.toRequest(...)`
   - `streamingChatModel.chat(...)`
-  - `onPartialResponse` -> `Flux<String>`
+  - token 流接口：`onPartialResponse` -> `Flux<String>`
+  - 结构化事件接口：`onPartialResponse` / `onPartialThinking` / `onPartialToolCall` / `onCompleteToolCall` -> `Flux<LlmStreamEvent>`
   - `onCompleteResponse` -> `LangChain4jResponseMapper.toDomain(...)`
   - 将 completion 结果通过上游提供的 callback 交还 application 层
-- token 流接口仍保持 `Flux<String>`，不要因为补充 completion metadata 而改成把 LangChain4j 第三方类型直接暴露给上游。
+- token 流接口仍保持 `Flux<String>`，不要因为补充 completion metadata 或 tool-result 续步而把 LangChain4j 第三方类型直接暴露给上游。
 
 ## Forbidden Patterns
 
@@ -95,3 +104,4 @@ OpenAiChatRequestParameters.builder()
 - tokenUsage 可空测试存在
 - streaming callback 顺序与 complete/error 测试存在
 - streaming completion callback 能拿到 `finishReason` 与 `usage`
+- streaming event 路径能拿到 reasoning delta、partial tool call、complete tool call

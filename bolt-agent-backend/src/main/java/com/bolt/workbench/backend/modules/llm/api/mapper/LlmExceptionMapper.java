@@ -4,7 +4,6 @@ import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.response.CommonResponseMetadataDto;
-import com.bolt.workbench.backend.modules.llm.api.dto.response.ProviderErrorResponseDto;
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.CredentialRedactor;
 import lombok.Builder;
 import lombok.Value;
@@ -23,16 +22,14 @@ public class LlmExceptionMapper {
 
     private static final String UNKNOWN_PROVIDER = "unknown";
 
-    private final LlmApiMapper llmApiMapper;
     private final CredentialRedactor credentialRedactor;
 
-    public LlmExceptionMapper(LlmApiMapper llmApiMapper) {
-        this(llmApiMapper, new CredentialRedactor());
+    public LlmExceptionMapper() {
+        this(new CredentialRedactor());
     }
 
     @Autowired
-    public LlmExceptionMapper(LlmApiMapper llmApiMapper, CredentialRedactor credentialRedactor) {
-        this.llmApiMapper = llmApiMapper;
+    public LlmExceptionMapper(CredentialRedactor credentialRedactor) {
         this.credentialRedactor = credentialRedactor;
     }
 
@@ -44,11 +41,16 @@ public class LlmExceptionMapper {
             RequestContext requestContext,
             String fallbackProvider) {
         ErrorDescriptor descriptor = describe(throwable, fallbackProvider);
-        CommonResponseMetadataDto metadata = llmApiMapper.toResponseMetadata(requestContext);
+        CommonResponseMetadataDto metadata = new CommonResponseMetadataDto(
+                requestContext == null ? null : requestContext.getTraceId(),
+                requestContext == null ? null : requestContext.getRequestId(),
+                requestContext == null || requestContext.getClientVersion() == null
+                        ? null
+                        : Map.of("clientVersion", requestContext.getClientVersion()));
         return LegacyErrorMapping.builder()
                 .status(descriptor.getStatus())
                 .message(descriptor.getMessage())
-                .body(new ProviderErrorResponseDto(
+                .body(new LegacyErrorBody(
                         true,
                         descriptor.getMessage(),
                         descriptor.getStatus().value(),
@@ -211,7 +213,18 @@ public class LlmExceptionMapper {
     public static class LegacyErrorMapping {
         HttpStatus status;
         String message;
-        ProviderErrorResponseDto body;
+        LegacyErrorBody body;
+    }
+
+    @Value
+    @Builder
+    public static class LegacyErrorBody {
+        boolean error;
+        String message;
+        int statusCode;
+        boolean retryable;
+        String provider;
+        CommonResponseMetadataDto metadata;
     }
 
     @Value

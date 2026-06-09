@@ -19,7 +19,6 @@ public class ProviderRuntimeProfile {
 
     String provider;
     String model;
-    ProviderProfileId profileId;
     ProviderConfigScope resolvedScope;
     ProviderEndpoint endpoint;
     ProviderCredentialRef credentialRef;

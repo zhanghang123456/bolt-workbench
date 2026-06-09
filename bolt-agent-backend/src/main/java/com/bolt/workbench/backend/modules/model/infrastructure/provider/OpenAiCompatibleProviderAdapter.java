@@ -7,7 +7,6 @@ import com.bolt.workbench.backend.modules.model.infrastructure.credential.Provid
 import com.bolt.workbench.backend.modules.model.infrastructure.credential.ProviderRuntimeConfig;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -17,9 +16,7 @@ import java.util.Map;
 @Component
 public class OpenAiCompatibleProviderAdapter extends AbstractModelProviderAdapter implements DynamicModelProvider {
 
-    private final Environment environment;
-
-    public OpenAiCompatibleProviderAdapter(ObjectMapper objectMapper, Environment environment) {
+    public OpenAiCompatibleProviderAdapter(ObjectMapper objectMapper) {
         super(
                 objectMapper,
                 ProviderDescriptor.builder()
@@ -28,13 +25,10 @@ public class OpenAiCompatibleProviderAdapter extends AbstractModelProviderAdapte
                         .capabilities(new ProviderCapabilities(true, true, true, true, false, true))
                         .build(),
                 ProviderRuntimeConfig.builder()
-                        .baseUrlEnvKey("OPENAI_LIKE_API_BASE_URL")
-                        .apiTokenEnvKey("OPENAI_LIKE_API_KEY")
                         .supportsCustomBaseUrl(true)
                         .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.CREDENTIAL_REQUIRED)
                         .build(),
                 List.of());
-        this.environment = environment;
     }
 
     @Override
@@ -61,15 +55,14 @@ public class OpenAiCompatibleProviderAdapter extends AbstractModelProviderAdapte
     }
 
     private List<ModelInfo> parseFallbackModels(ProviderCredentialContext context) {
-        Object fromSettings = context == null || context.getRawSettings() == null
+        Object configuredModels = context == null || context.getRawSettings() == null
                 ? null
                 : context.getRawSettings().get("openAiLikeApiModels");
-        String modelsEnv = fromSettings == null ? environment.getProperty("OPENAI_LIKE_API_MODELS") : String.valueOf(fromSettings);
-        if (modelsEnv == null || modelsEnv.isBlank()) {
+        if (configuredModels == null || String.valueOf(configuredModels).isBlank()) {
             return List.of();
         }
         List<ModelInfo> items = new ArrayList<>();
-        for (String entry : modelsEnv.split(";")) {
+        for (String entry : String.valueOf(configuredModels).split(";")) {
             String trimmed = entry.trim();
             if (trimmed.isBlank()) {
                 continue;

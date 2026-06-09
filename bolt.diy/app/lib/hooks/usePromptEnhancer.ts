@@ -18,24 +18,21 @@ export function usePromptEnhancer() {
     setInput: (value: string) => void,
     model: string,
     provider: ProviderInfo,
-    apiKeys?: Record<string, string>,
   ) => {
     setEnhancingPrompt(true);
     setPromptEnhanced(false);
 
     const originalInput = input;
-    const requestBody: any = {
-      message: input,
+    const requestBody = {
+      prompt: input,
       model,
-      provider,
+      provider: {
+        name: provider.name,
+      },
     };
 
-    if (apiKeys && Object.keys(apiKeys).length > 0) {
-      requestBody.apiKeys = apiKeys;
-    }
-
     try {
-      const response = await fetch('/api/enhancer', {
+      const response = await fetch('/api/prompt/enhance', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

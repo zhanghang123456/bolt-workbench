@@ -2,21 +2,17 @@ import { useStore } from '@nanostores/react';
 import {
   isDebugMode,
   isEventLogsEnabled,
-  promptStore,
   providersStore,
   latestBranchStore,
   autoSelectStarterTemplate,
-  enableContextOptimizationStore,
   actionRunnerDenyListEnabled,
   tabConfigurationStore,
   resetTabConfiguration as resetTabConfig,
   updateProviderSettings as updateProviderSettingsStore,
   updateLatestBranch,
   updateAutoSelectTemplate,
-  updateContextOptimization,
   updateActionRunnerDenyList,
   updateEventLogs,
-  updatePromptId,
 } from '~/lib/stores/settings';
 import { useCallback, useEffect, useState } from 'react';
 import Cookies from 'js-cookie';
@@ -52,14 +48,10 @@ export interface UseSettingsReturn {
   debug: boolean;
   enableDebugMode: (enabled: boolean) => void;
   eventLogs: boolean;
-  promptId: string;
-  setPromptId: (promptId: string) => void;
   isLatestBranch: boolean;
   enableLatestBranch: (enabled: boolean) => void;
   autoSelectTemplate: boolean;
   setAutoSelectTemplate: (enabled: boolean) => void;
-  contextOptimizationEnabled: boolean;
-  enableContextOptimization: (enabled: boolean) => void;
   actionRunnerDenyListEnabled: boolean;
   enableActionRunnerDenyList: (enabled: boolean) => void;
 
@@ -77,11 +69,9 @@ export function useSettings(): UseSettingsReturn {
   const providers = useStore(providersStore);
   const debug = useStore(isDebugMode);
   const eventLogs = useStore(isEventLogsEnabled);
-  const promptId = useStore(promptStore);
   const isLatestBranch = useStore(latestBranchStore);
   const autoSelectTemplate = useStore(autoSelectStarterTemplate);
   const [activeProviders, setActiveProviders] = useState<ProviderInfo[]>([]);
-  const contextOptimizationEnabled = useStore(enableContextOptimizationStore);
   const actionRunnerDenyList = useStore(actionRunnerDenyListEnabled);
   const tabConfiguration = useStore(tabConfigurationStore);
   const [settings, setSettings] = useState<Settings>(() => {
@@ -128,11 +118,6 @@ export function useSettings(): UseSettingsReturn {
     logStore.logSystem(`Event logs ${enabled ? 'enabled' : 'disabled'}`);
   }, []);
 
-  const setPromptId = useCallback((id: string) => {
-    updatePromptId(id);
-    logStore.logSystem(`Prompt template updated to ${id}`);
-  }, []);
-
   const enableLatestBranch = useCallback((enabled: boolean) => {
     updateLatestBranch(enabled);
     logStore.logSystem(`Main branch updates ${enabled ? 'enabled' : 'disabled'}`);
@@ -141,11 +126,6 @@ export function useSettings(): UseSettingsReturn {
   const setAutoSelectTemplate = useCallback((enabled: boolean) => {
     updateAutoSelectTemplate(enabled);
     logStore.logSystem(`Auto select template ${enabled ? 'enabled' : 'disabled'}`);
-  }, []);
-
-  const enableContextOptimization = useCallback((enabled: boolean) => {
-    updateContextOptimization(enabled);
-    logStore.logSystem(`Context optimization ${enabled ? 'enabled' : 'disabled'}`);
   }, []);
 
   // 暴露 ActionRunner 黑名单开关给设置层，便于异常误伤时保留可回退入口。
@@ -200,14 +180,10 @@ export function useSettings(): UseSettingsReturn {
     enableDebugMode,
     eventLogs,
     setEventLogs,
-    promptId,
-    setPromptId,
     isLatestBranch,
     enableLatestBranch,
     autoSelectTemplate,
     setAutoSelectTemplate,
-    contextOptimizationEnabled,
-    enableContextOptimization,
     actionRunnerDenyListEnabled: actionRunnerDenyList,
     enableActionRunnerDenyList,
     setTheme,

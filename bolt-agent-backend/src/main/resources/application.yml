@@ -30,28 +30,7 @@ bolt:
       llmcall: legacy
       enhancer: legacy
       chat: spring
-    credential:
-      priority:
-        - request
-        - cookie
-        - config
   prompt:
-    repository:
-      # 单人开发默认以项目内置 prompt 为事实源；需要在线覆盖时显式改为 database-primary。
-      primary: in-memory
-    bootstrap:
-      # DB prompt 作为可选覆盖能力，默认不在启动时 seed 内置模板到数据库。
-      enabled: false
-    snapshot:
-      # 默认不保存渲染后的 Prompt 明文，避免把上下文或敏感变量写入快照。
-      store-rendered-content: false
-    chat-main:
-      runtime-constraints:
-        enabled: true
-      database-instructions:
-        enabled: false
-      scaffold-policy:
-        enabled: false
   chat:
     native-tools:
       snapshot:
@@ -90,12 +69,6 @@ bolt:
       OpenAILike: 8192
       AmazonBedrock: 8192
       Hyperbolic: 8192
-  context:
-    enabled-default: true
-    strict-file-selection: false
-    max-context-files: 5
-    recent-message-window: 3
-    max-file-size-chars: 120000
   persistence:
     startup-check:
       enabled: true
@@ -108,23 +81,41 @@ bolt:
       run-lock-ttl: 15m
       cancellation-ttl: 30m
   provider:
-    resolution:
-      legacy-priority: after-profile
-      allow-request-body-credential: true
-      allow-cookie-credential: true
-      allow-header-credential: true
     credential:
-      profile-enabled: true
-      env-enabled: true
+      config-enabled: true
       default-enabled: true
-      legacy:
-        header-enabled: true
-        cookie-enabled: true
-        request-body-enabled: true
-  model:
-    dynamic-cache:
-      # 动态模型缓存启用 Redis + 内存双层缓存，兼顾跨实例共享与本地降级。
-      mode: composite
+      providers:
+        OpenAI:
+          enabled: ${BOLT_PROVIDER_OPENAI_ENABLED:true}
+          api-key: ${OPENAI_API_KEY:}
+          base-url: ${OPENAI_API_BASE_URL:https://api.openai.com/v1}
+        Deepseek:
+          enabled: ${BOLT_PROVIDER_DEEPSEEK_ENABLED:true}
+          api-key: ${DEEPSEEK_API_KEY:sk-83fad890e0024bd1a767567b7f7c8352}
+          base-url: ${DEEPSEEK_API_BASE_URL:https://api.deepseek.com}
+        Anthropic:
+          enabled: ${BOLT_PROVIDER_ANTHROPIC_ENABLED:true}
+          api-key: ${ANTHROPIC_API_KEY:}
+          base-url: ${ANTHROPIC_API_BASE_URL:https://api.anthropic.com/v1}
+        Google:
+          enabled: ${BOLT_PROVIDER_GOOGLE_ENABLED:true}
+          api-key: ${GOOGLE_GENERATIVE_AI_API_KEY:}
+          base-url: ${GOOGLE_GENERATIVE_AI_BASE_URL:https://generativelanguage.googleapis.com/v1beta}
+        OpenRouter:
+          enabled: ${BOLT_PROVIDER_OPENROUTER_ENABLED:true}
+          api-key: ${OPEN_ROUTER_API_KEY:}
+          base-url: ${OPEN_ROUTER_API_BASE_URL:https://openrouter.ai/api/v1}
+        OpenAILike:
+          enabled: ${BOLT_PROVIDER_OPENAI_LIKE_ENABLED:true}
+          api-key: ${OPENAI_LIKE_API_KEY:}
+          base-url: ${OPENAI_LIKE_API_BASE_URL:}
+          open-ai-like-api-models: ${OPENAI_LIKE_API_MODELS:}
+        Ollama:
+          enabled: ${BOLT_PROVIDER_OLLAMA_ENABLED:true}
+          base-url: ${OLLAMA_API_BASE_URL:http://localhost:11434}
+        LMStudio:
+          enabled: ${BOLT_PROVIDER_LMSTUDIO_ENABLED:true}
+          base-url: ${LMSTUDIO_API_BASE_URL:http://localhost:1234}
 
 logging:
   level:

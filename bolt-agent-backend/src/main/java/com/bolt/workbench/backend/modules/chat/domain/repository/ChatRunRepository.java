@@ -33,8 +33,6 @@ public interface ChatRunRepository {
 
     void bindAssistantMessage(Long runId, Long assistantMessageId);
 
-    void bindContextSnapshot(Long runId, Long contextSnapshotId);
-
     Optional<ChatRunRecord> findById(Long runId);
 }
 

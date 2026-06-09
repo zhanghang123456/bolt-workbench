@@ -1,10 +1,9 @@
-import React, { memo, useCallback, useEffect, useState } from 'react';
+import React, { memo, useCallback } from 'react';
 import { motion } from 'framer-motion';
 import { Switch } from '~/components/ui/Switch';
 import { useSettings } from '~/lib/hooks/useSettings';
 import { classNames } from '~/utils/classNames';
 import { toast } from 'react-toastify';
-import { PromptLibrary, type ChatPromptOption } from '~/lib/common/prompt-library';
 
 interface FeatureToggle {
   id: string;
@@ -108,16 +107,11 @@ export default function FeaturesTab() {
   const {
     autoSelectTemplate,
     isLatestBranch,
-    contextOptimizationEnabled,
     eventLogs,
     setAutoSelectTemplate,
     enableLatestBranch,
-    enableContextOptimization,
     setEventLogs,
-    setPromptId,
-    promptId,
   } = useSettings();
-  const [promptOptions, setPromptOptions] = useState<ChatPromptOption[]>(PromptLibrary.getFallbackChatOptions());
 
   // Enable features by default on first load
   React.useEffect(() => {
@@ -126,54 +120,14 @@ export default function FeaturesTab() {
       enableLatestBranch(false); // Default: OFF - Don't auto-update from main branch
     }
 
-    if (contextOptimizationEnabled === undefined) {
-      enableContextOptimization(true); // Default: ON - Enable context optimization
-    }
-
     if (autoSelectTemplate === undefined) {
       setAutoSelectTemplate(true); // Default: ON - Enable auto-select templates
-    }
-
-    if (promptId === undefined) {
-      setPromptId('default'); // Default: 'default'
     }
 
     if (eventLogs === undefined) {
       setEventLogs(true); // Default: ON - Enable event logging
     }
   }, []); // Only run once on component mount
-
-  useEffect(() => {
-    let cancelled = false;
-
-    fetch('/api/prompts/chat-options')
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`Failed to load prompt options: ${response.status}`);
-        }
-
-        return response.json() as Promise<{ options?: ChatPromptOption[] }>;
-      })
-      .then((data) => {
-        if (cancelled || !Array.isArray(data.options) || data.options.length === 0) {
-          return;
-        }
-
-        setPromptOptions(data.options);
-
-        if (promptId && !data.options.some((option) => option.id === promptId)) {
-          setPromptId(data.options.find((option) => option.isDefault)?.id || data.options[0].id);
-        }
-      })
-      .catch((error) => {
-        console.warn('Using fallback prompt options', error);
-        setPromptOptions(PromptLibrary.getFallbackChatOptions());
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [promptId, setPromptId]);
 
   const handleToggleFeature = useCallback(
     (id: string, enabled: boolean) => {
@@ -190,12 +144,6 @@ export default function FeaturesTab() {
           break;
         }
 
-        case 'contextOptimization': {
-          enableContextOptimization(enabled);
-          toast.success(`Context optimization ${enabled ? 'enabled' : 'disabled'}`);
-          break;
-        }
-
         case 'eventLogs': {
           setEventLogs(enabled);
           toast.success(`Event logging ${enabled ? 'enabled' : 'disabled'}`);
@@ -206,7 +154,7 @@ export default function FeaturesTab() {
           break;
       }
     },
-    [enableLatestBranch, setAutoSelectTemplate, enableContextOptimization, setEventLogs],
+    [enableLatestBranch, setAutoSelectTemplate, setEventLogs],
   );
 
   const features = {
@@ -226,14 +174,6 @@ export default function FeaturesTab() {
         icon: 'i-ph:selection',
         enabled: autoSelectTemplate,
         tooltip: 'Enabled by default to automatically select the most appropriate starter template',
-      },
-      {
-        id: 'contextOptimization',
-        title: 'Context Optimization',
-        description: 'Optimize context for better responses',
-        icon: 'i-ph:brain',
-        enabled: contextOptimizationEnabled,
-        tooltip: 'Enabled by default for improved AI responses',
       },
       {
         id: 'eventLogs',
@@ -267,61 +207,6 @@ export default function FeaturesTab() {
         />
       )}
 
-      <motion.div
-        layout
-        className={classNames(
-          'bg-bolt-elements-background-depth-2',
-          'hover:bg-bolt-elements-background-depth-3',
-          'transition-all duration-200',
-          'rounded-lg p-4',
-          'group',
-        )}
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.3 }}
-      >
-        <div className="flex items-center gap-4">
-          <div
-            className={classNames(
-              'p-2 rounded-lg text-xl',
-              'bg-bolt-elements-background-depth-3 group-hover:bg-bolt-elements-background-depth-4',
-              'transition-colors duration-200',
-              'text-purple-500',
-            )}
-          >
-            <div className="i-ph:book" />
-          </div>
-          <div className="flex-1">
-            <h4 className="text-sm font-medium text-bolt-elements-textPrimary group-hover:text-purple-500 transition-colors">
-              Prompt Library
-            </h4>
-            <p className="text-xs text-bolt-elements-textSecondary mt-0.5">
-              Select the backend prompt template/profile for chat
-            </p>
-          </div>
-          <select
-            value={promptId}
-            onChange={(e) => {
-              setPromptId(e.target.value);
-              toast.success('Prompt template updated');
-            }}
-            className={classNames(
-              'p-2 rounded-lg text-sm min-w-[200px]',
-              'bg-bolt-elements-background-depth-3 border border-bolt-elements-borderColor',
-              'text-bolt-elements-textPrimary',
-              'focus:outline-none focus:ring-2 focus:ring-purple-500/30',
-              'group-hover:border-purple-500/30',
-              'transition-all duration-200',
-            )}
-          >
-            {promptOptions.map((x) => (
-              <option key={x.id} value={x.id}>
-                {x.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      </motion.div>
     </div>
   );
 }

@@ -32,7 +32,6 @@ public class ChatExecutionState {
     private String assistantContent;
     private String runtimeProvider;
     private String runtimeModel;
-    private String runtimeProfileId;
     private CredentialSource runtimeCredentialSource;
     private boolean responseStarted;
     private boolean errorEmitted;
@@ -177,11 +176,9 @@ public class ChatExecutionState {
     public void recordRuntimeResolution(
             String provider,
             String model,
-            String profileId,
             CredentialSource credentialSource) {
         this.runtimeProvider = provider;
         this.runtimeModel = model;
-        this.runtimeProfileId = profileId;
         this.runtimeCredentialSource = credentialSource;
     }
 

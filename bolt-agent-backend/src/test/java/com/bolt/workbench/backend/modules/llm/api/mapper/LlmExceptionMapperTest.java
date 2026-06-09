@@ -3,7 +3,6 @@ package com.bolt.workbench.backend.modules.llm.api.mapper;
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
-import com.bolt.workbench.backend.contract.parser.BoltContractMessageParser;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
@@ -15,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LlmExceptionMapperTest {
 
-    private final LlmExceptionMapper mapper = new LlmExceptionMapper(new LlmApiMapper(new BoltContractMessageParser()));
+    private final LlmExceptionMapper mapper = new LlmExceptionMapper();
 
     /**
      * 凭证类异常需要压成 legacy 401，并保留调用侧传入的 provider 名称。

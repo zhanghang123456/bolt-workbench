@@ -1,11 +1,6 @@
 import { workbenchStore } from '~/lib/stores/workbench';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
-import {
-  markStructuredFileExecuted,
-  markStructuredShellExecuted,
-  markStructuredStartExecuted,
-} from '~/lib/runtime/project-action-execution-registry';
 import { createScopedLogger } from '~/utils/logger';
 
 const logger = createScopedLogger('projectActionEffects');
@@ -71,7 +66,6 @@ export function applyProjectActionEffect(effect: ProjectActionEffect): void {
           action: { type: 'file', filePath: effect.filePath, content: effect.content },
         };
         workbenchStore.runAction(data);
-        markStructuredFileExecuted(effect.filePath);
         break;
       }
       case 'shellAction': {
@@ -85,7 +79,6 @@ export function applyProjectActionEffect(effect: ProjectActionEffect): void {
         // 当前阶段 shell action 不走审批流，收到后直接进入现有 ActionRunner 执行链路。
         workbenchStore.addAction(data);
         workbenchStore.runAction(data);
-        markStructuredShellExecuted(effect.command);
         break;
       }
       case 'startAction': {
@@ -96,7 +89,6 @@ export function applyProjectActionEffect(effect: ProjectActionEffect): void {
           action: { type: 'start', content: effect.command },
         };
         workbenchStore.addAction(data);
-        markStructuredStartExecuted(effect.command);
         break;
       }
       case 'actionError': {

@@ -75,7 +75,6 @@
 - `original`、`optimized` 是后端 profile id，分别映射到 `chat.main.system.original` 与 `chat.main.system.optimized`。
 - Chat 主 Prompt 进入版本化链路时，变量至少包含 legacy `system`、`contextBuffer`、`provider`、`model`，以保证 DB Prompt 可以包装旧 system prompt 而不是替代全部旧约束。
 - Chat 主 Prompt snapshot 的 `runId` 必须优先使用真实 `ChatExecutionState.runId`；没有真实 DB runId 时才 fallback 到 requestId。
-- `contextSnapshotId` 只能作为 additive metadata/变量参与，不得要求旧前端消费。
 - Chat 主 Prompt render 任意异常必须回退服务端内置 fallback，不能破坏 `/api/chat` stream。
 - Chat 主 Prompt 的 native-tools 模板使用 `chat.main.system.native-tools`，output contract 记录 native ProjectAction tools 参数结构；其他聊天模板不得要求 legacy `<boltArtifact>/<boltAction>` 输出协议。
 
@@ -150,7 +149,7 @@ PromptResolutionService
 - Render 覆盖：RAW、SIMPLE_PLACEHOLDER、optional variable、missing required variable、MUSTACHE reserved failure。
 - Snapshot 覆盖：runId 查询、敏感变量脱敏、长变量截断、storeRenderedContent=false、best-effort failure 不阻断。
 - Low-risk adapter 覆盖：render 成功、emergency default fallback、RuntimeException fallback。
-- Chat main 覆盖：缺省 promptId 解析 `chat.main.system`；`original/optimized` 解析后端 profile；真实 runId 优先；contextSnapshotId 传递；异常回退服务端 fallback；fragment 走 registry。
+- Chat main 覆盖：缺省 promptId 解析 `chat.main.system`；`original/optimized` 解析后端 profile；真实 runId 优先；异常回退服务端 fallback；fragment 走 registry。
 - Frontend 覆盖：Settings 拉取 `/api/prompts/chat-options`；后端失败仅用静态 metadata fallback；`/api/chat` 不发送前端生成 system prompt。
 - Publication 覆盖：create draft、publish、upsert binding、rollback binding、disable binding、cache invalidation。
 - Admin API 覆盖：feature flag disabled 返回 `PROMPT_ADMIN_DISABLED`；enabled 后只走 internal/admin 路径。

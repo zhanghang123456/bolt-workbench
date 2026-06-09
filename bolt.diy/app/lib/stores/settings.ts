@@ -254,12 +254,13 @@ export const isDebugMode = atom(false);
 const SETTINGS_KEYS = {
   LATEST_BRANCH: 'isLatestBranch',
   AUTO_SELECT_TEMPLATE: 'autoSelectTemplate',
-  CONTEXT_OPTIMIZATION: 'contextOptimizationEnabled',
   EVENT_LOGS: 'isEventLogsEnabled',
-  PROMPT_ID: 'promptId',
   DEVELOPER_MODE: 'isDeveloperMode',
   ACTION_RUNNER_DENY_LIST: 'bolt.frontend.action-runner.deny-list.enabled',
 } as const;
+
+const RETIRED_LOCAL_STORAGE_KEYS = ['contextOptimizationEnabled', 'promptId'];
+const RETIRED_COOKIE_KEYS = ['apiKeys'];
 
 // Initialize settings from localStorage or defaults
 const getInitialSettings = () => {
@@ -284,23 +285,35 @@ const getInitialSettings = () => {
   return {
     latestBranch: getStoredBoolean(SETTINGS_KEYS.LATEST_BRANCH, false),
     autoSelectTemplate: getStoredBoolean(SETTINGS_KEYS.AUTO_SELECT_TEMPLATE, true),
-    contextOptimization: getStoredBoolean(SETTINGS_KEYS.CONTEXT_OPTIMIZATION, true),
     eventLogs: getStoredBoolean(SETTINGS_KEYS.EVENT_LOGS, true),
     actionRunnerDenyList: getStoredBoolean(SETTINGS_KEYS.ACTION_RUNNER_DENY_LIST, true),
-    promptId: isBrowser ? localStorage.getItem(SETTINGS_KEYS.PROMPT_ID) || 'default' : 'default',
     developerMode: getStoredBoolean(SETTINGS_KEYS.DEVELOPER_MODE, false),
   };
 };
+
+// 页面初始化时清理已退役设置，避免旧 prompt/context/api key 持久化继续影响新链路。
+const clearRetiredPersistence = () => {
+  if (!isBrowser) {
+    return;
+  }
+
+  RETIRED_LOCAL_STORAGE_KEYS.forEach((key) => localStorage.removeItem(key));
+  RETIRED_COOKIE_KEYS.forEach((key) => {
+    document.cookie = `${key}=; path=/; max-age=0`;
+  });
+};
+
+if (isBrowser) {
+  clearRetiredPersistence();
+}
 
 // Initialize stores with persisted values
 const initialSettings = getInitialSettings();
 
 export const latestBranchStore = atom<boolean>(initialSettings.latestBranch);
 export const autoSelectStarterTemplate = atom<boolean>(initialSettings.autoSelectTemplate);
-export const enableContextOptimizationStore = atom<boolean>(initialSettings.contextOptimization);
 export const isEventLogsEnabled = atom<boolean>(initialSettings.eventLogs);
 export const actionRunnerDenyListEnabled = atom<boolean>(initialSettings.actionRunnerDenyList);
-export const promptStore = atom<string>(initialSettings.promptId);
 
 // Helper functions to update settings with persistence
 export const updateLatestBranch = (enabled: boolean) => {
@@ -313,11 +326,6 @@ export const updateAutoSelectTemplate = (enabled: boolean) => {
   localStorage.setItem(SETTINGS_KEYS.AUTO_SELECT_TEMPLATE, JSON.stringify(enabled));
 };
 
-export const updateContextOptimization = (enabled: boolean) => {
-  enableContextOptimizationStore.set(enabled);
-  localStorage.setItem(SETTINGS_KEYS.CONTEXT_OPTIMIZATION, JSON.stringify(enabled));
-};
-
 export const updateEventLogs = (enabled: boolean) => {
   isEventLogsEnabled.set(enabled);
   localStorage.setItem(SETTINGS_KEYS.EVENT_LOGS, JSON.stringify(enabled));
@@ -327,11 +335,6 @@ export const updateEventLogs = (enabled: boolean) => {
 export const updateActionRunnerDenyList = (enabled: boolean) => {
   actionRunnerDenyListEnabled.set(enabled);
   localStorage.setItem(SETTINGS_KEYS.ACTION_RUNNER_DENY_LIST, JSON.stringify(enabled));
-};
-
-export const updatePromptId = (id: string) => {
-  promptStore.set(id);
-  localStorage.setItem(SETTINGS_KEYS.PROMPT_ID, id);
 };
 
 // Initialize tab configuration from localStorage or defaults

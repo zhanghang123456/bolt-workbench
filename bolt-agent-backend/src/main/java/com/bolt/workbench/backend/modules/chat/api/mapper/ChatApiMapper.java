@@ -4,7 +4,6 @@ import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.normalizer.ChatRequestNormalizer;
-import com.bolt.workbench.backend.modules.chat.contract.parser.LegacyChatRequestCompatibilityMapper;
 import org.springframework.stereotype.Component;
 
 /**
@@ -13,13 +12,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class ChatApiMapper {
 
-    private final LegacyChatRequestCompatibilityMapper compatibilityMapper;
     private final ChatRequestNormalizer chatRequestNormalizer;
 
-    public ChatApiMapper(
-            LegacyChatRequestCompatibilityMapper compatibilityMapper,
-            ChatRequestNormalizer chatRequestNormalizer) {
-        this.compatibilityMapper = compatibilityMapper;
+    public ChatApiMapper(ChatRequestNormalizer chatRequestNormalizer) {
         this.chatRequestNormalizer = chatRequestNormalizer;
     }
 
@@ -27,6 +22,6 @@ public class ChatApiMapper {
      * 把请求体与真实请求上下文收口成应用层命令，后续 controller 只负责接线。
      */
     public ChatExecutionCommand toExecutionCommand(ChatRequestDto request, RequestContext requestContext) {
-        return chatRequestNormalizer.normalize(compatibilityMapper.map(request, requestContext));
+        return chatRequestNormalizer.normalize(request, requestContext);
     }
 }

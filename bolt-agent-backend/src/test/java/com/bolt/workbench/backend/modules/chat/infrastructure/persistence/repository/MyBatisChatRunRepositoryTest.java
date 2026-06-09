@@ -114,18 +114,6 @@ class MyBatisChatRunRepositoryTest {
         verify(mapper).update(po);
     }
 
-    @Test
-    void bindContextSnapshotStoresDedicatedColumnAndExtraJson() {
-        AgentChatRunPo po = runPo(ChatRunStatus.STREAMING.name());
-        when(mapper.selectOneById(1001L)).thenReturn(po);
-
-        repository.bindContextSnapshot(1001L, 3003L);
-
-        assertEquals(3003L, po.getContextSnapshotId());
-        assertTrue(po.getExtraJson().contains("contextSnapshotId"));
-        assertTrue(po.getExtraJson().contains("3003"));
-    }
-
     private AgentChatRunPo runPo(String status) {
         return AgentChatRunPo.builder()
                 .id(1001L)

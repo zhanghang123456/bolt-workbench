@@ -2,96 +2,88 @@ package com.bolt.workbench.backend.modules.chat.application.react.orchestration;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
-import com.bolt.workbench.backend.modules.chat.application.react.dispatch.AgentObservationMessageAssembler;
+import com.bolt.workbench.backend.modules.chat.application.react.dispatch.AgentToolResultMessageAssembler;
 import com.bolt.workbench.backend.modules.chat.application.react.policy.AgentStepStopPolicy;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentObservationBatch;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentObservationResult;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStepState;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStopReason;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolCallSnapshot;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultBatch;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultItem;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult;
+import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumulator;
 import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamV2Mapper;
 import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
+import com.bolt.workbench.backend.modules.llm.domain.LlmToolCall;
+import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.UUID;
+import java.util.Map;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
- * 默认 ReAct 编排器负责 step 四态、observation 等待与下一步续跑，不直接触碰 Web DTO。
+ * 默认 ReAct 编排器负责 step 四态、tool result 等待与下一步续跑，不直接触碰 Web DTO。
  */
 @Service
 @RequiredArgsConstructor
 public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
 
     private final ChatStreamV2Mapper chatStreamV2Mapper;
-    private final AgentObservationMessageAssembler agentObservationMessageAssembler;
+    private final AgentToolResultMessageAssembler agentToolResultMessageAssembler;
     private final AgentStepStopPolicy agentStepStopPolicy;
+    private final ChatUsageAccumulator chatUsageAccumulator;
 
-    /**
-     * 以递归方式推进 step，保证同一 run 在 observation 到达前保持打开状态。
-     */
     @Override
     public Flux<ChatStreamEvent> orchestrate(ChatReactExecutionContext context) {
         return executeStep(context, context.getInitialMessages(), 1);
     }
 
-    /**
-     * 单个 step 先创建四态快照，再执行 LLM 规划段并决定是否等待 observation 或直接结束。
-     */
     private Flux<ChatStreamEvent> executeStep(
             ChatReactExecutionContext context,
             List<ChatMessage> messages,
             int stepIndex) {
         AgentRunSession runSession = context.getRunSession();
         StepAccumulator accumulator = new StepAccumulator();
-        AgentStepState stepState = runSession.createStep(stepIndex, null, List.of());
+        runSession.createStep(stepIndex, null, List.of(), Set.of(), null);
         Flux<ChatStreamEvent> createdEvent = Flux.just(chatStreamV2Mapper.agentStepCreated(
                 runSession.getRunState().getRunId(),
                 stepIndex));
         Flux<ChatStreamEvent> planEvents = streamPlanningSegments(
                 context,
                 messages,
-                stepState,
                 accumulator,
                 context.getPreparedExecutionFactory().apply(messages));
         return Flux.concat(createdEvent, planEvents)
-                .concatWith(Mono.defer(() -> finalizeStep(context, messages, stepState, accumulator, stepIndex)).flatMapMany(events -> events))
+                .concatWith(Mono.defer(() -> finalizeStep(context, messages, accumulator, stepIndex)).flatMapMany(events -> events))
                 .onErrorResume(error -> emitStepFailure(context, stepIndex, error));
     }
 
-    /**
-     * 规划段默认沿用当前 PreparedExecution，命中 length 续写时只在本 step 内继续，不额外创建中间态。
-     */
     private Flux<ChatStreamEvent> streamPlanningSegments(
             ChatReactExecutionContext context,
             List<ChatMessage> messages,
-            AgentStepState stepState,
             StepAccumulator accumulator,
             LlmCallApplicationService.PreparedExecution preparedExecution) {
         return context.getLlmStreamFactory()
                 .apply(preparedExecution)
                 .takeUntilOther(cancellationSignal(context))
-                .concatMap(event -> mapLlmEvent(context, stepState, accumulator, event))
-                .concatWith(Flux.defer(() -> continuePlanningIfNecessary(context, messages, stepState, accumulator)));
+                .concatMap(event -> mapLlmEvent(context, accumulator, event))
+                .concatWith(Flux.defer(() -> continuePlanningIfNecessary(context, messages, accumulator)));
     }
 
-    /**
-     * TEXT_DELTA 继续走 message.delta，tool 事件只记录最小 batch 摘要并透传现有 `tool.call.*`。
-     */
     private Flux<ChatStreamEvent> mapLlmEvent(
             ChatReactExecutionContext context,
-            AgentStepState stepState,
             StepAccumulator accumulator,
             LlmStreamEvent event) {
         if (event == null || event.getType() == null) {
@@ -101,23 +93,39 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         return switch (event.getType()) {
             case TEXT_DELTA -> {
                 String delta = event.getDelta();
-                accumulator.appendAssistantDecision(delta);
+                accumulator.appendAssistantText(delta);
                 executionState.appendAssistantContent(delta);
                 executionState.recordSegment();
                 yield Flux.just(chatStreamV2Mapper.messageDelta(resolveAssistantMessageId(executionState), delta));
             }
-            case REASONING_DELTA, USAGE -> Flux.empty();
+            case REASONING_DELTA -> Flux.empty();
+            case USAGE -> {
+                accumulateUsage(executionState, event.getUsage());
+                yield Flux.empty();
+            }
             case TOOL_CALL_STARTED -> {
-                accumulator.addToolCall(event.getToolCallId(), event.getToolName());
+                accumulator.startToolCall(event.getToolCallId(), event.getToolCallIndex(), event.getToolName());
                 yield Flux.just(chatStreamV2Mapper.toolCallStarted(event.getToolCallId(), event.getToolName()));
             }
-            case TOOL_CALL_ARGUMENTS_DELTA -> Flux.fromIterable(mapSupplementalEvents(context, event));
+            case TOOL_CALL_ARGUMENTS_DELTA -> {
+                accumulator.appendToolArguments(
+                        event.getToolCallId(),
+                        event.getToolCallIndex(),
+                        event.getToolName(),
+                        event.getArgumentsDelta());
+                yield Flux.fromIterable(mapSupplementalEvents(context, event));
+            }
             case TOOL_CALL_COMPLETED -> {
+                accumulator.completeToolCall(
+                        event.getToolCallId(),
+                        event.getToolCallIndex(),
+                        event.getToolName(),
+                        event.getArgumentsDelta());
                 executionState.recordNativeToolCalls(1);
                 List<ChatStreamEvent> supplementalEvents = mapSupplementalEvents(context, event);
-                ToolCallFailureResult toolFailure = resolveAutoObservationFailure(context, event);
-                if (toolFailure != null && toolFailure.shouldAutoObservation()) {
-                    accumulator.recordAutoObservationFailure(toObservationBatch(stepState.getStepIndex(), toolFailure));
+                ToolCallFailureResult toolFailure = resolveAutoToolResultFailure(context, event);
+                if (toolFailure != null && toolFailure.shouldAutoToolResult()) {
+                    accumulator.recordSyntheticToolResultBatch(toToolResultBatch(context, accumulator, toolFailure));
                 }
                 yield Flux.concat(
                         Flux.fromIterable(supplementalEvents),
@@ -134,15 +142,18 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         };
     }
 
-    /**
-     * 无 tool call 时按 continuation 计划在本 step 内续写；一旦出现 tool batch 就交给 observation 闭环。
-     */
+    private void accumulateUsage(ChatExecutionState executionState, LlmUsage nextUsage) {
+        if (executionState == null || nextUsage == null) {
+            return;
+        }
+        executionState.setUsage(chatUsageAccumulator.accumulate(executionState.getUsage(), nextUsage));
+    }
+
     private Flux<ChatStreamEvent> continuePlanningIfNecessary(
             ChatReactExecutionContext context,
             List<ChatMessage> messages,
-            AgentStepState stepState,
             StepAccumulator accumulator) {
-        if (!accumulator.getToolBatch().isEmpty()) {
+        if (accumulator.hasToolCalls()) {
             return Flux.empty();
         }
         if (context.getContinuationPlanner() == null) {
@@ -158,24 +169,17 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         return streamPlanningSegments(
                 context,
                 continuationPlan.nextMessages(),
-                stepState,
                 accumulator,
                 context.getPreparedExecutionFactory().apply(continuationPlan.nextMessages()));
     }
 
-    /**
-     * 规划段结束后根据是否有 tool batch 在四态之间收口，并在需要时挂起等待 observation。
-     */
     private Mono<Flux<ChatStreamEvent>> finalizeStep(
             ChatReactExecutionContext context,
             List<ChatMessage> messages,
-            AgentStepState stepState,
             StepAccumulator accumulator,
             int stepIndex) {
         AgentRunSession runSession = context.getRunSession();
-        ChatExecutionState executionState = context.getExecutionState();
-        stepState = runSession.getStep(stepIndex);
-        AgentStopReason assistantFinalReason = agentStepStopPolicy.assistantFinalReason(!accumulator.getToolBatch().isEmpty());
+        AgentStopReason assistantFinalReason = agentStepStopPolicy.assistantFinalReason(accumulator.hasToolCalls());
         if (assistantFinalReason != null) {
             runSession.completeStep(stepIndex, assistantFinalReason);
             runSession.completeRun(assistantFinalReason);
@@ -185,53 +189,57 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
                     stepIndex,
                     assistantFinalReason.getCode())));
         }
-        if (accumulator.getAutoObservationBatch() != null) {
-            return Mono.just(resumeAfterObservation(
-                    context,
-                    messages,
-                    accumulator.getAutoObservationBatch(),
-                    stepIndex));
+
+        ChatMessage assistantToolCallMessage = agentToolResultMessageAssembler.toAssistantToolCallMessage(
+                accumulator.getAssistantText(),
+                accumulator.getStructuredToolCalls());
+        String submissionId = buildSubmissionId(
+                runSession.getRunState().getRunId(),
+                stepIndex,
+                accumulator.getExpectedToolCallIds());
+        runSession.updateStepPlan(
+                stepIndex,
+                assistantToolCallMessage,
+                accumulator.getToolSnapshots(),
+                accumulator.getExpectedToolCallIds(),
+                submissionId);
+
+        if (accumulator.getSyntheticToolResultBatch() != null) {
+            return Mono.just(resumeAfterToolResults(context, messages, accumulator.getSyntheticToolResultBatch(), stepIndex));
         }
-        return waitForObservation(context, messages, accumulator, stepIndex);
+        return waitForToolResults(context, messages, accumulator, stepIndex);
     }
 
-    /**
-     * 当前 step 进入 WAITING_FOR_OBSERVATION 后挂起，直到 observation POST 或超时/取消让 run 收口。
-     */
-    private Mono<Flux<ChatStreamEvent>> waitForObservation(
+    private Mono<Flux<ChatStreamEvent>> waitForToolResults(
             ChatReactExecutionContext context,
             List<ChatMessage> messages,
             StepAccumulator accumulator,
             int stepIndex) {
         AgentRunSession runSession = context.getRunSession();
-        runSession.updateStepPlan(stepIndex, accumulator.getAssistantDecision(), List.copyOf(accumulator.getToolBatch()));
-        Mono<AgentObservationBatch> waitingMono = runSession.waitForObservation(stepIndex)
+        Mono<AgentToolResultBatch> waitingMono = runSession.waitForToolResults(stepIndex)
                 .timeout(context.getObservationTimeout() == null ? Duration.ofMinutes(5) : context.getObservationTimeout())
                 .onErrorMap(java.util.concurrent.TimeoutException.class, error -> {
-                    runSession.failRun(stepIndex, AgentStopReason.OBSERVATION_TIMEOUT, "observation_timeout", "Observation timeout");
+                    runSession.failRun(stepIndex, AgentStopReason.OBSERVATION_TIMEOUT, "tool_result_timeout", "Tool result timeout");
                     recordStopReason(context, AgentStopReason.OBSERVATION_TIMEOUT.getCode());
-                    return new BizException(ErrorCodes.INVALID_REQUEST, "Observation timeout");
+                    return new BizException(ErrorCodes.INVALID_REQUEST, "Tool result timeout");
                 });
         Flux<ChatStreamEvent> waitingEvent = Flux.just(chatStreamV2Mapper.agentStepWaitingForObservation(
                 runSession.getRunState().getRunId(),
                 stepIndex,
-                accumulator.getToolBatch().size()));
+                accumulator.getToolSnapshots().size()));
         return Mono.just(Flux.concat(
                 waitingEvent,
-                waitingMono.flatMapMany(observationBatch -> resumeAfterObservation(context, messages, observationBatch, stepIndex))));
+                waitingMono.flatMapMany(toolResultBatch -> resumeAfterToolResults(context, messages, toolResultBatch, stepIndex))));
     }
 
-    /**
-     * observation 到达后直接以 COMPLETED 收口当前 step，并决定是否进入下一步或结束 run。
-     */
-    private Flux<ChatStreamEvent> resumeAfterObservation(
+    private Flux<ChatStreamEvent> resumeAfterToolResults(
             ChatReactExecutionContext context,
             List<ChatMessage> messages,
-            AgentObservationBatch observationBatch,
+            AgentToolResultBatch toolResultBatch,
             int stepIndex) {
         AgentRunSession runSession = context.getRunSession();
         AgentStepState stepState = runSession.getStep(stepIndex);
-        AgentStopReason nextStopReason = agentStepStopPolicy.afterObservation(runSession.getRunState(), observationBatch);
+        AgentStopReason nextStopReason = agentStepStopPolicy.afterToolResults(runSession.getRunState(), toolResultBatch);
         Flux<ChatStreamEvent> completedEvent = Flux.concat(
                 Flux.just(chatStreamV2Mapper.agentStepObserved(runSession.getRunState().getRunId(), stepIndex)),
                 Flux.just(chatStreamV2Mapper.agentStepCompleted(
@@ -244,17 +252,13 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
             recordStopReason(context, nextStopReason.getCode());
             return completedEvent;
         }
-        List<ChatMessage> nextMessages = agentObservationMessageAssembler.appendObservation(
+        List<ChatMessage> nextMessages = agentToolResultMessageAssembler.appendToolResults(
                 messages,
-                stepState.getAssistantDecision(),
-                observationBatch,
-                stepState.getObservationFeedback());
+                stepState.getAssistantToolCallMessage(),
+                toolResultBatch);
         return Flux.concat(completedEvent, executeStep(context, nextMessages, stepIndex + 1));
     }
 
-    /**
-     * assistantMessageId 在多 step 中保持稳定占位，避免前端把每个 step 误认为一条新消息。
-     */
     private String resolveAssistantMessageId(ChatExecutionState executionState) {
         if (executionState == null || executionState.getRunId() == null || executionState.getRunId().asLong() == null) {
             return "assistant-react";
@@ -262,16 +266,10 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         return "assistant-" + executionState.getRunId().asLong();
     }
 
-    /**
-     * finishReason 缺失时回退占位值，保持 usage/终态链路兼容现有 chat 行为。
-     */
     private String normalizeFinishReason(String finishReason) {
         return finishReason == null || finishReason.isBlank() ? "unknown" : finishReason;
     }
 
-    /**
-     * 统一收口 provider 错误码与错误文案，避免不同分支散落重复判空逻辑。
-     */
     private String firstNonBlank(String first, String second) {
         if (first != null && !first.isBlank()) {
             return first;
@@ -279,53 +277,47 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         return second;
     }
 
-    /**
-     * 复用外层提供的附加事件映射，保证 `project.action.*` 仍由既有安全边界生成。
-     */
     private List<ChatStreamEvent> mapSupplementalEvents(ChatReactExecutionContext context, LlmStreamEvent event) {
         return context.getSupplementalEventMapper() == null ? List.of() : context.getSupplementalEventMapper().apply(event);
     }
 
-    /**
-     * 后端已知的工具参数/语义失败直接自动回灌 observation，避免同一 run 卡在前端等待态。
-     */
-    private ToolCallFailureResult resolveAutoObservationFailure(ChatReactExecutionContext context, LlmStreamEvent event) {
+    private ToolCallFailureResult resolveAutoToolResultFailure(ChatReactExecutionContext context, LlmStreamEvent event) {
         return context.getAutoObservationFailureExtractor() == null
                 ? null
                 : context.getAutoObservationFailureExtractor().apply(event);
     }
 
-    /**
-     * 自动 observation 仅复用现有结果结构，不扩展新的 DTO 协议。
-     */
-    private AgentObservationBatch toObservationBatch(int stepIndex, ToolCallFailureResult failure) {
-        return AgentObservationBatch.builder()
-                .stepIndex(stepIndex)
-                .batchId("auto-" + UUID.randomUUID())
-                .results(List.of(AgentObservationResult.builder()
-                        .actionId(firstNonBlank(failure.getActionId(), failure.getToolCallId()))
+    private AgentToolResultBatch toToolResultBatch(
+            ChatReactExecutionContext context,
+            StepAccumulator accumulator,
+            ToolCallFailureResult failure) {
+        String toolCallId = firstNonBlank(failure.getToolCallId(), failure.getActionId());
+        Set<String> toolCallIds = toolCallId == null ? Set.of() : Set.of(toolCallId);
+        return AgentToolResultBatch.builder()
+                .stepIndex(context.getRunSession().getRunState().getCurrentStepIndex())
+                .submissionId(buildSubmissionId(
+                        context.getRunSession().getRunState().getRunId(),
+                        context.getRunSession().getRunState().getCurrentStepIndex(),
+                        toolCallIds))
+                .toolResults(List.of(AgentToolResultItem.builder()
+                        .toolCallId(toolCallId)
                         .status("error")
                         .summary(firstNonBlank(failure.getMessage(), "Tool call validation failed"))
                         .toolName(failure.getToolName())
                         .errorCode(failure.getErrorCode())
                         .errorMessage(failure.getMessage())
                         .build()))
-                .workspaceSummary(failure.getSafeArgumentsSummary())
+                .workspaceSnapshot(failure.getSafeArgumentsSummary())
+                .previewState(Map.of())
                 .build();
     }
 
-    /**
-     * run stop reason 统一经由外层记录器写回执行态，避免 react 子层直接依赖具体状态实现。
-     */
     private void recordStopReason(ChatReactExecutionContext context, String stopReason) {
         if (context.getStopReasonRecorder() != null) {
             context.getStopReasonRecorder().accept(stopReason);
         }
     }
 
-    /**
-     * 当前 step 出错时直接收口为 FAILED，并继续沿用统一的 `agent.step.completed` 终态事件。
-     */
     private Flux<ChatStreamEvent> emitStepFailure(ChatReactExecutionContext context, int stepIndex, Throwable error) {
         AgentStopReason stopReason = classifyStopReason(error);
         String failureCode = stopReason.getCode();
@@ -340,9 +332,6 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
                 .concatWith(Flux.error(error));
     }
 
-    /**
-     * 取消与运行时错误统一转换成稳定 stop reason，避免 FAILED step 再长出额外状态名。
-     */
     private AgentStopReason classifyStopReason(Throwable error) {
         if (error != null && error.getMessage() != null) {
             String message = error.getMessage().toLowerCase(java.util.Locale.ROOT);
@@ -356,55 +345,89 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         return AgentStopReason.RUNTIME_ERROR;
     }
 
-    /**
-     * 每个规划段使用新的取消信号流，避免上一步的终止信号被下一个 step 复用污染。
-     */
     private Flux<Long> cancellationSignal(ChatReactExecutionContext context) {
         return context.getCancellationSignalSupplier() == null
                 ? Flux.never()
                 : context.getCancellationSignalSupplier().get();
     }
 
-    /**
-     * step 规划期的局部累加器只记录本步文本与 tool batch，避免污染 run 级运行态。
-     */
+    private String buildSubmissionId(String runId, int stepIndex, Set<String> toolCallIds) {
+        String suffix = (toolCallIds == null || toolCallIds.isEmpty())
+                ? "none"
+                : String.join("_", toolCallIds);
+        return (runId == null ? "run" : runId) + "-step-" + stepIndex + "-tools-" + suffix;
+    }
+
     @lombok.Getter
     private static class StepAccumulator {
-        private final StringBuilder assistantDecisionBuilder = new StringBuilder();
-        private final List<AgentToolCallSnapshot> toolBatch = new ArrayList<>();
-        private AgentObservationBatch autoObservationBatch;
+        private final StringBuilder assistantTextBuilder = new StringBuilder();
+        private final Map<String, LlmToolCall> toolCallsById = new LinkedHashMap<>();
+        private AgentToolResultBatch syntheticToolResultBatch;
 
-        /**
-         * 逐段累积 assistant 文本，供 step 快照和持久化 assistant message 复用。
-         */
-        private void appendAssistantDecision(String delta) {
+        private void appendAssistantText(String delta) {
             if (delta != null) {
-                assistantDecisionBuilder.append(delta);
+                assistantTextBuilder.append(delta);
             }
         }
 
-        /**
-         * 每个 tool call 只保留 actionId 与 toolName，避免把 arguments 原文写进 step-state。
-         */
-        private void addToolCall(String actionId, String toolName) {
-            toolBatch.add(AgentToolCallSnapshot.builder()
-                    .actionId(actionId)
+        private void startToolCall(String toolCallId, Integer toolCallIndex, String toolName) {
+            toolCall(toolCallId, toolCallIndex, toolName);
+        }
+
+        private void appendToolArguments(String toolCallId, Integer toolCallIndex, String toolName, String argumentsDelta) {
+            LlmToolCall toolCall = toolCall(toolCallId, toolCallIndex, toolName);
+            String current = toolCall.getArgumentsJson() == null ? "" : toolCall.getArgumentsJson();
+            toolCall.setArgumentsJson(current + (argumentsDelta == null ? "" : argumentsDelta));
+        }
+
+        private void completeToolCall(String toolCallId, Integer toolCallIndex, String toolName, String argumentsJson) {
+            LlmToolCall toolCall = toolCall(toolCallId, toolCallIndex, toolName);
+            toolCall.setArgumentsJson(argumentsJson);
+        }
+
+        private LlmToolCall toolCall(String toolCallId, Integer toolCallIndex, String toolName) {
+            String stableId = resolveToolCallId(toolCallId, toolCallIndex);
+            return toolCallsById.computeIfAbsent(stableId, ignored -> LlmToolCall.builder()
+                    .toolCallId(stableId)
+                    .toolCallIndex(toolCallIndex)
                     .toolName(toolName)
                     .build());
         }
 
-        /**
-         * 同一步内只保留最近一次自动修正 observation，供 finalize 阶段决定直接续步。
-         */
-        private void recordAutoObservationFailure(AgentObservationBatch observationBatch) {
-            this.autoObservationBatch = observationBatch;
+        private boolean hasToolCalls() {
+            return !toolCallsById.isEmpty();
         }
 
-        /**
-         * 对外暴露拼接后的 assistant 决策文本，避免 orchestrator 自己操作 StringBuilder。
-         */
-        private String getAssistantDecision() {
-            return assistantDecisionBuilder.toString();
+        private List<AgentToolCallSnapshot> getToolSnapshots() {
+            return toolCallsById.values().stream()
+                    .map(toolCall -> AgentToolCallSnapshot.builder()
+                            .toolCallId(toolCall.getToolCallId())
+                            .toolName(toolCall.getToolName())
+                            .build())
+                    .toList();
+        }
+
+        private List<LlmToolCall> getStructuredToolCalls() {
+            return List.copyOf(toolCallsById.values());
+        }
+
+        private Set<String> getExpectedToolCallIds() {
+            return new LinkedHashSet<>(toolCallsById.keySet());
+        }
+
+        private String getAssistantText() {
+            return assistantTextBuilder.toString();
+        }
+
+        private void recordSyntheticToolResultBatch(AgentToolResultBatch toolResultBatch) {
+            this.syntheticToolResultBatch = toolResultBatch;
+        }
+
+        private String resolveToolCallId(String toolCallId, Integer toolCallIndex) {
+            if (toolCallId != null && !toolCallId.isBlank()) {
+                return toolCallId;
+            }
+            return "tool-call-" + (toolCallIndex == null ? toolCallsById.size() + 1 : toolCallIndex + 1);
         }
     }
 }

@@ -33,7 +33,6 @@ public class OpenAiProviderAdapter extends AbstractModelProviderAdapter implemen
                         .build(),
                 ProviderRuntimeConfig.builder()
                         .defaultBaseUrl("https://api.openai.com/v1")
-                        .apiTokenEnvKey("OPENAI_API_KEY")
                         .supportsCustomBaseUrl(true)
                         .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.CREDENTIAL_REQUIRED)
                         .build(),

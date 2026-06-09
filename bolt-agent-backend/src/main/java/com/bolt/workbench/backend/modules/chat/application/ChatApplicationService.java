@@ -2,8 +2,8 @@ package com.bolt.workbench.backend.modules.chat.application;
 
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.application.react.observation.AgentObservationSubmitCommand;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentObservationAcceptResult;
+import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultAcceptResult;
+import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultSubmitCommand;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import reactor.core.publisher.Flux;
 
@@ -23,7 +23,7 @@ public interface ChatApplicationService {
     Flux<ChatStreamEvent> streamV2(ChatExecutionCommand command);
 
     /**
-     * observation POST 入口：把前端执行结果交回当前 run，并继续推进等待中的 step。
+     * tool-results POST 入口：把前端执行结果交回当前 run，并继续推进等待中的 step。
      */
-    AgentObservationAcceptResult submitObservation(AgentObservationSubmitCommand command);
+    AgentToolResultAcceptResult submitToolResults(AgentToolResultSubmitCommand command);
 }

@@ -14,8 +14,6 @@ import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jStreamingLlmExecutor;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.NativeToolCallEvent;
-import com.bolt.workbench.backend.modules.llm.infrastructure.providerstream.DeepseekStreamNormalizer;
-import com.bolt.workbench.backend.modules.llm.infrastructure.providerstream.ProviderStreamClient;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogApplicationService;
 import com.bolt.workbench.backend.modules.model.application.ModelCatalogQuery;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityRequirement;
@@ -68,10 +66,6 @@ public class LlmCallApplicationService {
     private final LangChain4jLlmExecutor langChain4jLlmExecutor;
     private final LangChain4jStreamingLlmExecutor langChain4jStreamingLlmExecutor;
     private final ProviderInvocationRecorder providerInvocationRecorder;
-    /** T05：raw SSE v2 链路的 provider client，未注入时保留既有 LangChain4j 文本流降级。 */
-    private ProviderStreamClient providerStreamClient;
-    /** T05：将 provider raw SSE 归一化为内部 LlmStreamEvent，避免 chat 层接触 raw JSON。 */
-    private DeepseekStreamNormalizer deepseekStreamNormalizer;
 
     public LlmCallApplicationService(
             ModelCatalogApplicationService modelCatalogApplicationService,
@@ -112,22 +106,6 @@ public class LlmCallApplicationService {
                 langChain4jLlmExecutor,
                 langChain4jStreamingLlmExecutor,
                 ProviderInvocationRecorder.noop());
-    }
-
-    /**
-     * 可选注入 raw SSE client；测试或未配置 providerstream 时不会影响 legacy 文本流路径。
-     */
-    @Autowired(required = false)
-    public void setProviderStreamClient(ProviderStreamClient providerStreamClient) {
-        this.providerStreamClient = providerStreamClient;
-    }
-
-    /**
-     * 可选注入 DeepSeek normalizer；chat v2 通过它消费 T04 的 LlmStreamEvent。
-     */
-    @Autowired(required = false)
-    public void setDeepseekStreamNormalizer(DeepseekStreamNormalizer deepseekStreamNormalizer) {
-        this.deepseekStreamNormalizer = deepseekStreamNormalizer;
     }
 
     /**
@@ -197,15 +175,14 @@ public class LlmCallApplicationService {
     }
 
     /**
-     * T05 typed SSE v2 主链路：优先消费 provider raw SSE normalizer，降级时仅把既有文本 token 包装为 TEXT_DELTA。
+     * typed SSE v2 主链路只消费 LangChain4j streaming 结构化事件，不再保留 provider raw SSE / 自定义 normalizer。
      */
     public Flux<LlmStreamEvent> streamPreparedEvents(PreparedExecution preparedExecution) {
         PreparedExecution safePreparedExecution = requirePreparedExecution(preparedExecution);
-        if (providerStreamClient != null && deepseekStreamNormalizer != null) {
-            return deepseekStreamNormalizer.normalize(providerStreamClient.stream(safePreparedExecution));
+        if (langChain4jStreamingLlmExecutor == null) {
+            throw new BizException(ErrorCodes.INVALID_REQUEST, "Streaming executor is not configured");
         }
-        return streamPreparedExecution(safePreparedExecution, null)
-                .map(LlmStreamEvent::textDelta);
+        return langChain4jStreamingLlmExecutor.executeEvents(safePreparedExecution, safeCompletionConsumer(null));
     }
 
     /**
@@ -231,15 +208,6 @@ public class LlmCallApplicationService {
                 }
                 safeToolCallConsumer(toolCallConsumer).accept(toolCall);
             };
-            if (shouldUseSynchronousNativeToolFallback(safePreparedExecution)) {
-                return Flux.defer(() -> executeNativeToolsSynchronously(
-                        safePreparedExecution,
-                        completionConsumer,
-                        observedToolCallConsumer,
-                        attempt,
-                        recorded,
-                        toolCallCount));
-            }
             if (langChain4jStreamingLlmExecutor == null) {
                 throw new BizException(ErrorCodes.INVALID_REQUEST, "Streaming executor is not configured");
             }
@@ -263,46 +231,6 @@ public class LlmCallApplicationService {
         } catch (Throwable error) {
             providerInvocationRecorder.recordFailure(attempt, error);
             throw error;
-        }
-    }
-
-
-    /**
-     * DeepSeek can return native tool calls through the non-streaming OpenAI-compatible API, while its streaming
-     * response may be parsed by LangChain4j as ordinary text. For native ProjectAction mode, prefer synchronous
-     * tool-call completion and keep the outer SSE contract by emitting ProjectAction events after completion.
-     */
-    private boolean shouldUseSynchronousNativeToolFallback(PreparedExecution preparedExecution) {
-        return preparedExecution != null
-                && preparedExecution.getOptions() != null
-                && preparedExecution.getOptions().nativeToolModeEnabled()
-                && preparedExecution.getBridge() != null
-                && preparedExecution.getBridge().getChatModel() != null;
-    }
-
-    private Flux<String> executeNativeToolsSynchronously(
-            PreparedExecution preparedExecution,
-            Consumer<LlmTextResult> completionConsumer,
-            Consumer<NativeToolCallEvent> toolCallConsumer,
-            ProviderInvocationAttempt attempt,
-            AtomicBoolean recorded,
-            AtomicInteger toolCallCount) {
-        try {
-            LlmTextResult completion = langChain4jLlmExecutor.execute(preparedExecution, toolCallConsumer);
-            safeCompletionConsumer(completionConsumer).accept(completion);
-            if (recorded.compareAndSet(false, true)) {
-                providerInvocationRecorder.recordSuccess(
-                        attempt,
-                        toInvocationUsage(completion == null ? null : completion.getUsage()),
-                        completionMetadata(completion, preparedExecution, toolCallCount.get()));
-            }
-            String text = completion == null ? null : completion.getText();
-            return text == null || text.isEmpty() ? Flux.empty() : Flux.just(text);
-        } catch (Throwable error) {
-            if (recorded.compareAndSet(false, true)) {
-                providerInvocationRecorder.recordFailure(attempt, error);
-            }
-            return Flux.error(error);
         }
     }
 
@@ -466,30 +394,14 @@ public class LlmCallApplicationService {
         ProviderRuntimeResolutionResult resolutionResult = providerRuntimeResolutionService.resolve(ProviderRuntimeResolutionCommand.builder()
                 .requestContext(requestContext)
                 .modelSelection(selection)
-                .providerConfigRef(providerConfig)
                 .useCase(useCase)
                 .capabilityRequirement(ModelCapabilityRequirement.builder()
                         .requiresStreaming(streamOutput)
                         .build())
-                .requestBody(buildCredentialRequestBody(selection, requestBodyApiKeys, providerConfig))
                 .build());
         return requireNonNull(
                 resolutionResult == null ? null : resolutionResult.getRuntimeProfile(),
                 "runtimeProfile is required");
-    }
-
-    private Map<String, Object> buildCredentialRequestBody(
-            ModelSelection selection,
-            Map<String, String> requestBodyApiKeys,
-            ProviderConfigRefDto providerConfig) {
-        Map<String, Object> requestBody = new LinkedHashMap<>();
-        requestBody.put("provider", selection.getProvider());
-        requestBody.put("model", selection.getModel());
-        requestBody.put("apiKeys", requestBodyApiKeys == null ? Map.of() : requestBodyApiKeys);
-        if (providerConfig != null) {
-            requestBody.put("providerConfig", providerConfig);
-        }
-        return requestBody;
     }
 
     /**
@@ -568,7 +480,6 @@ public class LlmCallApplicationService {
         }
         metadata.put("provider", runtimeProfile.getProvider());
         metadata.put("model", runtimeProfile.getModel());
-        metadata.put("profileId", runtimeProfile.getProfileId() == null ? null : runtimeProfile.getProfileId().getValue());
         metadata.put("credentialSource", runtimeProfile.getCredentialRef() == null ? null : runtimeProfile.getCredentialRef().getCredentialSource());
         metadata.put("legacyUsed", runtimeProfile.usesLegacyResolution());
         appendNativeToolInvocationMetadata(metadata, preparedExecution);

@@ -3,18 +3,18 @@ import type { Message } from 'ai';
 import { useAnimate } from 'framer-motion';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
-import { useMessageParser, usePromptEnhancer, useShortcuts } from '~/lib/hooks';
+import { usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useBoltChatStream } from '~/lib/hooks/useBoltChatStream';
 import { useProjectActionEventsV2 } from '~/lib/hooks/useProjectActionEventsV2';
 import { description, useChatHistory } from '~/lib/persistence';
 import { buildArtifactPlaceholderMessage, importStarterTemplate } from '~/lib/runtime/starter-template-importer';
 import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
 import {
-  clearObservationExecutionEvents,
-  ReactObservationCoordinator,
-  recordObservationExecutionEvent,
-  type ReactObservationPendingSubmission,
-} from '~/lib/runtime/react-observation-coordinator';
+  clearToolResultExecutionEvents,
+  ReactToolResultCoordinator,
+  recordToolResultExecutionEvent,
+  type ReactToolResultPendingSubmission,
+} from '~/lib/runtime/react-tool-result-coordinator';
 import {
   applyExecutionEventToAgentRunViewState,
   createInitialAgentRunViewState,
@@ -22,7 +22,6 @@ import {
   type AgentRunViewState,
 } from '~/lib/runtime/react-step-state';
 import { chatStore } from '~/lib/stores/chat';
-import type { FileMap } from '~/lib/stores/files';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROMPT_COOKIE_KEY, PROVIDER_LIST } from '~/utils/constants';
 import { cubicEasingFn } from '~/utils/easings';
@@ -45,6 +44,7 @@ import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
 import { useMCPStore } from '~/lib/stores/mcp';
 import type { LlmErrorAlertType } from '~/types/actions';
 import { AgentStepPanel } from './agent-step-panel/AgentStepPanel';
+import { buildChatRequestPayload, buildUserMessageContent } from './chatRequest';
 
 const logger = createScopedLogger('Chat');
 
@@ -123,7 +123,7 @@ export const ChatImpl = memo(
       (project) => project.id === supabaseConn.selectedProjectId,
     );
     const supabaseAlert = useStore(workbenchStore.supabaseAlert);
-    const { activeProviders, promptId, autoSelectTemplate, contextOptimizationEnabled } = useSettings();
+    const { activeProviders, autoSelectTemplate } = useSettings();
     const [llmErrorAlert, setLlmErrorAlert] = useState<LlmErrorAlertType | undefined>(undefined);
     const [model, setModel] = useState(() => {
       const savedModel = Cookies.get('selectedModel');
@@ -135,12 +135,11 @@ export const ChatImpl = memo(
     });
     const { showChat } = useStore(chatStore);
     const [animationScope, animate] = useAnimate();
-    const [apiKeys, setApiKeys] = useState<Record<string, string>>({});
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const mcpSettings = useMCPStore((state) => state.settings);
     const currentRunIdRef = useRef<string | undefined>(undefined);
     const cancelledRunIdsRef = useRef<Set<string>>(new Set());
-    const observationCoordinatorRef = useRef<ReactObservationCoordinator | null>(null);
+    const toolResultCoordinatorRef = useRef<ReactToolResultCoordinator | null>(null);
     const [agentRunViewState, setAgentRunViewState] = useState<AgentRunViewState>(() => createInitialAgentRunViewState());
     const [agentStepPanelOpen, setAgentStepPanelOpen] = useState(false);
 
@@ -166,20 +165,20 @@ export const ChatImpl = memo(
           }
           return next;
         });
-        const submission = ensureObservationCoordinator().onChatEvent(event);
+        const submission = ensureToolResultCoordinator().onChatEvent(event);
         if (submission) {
-          void submitObservationBatch(submission).catch((submitError) => {
-            logger.error('observation submit failed', submitError);
+          void submitToolResults(submission).catch((submitError) => {
+            logger.error('tool result submit failed', submitError);
           });
         }
       },
       onReset: () => {
         const previousRunId = currentRunIdRef.current;
         if (previousRunId) {
-          clearObservationExecutionEvents(previousRunId);
-          ensureObservationCoordinator().resetRun(previousRunId);
+          clearToolResultExecutionEvents(previousRunId);
+          ensureToolResultCoordinator().resetRun(previousRunId);
         } else {
-          ensureObservationCoordinator().resetRun();
+          ensureToolResultCoordinator().resetRun();
         }
         setAgentRunViewState(createInitialAgentRunViewState());
         setAgentStepPanelOpen(false);
@@ -188,28 +187,28 @@ export const ChatImpl = memo(
     const streamAssistantMessageIdsRef = useRef<Set<string>>(new Set());
     const projectActionArtifactMessageIdsRef = useRef<Set<string>>(new Set());
 
-    const ensureObservationCoordinator = useCallback(() => {
-      if (observationCoordinatorRef.current == null) {
-        observationCoordinatorRef.current = new ReactObservationCoordinator();
+    const ensureToolResultCoordinator = useCallback(() => {
+      if (toolResultCoordinatorRef.current == null) {
+        toolResultCoordinatorRef.current = new ReactToolResultCoordinator();
       }
-      return observationCoordinatorRef.current;
+      return toolResultCoordinatorRef.current;
     }, []);
 
-    const submitObservationBatch = useCallback(
-      async (submission: ReactObservationPendingSubmission) => {
-        const response = await fetch(`/api/chat/runs/${encodeURIComponent(submission.runId)}/observations`, {
+    const submitToolResults = useCallback(
+      async (submission: ReactToolResultPendingSubmission) => {
+        const response = await fetch(`/api/chat/runs/${encodeURIComponent(submission.runId)}/tool-results`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(submission.body),
         });
 
         if (!response.ok) {
-          throw new Error(`Observation submit failed: HTTP ${response.status}`);
+          throw new Error(`Tool result submit failed: HTTP ${response.status}`);
         }
 
-        ensureObservationCoordinator().markSubmissionCompleted(submission.runId, submission.body.batchId);
+        ensureToolResultCoordinator().markSubmissionCompleted(submission.runId, submission.body.submissionId);
       },
-      [ensureObservationCoordinator],
+      [ensureToolResultCoordinator],
     );
 
     useEffect(() => {
@@ -260,34 +259,24 @@ export const ChatImpl = memo(
       logger.warn('Ignoring legacy addToolResult call on typed SSE v2 chat stream');
     }, []);
 
-    /**
-     * 首轮模板导入后显式覆盖 files，避免同一 tick 内把空工作区发给后端。
-     */
     const buildChatRequestBody = useCallback(
-      (nextMessages: Message[], options?: { filesOverride?: FileMap }) => ({
-        messages: nextMessages,
-        apiKeys,
-        files: options?.filesOverride ?? files,
-        promptId,
-        contextOptimization: contextOptimizationEnabled,
-        designScheme,
-        supabase: {
-          isConnected: supabaseConn.isConnected,
-          hasSelectedProject: !!selectedProject,
-          credentials: {
-            supabaseUrl: supabaseConn?.credentials?.supabaseUrl,
-            anonKey: supabaseConn?.credentials?.anonKey,
+      (nextMessages: Message[]) =>
+        buildChatRequestPayload({
+          messages: nextMessages,
+          model,
+          providerName: provider.name,
+          designScheme,
+          supabase: {
+            isConnected: !!supabaseConn.isConnected,
+            hasSelectedProject: !!selectedProject,
+            credentials: {
+              supabaseUrl: supabaseConn?.credentials?.supabaseUrl,
+              anonKey: supabaseConn?.credentials?.anonKey,
+            },
           },
-        },
-        maxLLMSteps: mcpSettings.maxLLMSteps,
-        model,
-        provider: { name: provider.name },
-      }),
+          maxLLMSteps: mcpSettings.maxLLMSteps,
+        }),
       [
-        apiKeys,
-        files,
-        promptId,
-        contextOptimizationEnabled,
         designScheme,
         supabaseConn,
         selectedProject,
@@ -297,13 +286,10 @@ export const ChatImpl = memo(
       ],
     );
 
-    /**
-     * typed SSE v2 主链路允许按次注入 filesOverride，用于首轮 starter template 上下文。
-     */
     const startTypedChat = useCallback(
-      async (nextMessages: Message[], options?: { filesOverride?: FileMap }) => {
+      async (nextMessages: Message[]) => {
         setLlmErrorAlert(undefined);
-        await startBoltChatStream({ body: buildChatRequestBody(nextMessages, options) });
+        await startBoltChatStream({ body: buildChatRequestBody(nextMessages) });
         logger.debug('Finished typed SSE v2 streaming');
       },
       [buildChatRequestBody, startBoltChatStream],
@@ -378,13 +364,12 @@ export const ChatImpl = memo(
         runAnimation();
         append({
           role: 'user',
-          content: `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${prompt}`,
+          content: buildUserMessageContent(prompt),
         });
       }
     }, [model, provider, searchParams]);
 
     const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
-    const { parsedMessages } = useMessageParser();
 
     /*
      * typed SSE v2 主路径直接消费 project.action.* 事件；legacy data part consumer
@@ -400,7 +385,7 @@ export const ChatImpl = memo(
           effect.kind === 'shellAction' ||
           effect.kind === 'startAction'
         ) {
-          ensureObservationCoordinator().onProjectAction(
+          ensureToolResultCoordinator().onProjectAction(
             effect.runId,
             effect.actionId,
             effect.kind === 'shellAction' || effect.kind === 'startAction'
@@ -414,7 +399,7 @@ export const ChatImpl = memo(
     useEffect(() => {
       if (currentStreamRunId) {
         currentRunIdRef.current = currentStreamRunId;
-        ensureObservationCoordinator().updateRuntimeSnapshot(currentStreamRunId, {
+        ensureToolResultCoordinator().updateRuntimeSnapshot(currentStreamRunId, {
           workspaceFiles: Object.keys(files ?? {}),
           previewState: {
             previews: workbenchStore.previews.get().map((preview) => ({
@@ -425,22 +410,22 @@ export const ChatImpl = memo(
           },
         });
       }
-    }, [currentStreamRunId, ensureObservationCoordinator, files]);
+    }, [currentStreamRunId, ensureToolResultCoordinator, files]);
 
     useEffect(() => {
       const unsubscribe = workbenchStore.subscribeExecution((event) => {
-        recordObservationExecutionEvent(event);
+        recordToolResultExecutionEvent(event);
         setAgentRunViewState((current) => applyExecutionEventToAgentRunViewState(current, event));
-        const submission = ensureObservationCoordinator().onExecutionEvent(event);
+        const submission = ensureToolResultCoordinator().onExecutionEvent(event);
         if (submission) {
-          void submitObservationBatch(submission).catch((submitError) => {
-            logger.error('observation submit failed', submitError);
+          void submitToolResults(submission).catch((submitError) => {
+            logger.error('tool result submit failed', submitError);
           });
         }
       });
 
       return unsubscribe;
-    }, [ensureObservationCoordinator, submitObservationBatch]);
+    }, [ensureToolResultCoordinator, submitToolResults]);
 
     useEffect(() => {
       if (!error) {
@@ -448,7 +433,7 @@ export const ChatImpl = memo(
       }
 
       if (currentRunIdRef.current) {
-        ensureObservationCoordinator().markRunFailed(currentRunIdRef.current);
+        ensureToolResultCoordinator().markRunFailed(currentRunIdRef.current);
       }
 
       setLlmErrorAlert({
@@ -458,7 +443,7 @@ export const ChatImpl = memo(
         provider: provider.name,
         errorType: error.retryable === false ? 'unknown' : 'network',
       });
-    }, [ensureObservationCoordinator, error, provider.name]);
+    }, [ensureToolResultCoordinator, error, provider.name]);
 
     useEffect(() => {
       if (!streamUsage) {
@@ -506,7 +491,7 @@ export const ChatImpl = memo(
       // 先通知后端写入 Redis cancel 信号，再中断浏览器本地 stream。
       if (runId && !cancelledRunIdsRef.current.has(runId)) {
         cancelledRunIdsRef.current.add(runId);
-        ensureObservationCoordinator().markRunCancelled(runId);
+        ensureToolResultCoordinator().markRunCancelled(runId);
         fetch(`/api/chat/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', keepalive: true }).catch(
           (error) => {
             logger.warn('Failed to request chat run cancellation', error);
@@ -709,14 +694,10 @@ export const ChatImpl = memo(
         setFakeLoading(true);
 
         if (autoSelectTemplate) {
-          const storedApiKeys = Cookies.get('apiKeys');
-          const latestApiKeys = storedApiKeys ? { ...apiKeys, ...JSON.parse(storedApiKeys) } : apiKeys;
-
           const { template, title } = await selectStarterTemplate({
             message: finalMessageContent,
             model,
             provider,
-            apiKeys: latestApiKeys,
           });
 
           if (template !== 'blank') {
@@ -731,7 +712,7 @@ export const ChatImpl = memo(
             });
 
             if (temResp) {
-              const userMessageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
+              const userMessageText = buildUserMessageContent(finalMessageContent);
               const attachments = uploadedFiles.length > 0 ? await filesToAttachments(uploadedFiles) : undefined;
               const timestamp = Date.now();
               const assistantMessageId = `2-${timestamp}`;
@@ -739,10 +720,6 @@ export const ChatImpl = memo(
                 messageId: assistantMessageId,
                 templateImport: temResp,
               });
-              const filesForRequest = {
-                ...files,
-                ...importedTemplate.files,
-              };
               const nextMessages: Message[] = [
                 {
                   id: `1-${timestamp}`,
@@ -759,13 +736,13 @@ export const ChatImpl = memo(
                 {
                   id: `3-${timestamp}`,
                   role: 'user',
-                  content: `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${importedTemplate.hiddenContext}`,
+                  content: importedTemplate.hiddenContext,
                   annotations: ['hidden'],
                 },
               ];
 
               setMessages(nextMessages);
-              void startTypedChat(nextMessages, { filesOverride: filesForRequest }).catch((streamError) => {
+              void startTypedChat(nextMessages).catch((streamError) => {
                 logger.error('typed SSE v2 chat stream failed', streamError);
                 setFakeLoading(false);
               });
@@ -786,7 +763,7 @@ export const ChatImpl = memo(
         }
 
         // If autoSelectTemplate is disabled or template selection failed, proceed with normal message
-        const userMessageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
+        const userMessageText = buildUserMessageContent(finalMessageContent);
         const attachments = uploadedFiles.length > 0 ? await filesToAttachments(uploadedFiles) : undefined;
         const nextMessages: Message[] = [
           {
@@ -827,7 +804,7 @@ export const ChatImpl = memo(
 
       if (modifiedFiles !== undefined) {
         const userUpdateArtifact = filesToArtifacts(modifiedFiles, `${Date.now()}`);
-        const messageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${userUpdateArtifact}${finalMessageContent}`;
+        const messageText = buildUserMessageContent(finalMessageContent, userUpdateArtifact);
 
         const attachmentOptions =
           uploadedFiles.length > 0 ? { experimental_attachments: await filesToAttachments(uploadedFiles) } : undefined;
@@ -843,7 +820,7 @@ export const ChatImpl = memo(
 
         workbenchStore.resetAllFileModifications();
       } else {
-        const messageText = `[Model: ${model}]\n\n[Provider: ${provider.name}]\n\n${finalMessageContent}`;
+        const messageText = buildUserMessageContent(finalMessageContent);
 
         const attachmentOptions =
           uploadedFiles.length > 0 ? { experimental_attachments: await filesToAttachments(uploadedFiles) } : undefined;
@@ -888,14 +865,6 @@ export const ChatImpl = memo(
       }, 1000),
       [],
     );
-
-    useEffect(() => {
-      const storedApiKeys = Cookies.get('apiKeys');
-
-      if (storedApiKeys) {
-        setApiKeys(JSON.parse(storedApiKeys));
-      }
-    }, []);
 
     const handleModelChange = (newModel: string) => {
       setModel(newModel);
@@ -948,31 +917,13 @@ export const ChatImpl = memo(
         description={description}
         importChat={importChat}
         exportChat={exportChat}
-        messages={messages.map((message, i) => {
-          if (message.role === 'user') {
-            return message;
-          }
-
-          return {
-            ...message,
-            content: parsedMessages[i] ?? message.content,
-          };
-        })}
-        enhancePrompt={() => {
-          const storedApiKeys = Cookies.get('apiKeys');
-          const latestApiKeys = storedApiKeys ? { ...apiKeys, ...JSON.parse(storedApiKeys) } : apiKeys;
-
-          return enhancePrompt(
-            input,
-            (input) => {
-              setInput(input);
-              scrollTextArea();
-            },
-            model,
-            provider,
-            latestApiKeys,
-          );
-        }}
+        messages={messages}
+        enhancePrompt={() =>
+          enhancePrompt(input, (input) => {
+            setInput(input);
+            scrollTextArea();
+          }, model, provider)
+        }
         uploadedFiles={uploadedFiles}
         setUploadedFiles={setUploadedFiles}
         imageDataList={imageDataList}

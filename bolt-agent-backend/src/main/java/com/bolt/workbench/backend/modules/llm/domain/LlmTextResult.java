@@ -5,6 +5,7 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -17,7 +18,9 @@ import java.util.Map;
 public class LlmTextResult {
 
     private String text;
+    private String thinking;
     private String finishReason;
     private LlmUsage usage;
     private Map<String, Object> providerMetadata;
+    private List<LlmToolCall> toolCalls;
 }

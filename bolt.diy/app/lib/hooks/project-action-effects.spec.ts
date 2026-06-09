@@ -9,12 +9,6 @@ const workbenchMocks = vi.hoisted(() => ({
   showWorkbenchSet: vi.fn(),
 }));
 
-const registryMocks = vi.hoisted(() => ({
-  markStructuredFileExecuted: vi.fn(),
-  markStructuredShellExecuted: vi.fn(),
-  markStructuredStartExecuted: vi.fn(),
-}));
-
 vi.mock('~/lib/stores/workbench', () => ({
   workbenchStore: {
     addAction: workbenchMocks.addAction,
@@ -26,12 +20,6 @@ vi.mock('~/lib/stores/workbench', () => ({
       set: workbenchMocks.showWorkbenchSet,
     },
   },
-}));
-
-vi.mock('~/lib/runtime/project-action-execution-registry', () => ({
-  markStructuredFileExecuted: registryMocks.markStructuredFileExecuted,
-  markStructuredShellExecuted: registryMocks.markStructuredShellExecuted,
-  markStructuredStartExecuted: registryMocks.markStructuredStartExecuted,
 }));
 
 import { applyProjectActionEffect, failProjectActionsForRun } from './project-action-effects';
@@ -94,7 +82,6 @@ describe('applyProjectActionEffect', () => {
 
     expect(workbenchMocks.addAction).toHaveBeenCalledWith(expectedData);
     expect(workbenchMocks.runAction).toHaveBeenCalledWith(expectedData);
-    expect(registryMocks.markStructuredShellExecuted).toHaveBeenCalledWith('npm install');
   });
 
   it('run.failed 终态信号按 runId 收口未完成结构化动作', () => {

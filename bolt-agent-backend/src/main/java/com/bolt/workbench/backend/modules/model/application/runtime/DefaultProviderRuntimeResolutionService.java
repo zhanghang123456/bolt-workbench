@@ -18,65 +18,42 @@ import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderConfigScope;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderFallbackPolicy;
-import com.bolt.workbench.backend.modules.model.domain.provider.ProviderProfile;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRetryPolicy;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderTimeoutPolicy;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
 /**
  * 把 profile、credential、endpoint、capability 与校验结果收敛为统一 ProviderRuntimeProfile。
  */
 @Service
+@RequiredArgsConstructor
 public class DefaultProviderRuntimeResolutionService implements ProviderRuntimeResolutionService {
 
     private final ProviderApplicationService providerApplicationService;
-    private final ProviderProfileCandidateLoader providerProfileCandidateLoader;
-    private final ProviderProfileSelector providerProfileSelector;
     private final ProviderEndpointResolver providerEndpointResolver;
     private final ProviderResolutionTraceBuilder providerResolutionTraceBuilder;
     private final ProviderCredentialResolutionService providerCredentialResolutionService;
     private final DefaultModelCapabilityApplicationService modelCapabilityApplicationService;
     private final ModelCapabilityValidationService modelCapabilityValidationService;
 
-    public DefaultProviderRuntimeResolutionService(
-            ProviderApplicationService providerApplicationService,
-            ProviderProfileCandidateLoader providerProfileCandidateLoader,
-            ProviderProfileSelector providerProfileSelector,
-            ProviderEndpointResolver providerEndpointResolver,
-            ProviderResolutionTraceBuilder providerResolutionTraceBuilder,
-            ProviderCredentialResolutionService providerCredentialResolutionService,
-            DefaultModelCapabilityApplicationService modelCapabilityApplicationService,
-            ModelCapabilityValidationService modelCapabilityValidationService) {
-        this.providerApplicationService = providerApplicationService;
-        this.providerProfileCandidateLoader = providerProfileCandidateLoader;
-        this.providerProfileSelector = providerProfileSelector;
-        this.providerEndpointResolver = providerEndpointResolver;
-        this.providerResolutionTraceBuilder = providerResolutionTraceBuilder;
-        this.providerCredentialResolutionService = providerCredentialResolutionService;
-        this.modelCapabilityApplicationService = modelCapabilityApplicationService;
-        this.modelCapabilityValidationService = modelCapabilityValidationService;
-    }
-
     /**
-     * 统一解析 provider/model/profile/credential/capability，并返回可直接交给模型工厂的 runtime profile。
+     * 统一解析 provider/model/config-only credential/capability，并返回可直接交给模型工厂的 runtime profile。
      */
     @Override
     public ProviderRuntimeResolutionResult resolve(ProviderRuntimeResolutionCommand command) {
         ProviderRuntimeResolutionCommand safeCommand = requireNonNull(command, "command is required");
         String providerName = resolveProviderName(safeCommand);
         ModelProvider provider = providerApplicationService.requireProvider(providerName);
-        List<ProviderProfileCandidate> candidates = providerProfileCandidateLoader.load(safeCommand, provider.name());
         ProviderCredentialResolutionResult credentialResolutionResult = providerCredentialResolutionService.resolve(
-                buildCredentialCommand(safeCommand, provider.name(), provider, candidates));
-        ProviderProfile selectedProfile = providerProfileSelector.select(
-                safeCommand.getProviderConfigRef(),
-                candidates,
-                credentialResolutionResult.getProfileId());
-        String modelName = resolveModelName(safeCommand.getModelSelection(), selectedProfile, provider.name());
+                ProviderCredentialResolutionCommand.builder()
+                        .provider(provider.name())
+                        .requestContext(safeCommand.getRequestContext())
+                        .runtimeConfig(provider.runtimeConfig())
+                        .build());
+        String modelName = resolveModelName(safeCommand.getModelSelection(), provider);
         ModelCapabilityProfile capabilityProfile = modelCapabilityApplicationService.getCapability(provider.name(), modelName);
         ModelCapabilityValidationResult validationResult = modelCapabilityValidationService.validate(
                 provider.name(),
@@ -89,27 +66,23 @@ public class DefaultProviderRuntimeResolutionService implements ProviderRuntimeR
         ProviderRuntimeProfile runtimeProfile = ProviderRuntimeProfile.builder()
                 .provider(provider.name())
                 .model(modelName)
-                .profileId(selectedProfile == null ? credentialResolutionResult.getProfileId() : selectedProfile.getProfileId())
-                .resolvedScope(resolveScope(selectedProfile, credentialResolutionResult))
-                .endpoint(providerEndpointResolver.resolve(provider, selectedProfile, credentialResolutionResult))
+                .resolvedScope(resolveScope(credentialResolutionResult))
+                .endpoint(providerEndpointResolver.resolve(provider, credentialResolutionResult))
                 .credentialRef(credentialResolutionResult.getCredentialRef())
                 .runtimeCredential(credentialResolutionResult.getRuntimeCredential())
                 .capability(capabilityProfile)
-                .timeoutPolicy(selectedProfile == null ? nullSafeTimeoutPolicy() : nullSafeTimeoutPolicy(selectedProfile.getTimeoutPolicy()))
-                .retryPolicy(selectedProfile == null ? ProviderRetryPolicy.disabled() : nullSafeRetryPolicy(selectedProfile.getRetryPolicy()))
-                .fallbackPolicy(selectedProfile == null ? ProviderFallbackPolicy.disabled() : nullSafeFallbackPolicy(selectedProfile.getFallbackPolicy()))
-                .dynamicModelDiscoveryAllowed(selectedProfile == null || selectedProfile.getDynamicModelDiscoveryAllowed() == null
-                        ? provider.capabilities() != null && provider.capabilities().isSupportsDynamicModels()
-                        : selectedProfile.getDynamicModelDiscoveryAllowed())
-                .fallbackAllowed(selectedProfile == null || selectedProfile.getFallbackAllowed() == null
-                        ? Boolean.FALSE
-                        : selectedProfile.getFallbackAllowed())
+                .timeoutPolicy(nullSafeTimeoutPolicy())
+                .retryPolicy(ProviderRetryPolicy.disabled())
+                .fallbackPolicy(ProviderFallbackPolicy.disabled())
+                .dynamicModelDiscoveryAllowed(Boolean.FALSE)
+                .fallbackAllowed(Boolean.FALSE)
                 .resolutionTrace(providerResolutionTraceBuilder.build(
-                        selectedProfile,
                         capabilityProfile,
                         validationResult,
                         credentialResolutionResult))
-                .providerOptions(mergeProviderOptions(selectedProfile, credentialResolutionResult))
+                .providerOptions(credentialResolutionResult.getRawSettings() == null
+                        ? Map.of()
+                        : Map.copyOf(credentialResolutionResult.getRawSettings()))
                 .build();
         return ProviderRuntimeResolutionResult.builder()
                 .runtimeProfile(runtimeProfile)
@@ -118,54 +91,30 @@ public class DefaultProviderRuntimeResolutionService implements ProviderRuntimeR
     }
 
     /**
-     * 组装 credential 子命令时透传候选与显式 profile 引用，避免下游重复解析上下文。
-     */
-    private ProviderCredentialResolutionCommand buildCredentialCommand(
-            ProviderRuntimeResolutionCommand command,
-            String provider,
-            ModelProvider resolvedProvider,
-            List<ProviderProfileCandidate> candidates) {
-        return ProviderCredentialResolutionCommand.builder()
-                .provider(provider)
-                .requestContext(command.getRequestContext())
-                .requestBody(command.getRequestBody() == null ? Map.of() : command.getRequestBody())
-                .runtimeConfig(resolvedProvider.runtimeConfig())
-                .profileCandidates(candidates == null
-                        ? List.of()
-                        : candidates.stream().map(ProviderProfileCandidate::getProfile).toList())
-                .providerConfigRef(command.getProviderConfigRef())
-                .build();
-    }
-
-    /**
-     * provider 可以来自 modelSelection 或 providerConfigRef，缺失时直接返回统一 invalid provider 错误。
+     * provider 只允许来自 modelSelection，缺失时直接返回统一 invalid provider 错误。
      */
     private String resolveProviderName(ProviderRuntimeResolutionCommand command) {
         ModelSelection selection = command.getModelSelection();
         if (selection != null && selection.getProvider() != null && !selection.getProvider().isBlank()) {
             return selection.getProvider();
         }
-        ProviderConfigRefDto providerConfigRef = command.getProviderConfigRef();
-        if (providerConfigRef != null && providerConfigRef.getProvider() != null && !providerConfigRef.getProvider().isBlank()) {
-            return providerConfigRef.getProvider();
-        }
         throw new BizException(ErrorCodes.INVALID_PROVIDER, "Provider is required");
     }
 
     /**
-     * 模型优先取显式请求值，缺失时回退到所选 profile 的 defaultModel。
+     * 模型优先取显式请求值，缺失时回退到静态目录首个模型。
      */
-    private String resolveModelName(ModelSelection modelSelection, ProviderProfile selectedProfile, String provider) {
+    private String resolveModelName(ModelSelection modelSelection, ModelProvider provider) {
         if (modelSelection != null && modelSelection.getModel() != null && !modelSelection.getModel().isBlank()) {
             return modelSelection.getModel();
         }
-        if (selectedProfile != null && selectedProfile.getDefaultModel() != null && !selectedProfile.getDefaultModel().isBlank()) {
-            return selectedProfile.getDefaultModel();
+        if (provider.staticModels() != null && !provider.staticModels().isEmpty()) {
+            return provider.staticModels().getFirst().getName();
         }
         throw new BizException(
                 ErrorCodes.INVALID_MODEL,
                 "Model is required",
-                details("provider", provider));
+                details("provider", provider.name()));
     }
 
     /**
@@ -194,57 +143,15 @@ public class DefaultProviderRuntimeResolutionService implements ProviderRuntimeR
     }
 
     /**
-     * 未选中 profile 时尽量从 credential trace 推断解析作用域，避免 runtime profile 出现空 scope。
+     * config-only 解析作用域只允许来自 credential trace，缺失时回退 ENVIRONMENT。
      */
-    private ProviderConfigScope resolveScope(
-            ProviderProfile selectedProfile,
-            ProviderCredentialResolutionResult credentialResolutionResult) {
-        if (selectedProfile != null) {
-            return selectedProfile.getScope();
-        }
+    private ProviderConfigScope resolveScope(ProviderCredentialResolutionResult credentialResolutionResult) {
         if (credentialResolutionResult != null
                 && credentialResolutionResult.getResolutionTrace() != null
                 && credentialResolutionResult.getResolutionTrace().getResolvedScope() != null) {
             return credentialResolutionResult.getResolutionTrace().getResolvedScope();
         }
         return ProviderConfigScope.ENVIRONMENT;
-    }
-
-    /**
-     * providerOptions 合并 profile 安全配置与解析阶段透出的安全 raw settings，不纳入明文 credential。
-     */
-    private Map<String, Object> mergeProviderOptions(
-            ProviderProfile selectedProfile,
-            ProviderCredentialResolutionResult credentialResolutionResult) {
-        LinkedHashMap<String, Object> merged = new LinkedHashMap<>();
-        if (selectedProfile != null && selectedProfile.getProviderOptions() != null) {
-            merged.putAll(selectedProfile.getProviderOptions());
-        }
-        if (credentialResolutionResult != null && credentialResolutionResult.getRawSettings() != null) {
-            merged.putAll(credentialResolutionResult.getRawSettings());
-        }
-        return merged;
-    }
-
-    /**
-     * 空 retry policy 统一回退到显式 disabled，避免调用方把 null 和关闭语义混用。
-     */
-    private ProviderRetryPolicy nullSafeRetryPolicy(ProviderRetryPolicy retryPolicy) {
-        return retryPolicy == null ? ProviderRetryPolicy.disabled() : retryPolicy;
-    }
-
-    /**
-     * 空 timeout policy 回退到空对象，占位表达“未配置”而不是“解析失败”。
-     */
-    private ProviderTimeoutPolicy nullSafeTimeoutPolicy(ProviderTimeoutPolicy timeoutPolicy) {
-        return timeoutPolicy == null ? ProviderTimeoutPolicy.builder().build() : timeoutPolicy;
-    }
-
-    /**
-     * 空 fallback policy 统一回退到显式 disabled，保证 runtime profile 字段稳定。
-     */
-    private ProviderFallbackPolicy nullSafeFallbackPolicy(ProviderFallbackPolicy fallbackPolicy) {
-        return fallbackPolicy == null ? ProviderFallbackPolicy.disabled() : fallbackPolicy;
     }
 
     /**

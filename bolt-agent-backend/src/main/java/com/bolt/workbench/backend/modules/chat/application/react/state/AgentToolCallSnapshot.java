@@ -6,7 +6,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /**
- * 记录单个 tool call 的最小快照，供 step-state 与 observation 对齐 actionId。
+ * 记录单个 tool call 的最小快照，供 step-state 与 tool-results 对齐 toolCallId。
  */
 @Getter
 @Builder
@@ -14,6 +14,6 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AgentToolCallSnapshot {
 
-    private String actionId;
+    private String toolCallId;
     private String toolName;
 }

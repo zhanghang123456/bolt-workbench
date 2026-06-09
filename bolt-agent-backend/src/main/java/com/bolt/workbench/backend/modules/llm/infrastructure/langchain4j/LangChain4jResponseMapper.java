@@ -1,7 +1,10 @@
 package com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j;
 
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
+import com.bolt.workbench.backend.modules.llm.domain.LlmToolCall;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.response.ChatResponse;
 import dev.langchain4j.model.chat.response.ChatResponseMetadata;
 import dev.langchain4j.model.output.TokenUsage;
@@ -25,11 +28,19 @@ public class LangChain4jResponseMapper {
         }
         ChatResponseMetadata responseMetadata = response.metadata();
         return LlmTextResult.builder()
-                .text(response.aiMessage() == null ? null : response.aiMessage().text())
+                .text(aiMessage(response).text())
+                .thinking(aiMessage(response).thinking())
                 .finishReason(readFinishReason(response, responseMetadata))
                 .usage(toUsage(readTokenUsage(response, responseMetadata)))
                 .providerMetadata(toProviderMetadata(response))
+                .toolCalls(toToolCalls(aiMessage(response)))
                 .build();
+    }
+
+    private AiMessage aiMessage(ChatResponse response) {
+        return response == null || response.aiMessage() == null
+                ? AiMessage.builder().build()
+                : response.aiMessage();
     }
 
     private LlmUsage toUsage(TokenUsage tokenUsage) {
@@ -54,6 +65,23 @@ public class LangChain4jResponseMapper {
             putIfPresent(metadata, "metadataModelName", responseMetadata.modelName());
         }
         return metadata.isEmpty() ? null : metadata;
+    }
+
+    private java.util.List<LlmToolCall> toToolCalls(AiMessage aiMessage) {
+        if (aiMessage == null || aiMessage.toolExecutionRequests() == null || aiMessage.toolExecutionRequests().isEmpty()) {
+            return null;
+        }
+        return aiMessage.toolExecutionRequests().stream()
+                .map(this::toToolCall)
+                .toList();
+    }
+
+    private LlmToolCall toToolCall(ToolExecutionRequest request) {
+        return LlmToolCall.builder()
+                .toolCallId(request == null ? null : request.id())
+                .toolName(request == null ? null : request.name())
+                .argumentsJson(request == null ? null : request.arguments())
+                .build();
     }
 
     private String readFinishReason(ChatResponse response, ChatResponseMetadata responseMetadata) {

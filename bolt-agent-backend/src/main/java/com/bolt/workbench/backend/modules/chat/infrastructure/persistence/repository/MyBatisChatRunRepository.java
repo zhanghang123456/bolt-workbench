@@ -9,8 +9,6 @@ import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.conver
 import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.entity.AgentChatRunPo;
 import com.bolt.workbench.backend.modules.chat.infrastructure.persistence.mapper.AgentChatRunMapper;
 import java.time.OffsetDateTime;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
@@ -35,7 +33,6 @@ public class MyBatisChatRunRepository implements ChatRunRepository {
                     .conversationId(runRecord.getConversationId())
                     .requestMessageId(runRecord.getRequestMessageId())
                     .assistantMessageId(runRecord.getAssistantMessageId())
-                    .contextSnapshotId(runRecord.getContextSnapshotId())
                     .provider(runRecord.getProvider())
                     .model(runRecord.getModel())
                     .status(runRecord.getStatus() == null ? ChatRunStatus.CREATED.name() : runRecord.getStatus())
@@ -164,17 +161,6 @@ public class MyBatisChatRunRepository implements ChatRunRepository {
     @Override
     public void bindAssistantMessage(Long runId, Long assistantMessageId) {
         updateNonTerminal(runId, po -> po.setAssistantMessageId(assistantMessageId));
-    }
-
-    @Override
-    public void bindContextSnapshot(Long runId, Long contextSnapshotId) {
-        updateNonTerminal(runId, po -> {
-            po.setContextSnapshotId(contextSnapshotId);
-            ChatRunRecord record = converter.toRecord(po);
-            Map<String, Object> extra = new LinkedHashMap<>(record.getExtra() == null ? Map.of() : record.getExtra());
-            extra.put("contextSnapshotId", contextSnapshotId);
-            po.setExtraJson(converter.toPo(ChatRunRecord.builder().extra(extra).build()).getExtraJson());
-        });
     }
 
     @Override

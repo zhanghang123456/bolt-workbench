@@ -23,7 +23,7 @@ public class LlmPrompt {
             throw new IllegalArgumentException("LLM prompt message content must not be empty");
         }
         List<LlmPromptMessage> promptMessages = new ArrayList<>();
-        promptMessages.add(new LlmPromptMessage(LlmPromptRole.USER, message));
+        promptMessages.add(LlmPromptMessage.text(LlmPromptRole.USER, message));
         return new LlmPrompt(system, promptMessages);
     }
 }

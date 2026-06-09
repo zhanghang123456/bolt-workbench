@@ -20,9 +20,9 @@ public interface ChatRunRecorder {
     void markContextPreparing(ChatExecutionState executionState);
 
     /**
-     * Context 准备完成后标记 run 并可绑定 context snapshot。
+     * Context 准备完成后仅更新 run 状态，不再维护已删除的 snapshot 外键。
      */
-    void markContextPrepared(ChatExecutionState executionState, Long contextSnapshotId);
+    void markContextPrepared(ChatExecutionState executionState);
 
     /**
      * LLM stream 启动前标记 run 进入 STREAMING。

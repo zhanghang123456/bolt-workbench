@@ -2,7 +2,7 @@
 
 ## Purpose
 
-固定 `/api/chat` typed SSE v2 主路径、显式 legacy 隔离、ChatRun/Conversation/Message/Usage/primary ContextSnapshot 事实链路、异常终态与 continuation 的跨阶段稳定契约。
+固定 `/api/chat` typed SSE v2 主路径、显式 legacy 隔离、ChatRun/Conversation/Message/Usage 事实链路、异常终态与 continuation 的跨阶段稳定契约。
 
 ## Scope
 
@@ -12,7 +12,7 @@
 - `/api/chat` request / response / stream event 兼容行为
 - ChatRun / Conversation / ChatMessage / ChatRunUsage 事实链路
 - Chat persistence orchestration begin / complete / fail / cancel / timeout
-- Chat 主链路接入 context snapshot、usage、run state、continuation 的任务
+- Chat 主链路接入 usage、run state、continuation 的任务
 
 不适用于：
 
@@ -52,18 +52,18 @@ X-Bolt-Chat-Stream: v2
 - v2 主路径至少覆盖 `run.started`、`message.delta`、`message.completed`、`run.completed`、`run.failed` 与 `project.action.*` 事件。
 - 若启用 ReAct step additive 事件，只允许输出 `agent.step.started`、`agent.step.waiting_observation`、`agent.step.observed`、`agent.step.completed`，且 `stepStatus` 只能取 `CREATED`、`WAITING_FOR_OBSERVATION`、`COMPLETED`、`FAILED`。
 - `project.action.file.delta` 是 build 模式文件增量写入主路径；前端主路径不得依赖 `useChat.data -> useProjectActionEvents` 或 legacy 文本 `<boltArtifact>` / `<boltAction>` parser。
-- raw OpenAI-compatible SSE 主链路启用 native ProjectAction 时，provider 请求体需要携带 `tools`；`tool_calls[].function.arguments` 仍只进入后端 accumulator，不进入前端事件。
+- `/api/chat` build/native 主路径只消费 LangChain4j streaming 结构化事件；provider raw SSE / 自定义 normalizer 不再是主链路组成部分。
+- native ProjectAction 启用时，provider 请求体需要携带 `tools`；`tool_calls[].function.arguments` 只进入后端 accumulator / tool-result 续步装配，不进入前端事件。
 - build/native 模式的 active tools 集合只包含：
   - `project_write_file`
   - `project_run_command`
 - `project_write_file` 参数当前固定包含 `filePath`、`content`；整文件写入/替换语义由工具名本身表达。
 - 显式 `/api/chat/legacy` 可继续保留旧响应头与 AI SDK data stream body，用于隔离兼容；不得作为 `/api/chat` 的长期回退路径。
-- Context progress / `chatRun` metadata / `contextSnapshotId` 等旧 annotation 语义如需继续兼容，应以 v2 安全事件或 additive metadata 表达；不得要求旧前端必须消费 `chatRun` 或 `contextSnapshotId`。
+- Context progress / `chatRun` metadata 等旧 annotation 语义如需继续兼容，应以 v2 安全事件或 additive metadata 表达；不得要求旧前端必须消费 `chatRun`。
 
 ### ChatRun lifecycle
 
 - 一个 `/api/chat` 请求默认对应一个 ChatRun；continuation segment 不单独创建新的 Conversation 或 ChatRun。
-- 一个 ChatRun 最多关联一个 primary ContextSnapshot；ChatRun 应能通过 `contextSnapshotId` 快速定位该 primary snapshot。
 - `agent_chat_run.mode` 已废弃，不再作为 ChatRun 事实字段，也不得在代码、数据库或文档中重新引入。
 - Context 模块可以引用 `ChatRunId` / `ChatConversationId` / `ChatMessageId` 值对象，但不得调用 Chat 应用服务，也不得直接变更 ChatRun 状态。
 - ChatRun 状态集合固定为：
@@ -96,8 +96,6 @@ X-Bolt-Chat-Stream: v2
   1. optional save partial assistant message
   2. mark run failed/cancelled/timeout
   3. touch conversation
-- Context snapshot 可以独立事务；默认不应因为 snapshot 保存失败中断主模型调用。
-- best-effort snapshot 保存失败不得阻断模型流式生成；strict 模式若被显式启用，可在流启动前把 snapshot 保存失败提升为本次 run 失败。
 - MyBatis/JDBC 阻塞调用不得落在 token event loop；遵守 `08-persistence-repository-boundary.md` 的 offload 规则。
 
 ### Message and usage facts
@@ -130,7 +128,9 @@ X-Bolt-Chat-Stream: v2
 - continuation 续写必须复用同一 ChatRun，并累计 usage。
 - continuation 续写段不得重新调用 `ContextPreparationApplicationService`；复用第一次 context preparation 产物。
 - build/native 模式下，当主模型返回 `finishReason=tool_calls` 时，不得直接等价为业务完成。
-- native build 的唯一闭环语义是“首轮 action / 命令建议下发 -> 前端真实执行 -> observation 回传 -> 后端续步或收口”；不得再以 manifest gate 或 required-files gate 判定 `run.completed`。
+- native build 的唯一闭环语义是“assistant(toolExecutionRequests) -> 前端真实执行 -> `POST /api/chat/runs/{runId}/tool-results` -> 后端用 `ToolExecutionResultMessage[]` 续步或收口”；不得再以 manifest gate 或 required-files gate 判定 `run.completed`。
+- step state 必须保存 assistant tool-call message、expected `toolCallId` 集合与 `submissionId`；不再保存 observation 文本回灌摘要。
+- validator 拒绝时直接生成同一 `toolCallId` 的 synthetic tool result，并在后端立即续步；不进入等待前端回传。
 
 ## Required Regression Checks
 
@@ -138,21 +138,20 @@ X-Bolt-Chat-Stream: v2
 - 新请求传 `conversationId` 时追加 user message、新建 run，不新建 conversation。
 - `/api/chat` 默认返回 typed SSE v2 headers/body，不含 legacy data stream header 或 legacy 前缀行。
 - raw SSE native ProjectAction 请求携带 OpenAI-compatible `tools`，并能产生后端校验后的 `project.action.*`。
-- `contextOptimization=false` 不触发 summary/file-selection；`contextOptimization=true` 且 files 有效时输出 context progress/annotation，并关联 run snapshot。
-- `/api/chat/legacy` 如保留，必须是显式非主路径；旧前端可忽略 `chatRun` / `contextSnapshotId` additive metadata。
-- 可通过 ChatRun 定位 primary ContextSnapshot；snapshot best-effort 失败不丢 done event。
+- `contextOptimization=false` 不触发 summary/file-selection；`contextOptimization=true` 且 files 有效时输出 context progress/annotation。
+- `/api/chat/legacy` 如保留，必须是显式非主路径；旧前端可忽略 `chatRun` additive metadata。
 - 正常完成保存 assistant message、usage，并把 run 标记为 `COMPLETED`。
 - provider/credential 错误进入失败路径，错误结构兼容，partial message 策略正确。
 - cancellation flag 可把 run 标记为 `CANCELLED`，释放 runtime state，并输出取消 metadata/error。
 - `finishReason=length` 续写保持同一 run，不提前 completed，最终 assistant message 只保存一次，usage 累计。
-- build/native 下 observation 回传是续步与收口唯一事实来源；不得再依赖 manifest 或 required files gate。
+- build/native 下 `tool-results` 回传是续步与收口唯一事实来源；不得再依赖 manifest 或 required files gate。
+- `/api/chat/runs/{runId}/observations` 不再存在；前端默认只访问 `/api/chat/runs/{runId}/tool-results`。
 - 数据库事实链路无孤儿 run、孤儿 message。
 
 ## Forbidden Patterns
 
 - 为了通过测试把 legacy data stream 留在默认 `/api/chat` 主路径。
 - 要求前端必须传 `conversationId` 或必须消费 `chatRun` metadata。
-- 要求前端必须消费 `contextSnapshotId`。
 - 每个 token 写库。
 - 把 Redis lock/cancel 状态当作长期事实。
 - 把完整 Cookie、明文 API key、完整 workspace 文件内容写入 chat persistence metadata。
@@ -163,4 +162,3 @@ X-Bolt-Chat-Stream: v2
 
 - 本 spec 固定的是 Chat 主链路事实与兼容契约，不定义生产数据库初始化方式；真实运行仍需要 migration/schema 准备实际表结构。
 - `chatRun` metadata 是 additive metadata，当前只保证前端可忽略，不承诺展示形态。
-- 本 spec 只固定“一次 ChatRun 一个 primary ContextSnapshot”；多 snapshot continuation 关系表不在当前稳定契约内。

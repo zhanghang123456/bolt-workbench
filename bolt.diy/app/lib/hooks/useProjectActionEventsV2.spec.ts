@@ -7,16 +7,11 @@ import { ProjectActionV2Aggregator } from '~/lib/runtime/project-action-event-v2
 const effectMocks = vi.hoisted(() => ({
   applyProjectActionEffect: vi.fn(),
   failProjectActionsForRun: vi.fn(),
-  resetStructuredActionRegistry: vi.fn(),
 }));
 
 vi.mock('~/lib/hooks/project-action-effects', () => ({
   applyProjectActionEffect: effectMocks.applyProjectActionEffect,
   failProjectActionsForRun: effectMocks.failProjectActionsForRun,
-}));
-
-vi.mock('~/lib/runtime/project-action-execution-registry', () => ({
-  resetStructuredActionRegistry: effectMocks.resetStructuredActionRegistry,
 }));
 
 import { useProjectActionEventsV2 } from './useProjectActionEventsV2';
@@ -107,7 +102,6 @@ describe('useProjectActionEventsV2', () => {
     await waitFor(() => expect(effectMocks.applyProjectActionEffect).toHaveBeenCalledTimes(1));
 
     rerender({ streamEvents: [] });
-    await waitFor(() => expect(effectMocks.resetStructuredActionRegistry).toHaveBeenCalledTimes(1));
 
     rerender({ streamEvents: [event] });
 
@@ -136,12 +130,6 @@ describe('useProjectActionEventsV2', () => {
     rerender({ streamEvents: [failedEvent] });
 
     expect(effectMocks.failProjectActionsForRun).toHaveBeenCalledTimes(1);
-  });
-
-  it('事件列表清空时重置聚合器与结构化执行 registry', async () => {
-    renderHook(() => useProjectActionEventsV2([]));
-
-    await waitFor(() => expect(effectMocks.resetStructuredActionRegistry).toHaveBeenCalledTimes(1));
   });
 });
 

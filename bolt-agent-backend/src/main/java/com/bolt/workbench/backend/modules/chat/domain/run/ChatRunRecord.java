@@ -20,7 +20,6 @@ public class ChatRunRecord {
     private Long conversationId;
     private Long requestMessageId;
     private Long assistantMessageId;
-    private Long contextSnapshotId;
     private String provider;
     private String model;
     private String status;

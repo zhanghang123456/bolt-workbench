@@ -30,7 +30,6 @@ public class LmStudioProviderAdapter extends AbstractModelProviderAdapter implem
                         .build(),
                 ProviderRuntimeConfig.builder()
                         .defaultBaseUrl("http://localhost:1234")
-                        .baseUrlEnvKey("LMSTUDIO_API_BASE_URL")
                         .supportsCustomBaseUrl(true)
                         .credentialOptional(true)
                         .publicModelDiscovery(true)

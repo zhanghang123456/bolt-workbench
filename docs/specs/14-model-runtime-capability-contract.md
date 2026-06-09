@@ -71,16 +71,20 @@ DB Override
 
 ### Profile and credential resolution defaults
 
-- provider runtime 默认解析顺序是“先 profile，后 legacy”，即：
+- 当前主链路 credential 解析顺序固定为“先后端 YAML 绑定配置，后 provider 默认值”，即：
 
 ```text
-legacy-priority=after-profile
+server-config
+> provider-default
 ```
 
-- legacy credential 兼容开关默认都为开启：
-  - `allow-request-body-credential=true`
-  - `allow-cookie-credential=true`
-  - `allow-header-credential=true`
+- 后端静态配置统一绑定在：
+
+```text
+bolt.provider.credential.providers.<Provider>.*
+```
+
+- `application*.yml` 中的值允许继续使用环境变量占位；运行时不再直接解析 request body / header / cookie / profile credential。
 - capability validation 默认值固定为：
 
 ```text

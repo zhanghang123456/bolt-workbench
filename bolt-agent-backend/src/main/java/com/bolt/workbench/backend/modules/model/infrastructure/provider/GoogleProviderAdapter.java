@@ -29,7 +29,6 @@ public class GoogleProviderAdapter extends AbstractModelProviderAdapter implemen
                         .build(),
                 ProviderRuntimeConfig.builder()
                         .defaultBaseUrl("https://generativelanguage.googleapis.com/v1beta")
-                        .apiTokenEnvKey("GOOGLE_GENERATIVE_AI_API_KEY")
                         .supportsCustomBaseUrl(true)
                         .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.CREDENTIAL_REQUIRED)
                         .build(),

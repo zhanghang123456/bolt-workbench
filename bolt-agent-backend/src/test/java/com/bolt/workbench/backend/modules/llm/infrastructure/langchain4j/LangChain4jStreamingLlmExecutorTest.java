@@ -11,6 +11,9 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.CompleteToolCall;
+import dev.langchain4j.model.chat.response.PartialThinking;
+import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.FinishReason;
@@ -159,6 +162,51 @@ class LangChain4jStreamingLlmExecutorTest {
         assertEquals("call-2", toolCalls.get(1).toolCallId());
         assertEquals("get_weather", toolCalls.get(1).toolName());
         assertEquals("{}", toolCalls.get(1).argumentsJson());
+    }
+
+    /**
+     * typed SSE v2 结构化事件路径必须直接产出 reasoning delta、tool call delta/complete、usage 与 finish。
+     */
+    @Test
+    void shouldEmitStructuredStreamingEvents() {
+        AtomicReference<LlmTextResult> completionRef = new AtomicReference<>();
+
+        Flux<com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent> events = executor.executeEvents(
+                preparedExecution((request, handler) -> {
+                    handler.onPartialResponse("answer");
+                    handler.onPartialThinking(new PartialThinking("think"));
+                    handler.onPartialToolCall(PartialToolCall.builder()
+                            .index(0)
+                            .id("tool-1")
+                            .name("project_write_file")
+                            .partialArguments("{\"filePath\":\"src/App.tsx\"")
+                            .build());
+                    handler.onCompleteToolCall(new CompleteToolCall(
+                            0,
+                            ToolExecutionRequest.builder()
+                                    .id("tool-1")
+                                    .name("project_write_file")
+                                    .arguments("{\"filePath\":\"src/App.tsx\",\"content\":\"hi\"}")
+                                    .build()));
+                    handler.onCompleteResponse(completeResponseWithToolCalls(List.of(
+                            ToolExecutionRequest.builder()
+                                    .id("tool-1")
+                                    .name("project_write_file")
+                                    .arguments("{\"filePath\":\"src/App.tsx\",\"content\":\"hi\"}")
+                                    .build())));
+                }),
+                completionRef::set);
+
+        List<com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent> collected = events.collectList().block();
+
+        assertEquals(com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent.Type.TEXT_DELTA, collected.get(0).getType());
+        assertEquals(com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent.Type.REASONING_DELTA, collected.get(1).getType());
+        assertEquals(com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent.Type.TOOL_CALL_STARTED, collected.get(2).getType());
+        assertEquals(com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA, collected.get(3).getType());
+        assertEquals(com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent.Type.TOOL_CALL_COMPLETED, collected.get(4).getType());
+        assertEquals(com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent.Type.USAGE, collected.get(5).getType());
+        assertEquals(com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent.Type.FINISH, collected.get(6).getType());
+        assertEquals("STOP", completionRef.get().getFinishReason());
     }
 
 

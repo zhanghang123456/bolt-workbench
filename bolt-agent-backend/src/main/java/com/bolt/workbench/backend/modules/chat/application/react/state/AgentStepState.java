@@ -1,7 +1,9 @@
 package com.bolt.workbench.backend.modules.chat.application.react.state;
 
+import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -18,11 +20,13 @@ public class AgentStepState {
 
     private int stepIndex;
     private AgentStepStatus status;
-    private String assistantDecision;
+    private ChatMessage assistantToolCallMessage;
     @Builder.Default
-    private List<AgentToolCallSnapshot> toolBatch = new ArrayList<>();
-    private AgentObservationBatch observationBatch;
-    private String observationFeedback;
+    private List<AgentToolCallSnapshot> toolCalls = new ArrayList<>();
+    @Builder.Default
+    private Set<String> expectedToolCallIds = Set.of();
+    private String submissionId;
+    private AgentToolResultBatch toolResultBatch;
     private AgentStopReason stopReason;
     private String failureCode;
     private String failureMessage;
@@ -30,12 +34,19 @@ public class AgentStepState {
     /**
      * step 创建时立即落到 CREATED，避免出现未初始化状态。
      */
-    public static AgentStepState created(int stepIndex, String assistantDecision, List<AgentToolCallSnapshot> toolBatch) {
+    public static AgentStepState created(
+            int stepIndex,
+            ChatMessage assistantToolCallMessage,
+            List<AgentToolCallSnapshot> toolCalls,
+            Set<String> expectedToolCallIds,
+            String submissionId) {
         return AgentStepState.builder()
                 .stepIndex(stepIndex)
                 .status(AgentStepStatus.CREATED)
-                .assistantDecision(assistantDecision)
-                .toolBatch(toolBatch == null ? List.of() : List.copyOf(toolBatch))
+                .assistantToolCallMessage(assistantToolCallMessage)
+                .toolCalls(toolCalls == null ? List.of() : List.copyOf(toolCalls))
+                .expectedToolCallIds(expectedToolCallIds == null ? Set.of() : Set.copyOf(expectedToolCallIds))
+                .submissionId(submissionId)
                 .build();
     }
 
@@ -47,12 +58,11 @@ public class AgentStepState {
     }
 
     /**
-     * observation 收敛后直接完成 step，并同时保存裁剪后的模型回灌摘要。
+     * tool results 收敛后直接完成 step，并保存本步结构化结果。
      */
-    public void markCompleted(AgentObservationBatch observationBatch, String observationFeedback, AgentStopReason stopReason) {
+    public void markCompleted(AgentToolResultBatch toolResultBatch, AgentStopReason stopReason) {
         this.status = AgentStepStatus.COMPLETED;
-        this.observationBatch = observationBatch;
-        this.observationFeedback = observationFeedback;
+        this.toolResultBatch = toolResultBatch;
         this.stopReason = stopReason;
     }
 

@@ -3,12 +3,17 @@ package com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j;
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
+import com.bolt.workbench.backend.modules.llm.domain.LlmToolCall;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
+import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.CompleteToolCall;
+import dev.langchain4j.model.chat.response.PartialThinking;
+import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -16,7 +21,9 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.FluxSink;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -66,6 +73,21 @@ public class LangChain4jStreamingLlmExecutor {
     }
 
     /**
+     * typed SSE v2 主链路直接消费结构化事件流，不再经过 provider raw SSE / 自定义 normalizer。
+     */
+    public Flux<LlmStreamEvent> executeEvents(
+            LlmCallApplicationService.PreparedExecution preparedExecution,
+            Consumer<LlmTextResult> completionConsumer) {
+        StreamingChatModel streamingChatModel = requireStreamingChatModel(preparedExecution);
+        ChatRequest request = messageMapper.toRequest(preparedExecution);
+        logRequestSummary(preparedExecution, request);
+        Consumer<LlmTextResult> safeCompletion = safeCompletionConsumer(completionConsumer);
+        return Flux.create(
+                sink -> startEventStreaming(streamingChatModel, request, sink, safeCompletion),
+                FluxSink.OverflowStrategy.BUFFER);
+    }
+
+    /**
      * 将 LangChain4j 回调注册到 sink，并在取消后忽略后续 token 与终止信号。
      */
     private void startStreaming(
@@ -76,6 +98,7 @@ public class LangChain4jStreamingLlmExecutor {
             Consumer<NativeToolCallEvent> toolCallConsumer) {
         AtomicBoolean cancelled = new AtomicBoolean(false);
         AtomicBoolean terminated = new AtomicBoolean(false);
+        ToolCallTracker toolCallTracker = new ToolCallTracker();
         sink.onCancel(() -> cancelled.set(true));
         sink.onDispose(() -> cancelled.set(true));
         try {
@@ -86,8 +109,21 @@ public class LangChain4jStreamingLlmExecutor {
                 }
 
                 @Override
+                public void onPartialToolCall(PartialToolCall partialToolCall) {
+                    toolCallTracker.recordPartial(partialToolCall);
+                }
+
+                @Override
+                public void onCompleteToolCall(CompleteToolCall completeToolCall) {
+                    NativeToolCallEvent event = toolCallTracker.recordComplete(completeToolCall);
+                    if (event != null) {
+                        toolCallConsumer.accept(event);
+                    }
+                }
+
+                @Override
                 public void onCompleteResponse(ChatResponse completeResponse) {
-                    completeSink(sink, completeResponse, completionConsumer, toolCallConsumer, cancelled, terminated);
+                    completeSink(sink, completeResponse, completionConsumer, toolCallTracker, toolCallConsumer, cancelled, terminated);
                 }
 
                 @Override
@@ -121,6 +157,7 @@ public class LangChain4jStreamingLlmExecutor {
             FluxSink<String> sink,
             ChatResponse completeResponse,
             Consumer<LlmTextResult> completionConsumer,
+            ToolCallTracker toolCallTracker,
             Consumer<NativeToolCallEvent> toolCallConsumer,
             AtomicBoolean cancelled,
             AtomicBoolean terminated) {
@@ -129,8 +166,9 @@ public class LangChain4jStreamingLlmExecutor {
         }
         try {
             logCompleteResponseSummary(completeResponse);
-            dispatchToolCalls(completeResponse, toolCallConsumer);
-            completionConsumer.accept(responseMapper.toDomain(completeResponse));
+            LlmTextResult completion = responseMapper.toDomain(completeResponse);
+            toolCallTracker.flushMissing(completion == null ? null : completion.getToolCalls(), toolCallConsumer);
+            completionConsumer.accept(completion);
         } catch (Throwable error) {
             failSink(sink, error, cancelled, terminated);
             return;
@@ -139,28 +177,6 @@ public class LangChain4jStreamingLlmExecutor {
             return;
         }
         sink.complete();
-    }
-
-    /**
-     * T07 Block 8 / Block B：将 LLM 终态响应里的原生 tool-call 请求逐条映射为 NativeToolCallEvent。
-     * 当响应未携带 aiMessage 或 toolExecutionRequests 为空时静默跳过，避免污染既有 token / completion 行为。
-     */
-    private void dispatchToolCalls(
-            ChatResponse completeResponse,
-            Consumer<NativeToolCallEvent> toolCallConsumer) {
-        if (completeResponse == null || completeResponse.aiMessage() == null) {
-            return;
-        }
-        List<ToolExecutionRequest> requests = completeResponse.aiMessage().toolExecutionRequests();
-        if (requests == null || requests.isEmpty()) {
-            return;
-        }
-        for (ToolExecutionRequest request : requests) {
-            if (request == null) {
-                continue;
-            }
-            toolCallConsumer.accept(new NativeToolCallEvent(request.id(), request.name(), request.arguments()));
-        }
     }
 
     /**
@@ -241,5 +257,278 @@ public class LangChain4jStreamingLlmExecutor {
     private Consumer<NativeToolCallEvent> safeToolCallConsumer(Consumer<NativeToolCallEvent> toolCallConsumer) {
         return toolCallConsumer == null ? ignored -> {
         } : toolCallConsumer;
+    }
+
+    private void startEventStreaming(
+            StreamingChatModel streamingChatModel,
+            ChatRequest request,
+            FluxSink<LlmStreamEvent> sink,
+            Consumer<LlmTextResult> completionConsumer) {
+        AtomicBoolean cancelled = new AtomicBoolean(false);
+        AtomicBoolean terminated = new AtomicBoolean(false);
+        ToolCallTracker toolCallTracker = new ToolCallTracker();
+        sink.onCancel(() -> cancelled.set(true));
+        sink.onDispose(() -> cancelled.set(true));
+        try {
+            streamingChatModel.chat(request, new StreamingChatResponseHandler() {
+                @Override
+                public void onPartialResponse(String partialResponse) {
+                    emitEvent(sink, LlmStreamEvent.textDelta(partialResponse), cancelled, terminated);
+                }
+
+                @Override
+                public void onPartialThinking(PartialThinking partialThinking) {
+                    if (partialThinking != null && partialThinking.text() != null && !partialThinking.text().isEmpty()) {
+                        emitEvent(sink, LlmStreamEvent.reasoningDelta(partialThinking.text()), cancelled, terminated);
+                    }
+                }
+
+                @Override
+                public void onPartialToolCall(PartialToolCall partialToolCall) {
+                    for (LlmStreamEvent event : toolCallTracker.toPartialEvents(partialToolCall)) {
+                        emitEvent(sink, event, cancelled, terminated);
+                    }
+                }
+
+                @Override
+                public void onCompleteToolCall(CompleteToolCall completeToolCall) {
+                    for (LlmStreamEvent event : toolCallTracker.toCompleteEvents(completeToolCall)) {
+                        emitEvent(sink, event, cancelled, terminated);
+                    }
+                }
+
+                @Override
+                public void onCompleteResponse(ChatResponse completeResponse) {
+                    completeEventSink(sink, completeResponse, completionConsumer, toolCallTracker, cancelled, terminated);
+                }
+
+                @Override
+                public void onError(Throwable error) {
+                    failEventSink(sink, error, cancelled, terminated);
+                }
+            });
+        } catch (Throwable error) {
+            failEventSink(sink, error, cancelled, terminated);
+        }
+    }
+
+    private void completeEventSink(
+            FluxSink<LlmStreamEvent> sink,
+            ChatResponse completeResponse,
+            Consumer<LlmTextResult> completionConsumer,
+            ToolCallTracker toolCallTracker,
+            AtomicBoolean cancelled,
+            AtomicBoolean terminated) {
+        if (cancelled.get() || terminated.get()) {
+            return;
+        }
+        try {
+            logCompleteResponseSummary(completeResponse);
+            LlmTextResult completion = responseMapper.toDomain(completeResponse);
+            for (LlmStreamEvent event : toolCallTracker.toMissingCompletionEvents(completion == null ? null : completion.getToolCalls())) {
+                emitEvent(sink, event, cancelled, terminated);
+            }
+            if (completion != null && completion.getUsage() != null) {
+                emitEvent(sink, LlmStreamEvent.usage(completion.getUsage()), cancelled, terminated);
+            }
+            if (completion != null && completion.getFinishReason() != null && !completion.getFinishReason().isBlank()) {
+                emitEvent(sink, LlmStreamEvent.finish(completion.getFinishReason()), cancelled, terminated);
+            }
+            completionConsumer.accept(completion);
+        } catch (Throwable error) {
+            failEventSink(sink, error, cancelled, terminated);
+            return;
+        }
+        if (!terminated.compareAndSet(false, true)) {
+            return;
+        }
+        sink.complete();
+    }
+
+    private void emitEvent(
+            FluxSink<LlmStreamEvent> sink,
+            LlmStreamEvent event,
+            AtomicBoolean cancelled,
+            AtomicBoolean terminated) {
+        if (cancelled.get() || terminated.get() || event == null || event.getType() == null) {
+            return;
+        }
+        if ((event.getType() == LlmStreamEvent.Type.TEXT_DELTA || event.getType() == LlmStreamEvent.Type.REASONING_DELTA)
+                && (event.getDelta() == null || event.getDelta().isEmpty())) {
+            return;
+        }
+        sink.next(event);
+    }
+
+    private void failEventSink(
+            FluxSink<LlmStreamEvent> sink,
+            Throwable error,
+            AtomicBoolean cancelled,
+            AtomicBoolean terminated) {
+        if (cancelled.get() || !terminated.compareAndSet(false, true)) {
+            return;
+        }
+        sink.error(error);
+    }
+
+    private static final class ToolCallTracker {
+        private final Map<Integer, ToolCallState> statesByIndex = new HashMap<>();
+        private final Map<String, ToolCallState> statesById = new HashMap<>();
+
+        private void recordPartial(PartialToolCall partialToolCall) {
+            stateFor(partialToolCall);
+        }
+
+        private NativeToolCallEvent recordComplete(CompleteToolCall completeToolCall) {
+            if (completeToolCall == null || completeToolCall.toolExecutionRequest() == null) {
+                return null;
+            }
+            ToolExecutionRequest request = completeToolCall.toolExecutionRequest();
+            ToolCallState state = stateFor(completeToolCall.index(), request.id(), request.name());
+            state.completed = true;
+            state.argumentsJson = request.arguments();
+            return new NativeToolCallEvent(state.toolCallId, state.toolName, state.argumentsJson);
+        }
+
+        private List<LlmStreamEvent> toPartialEvents(PartialToolCall partialToolCall) {
+            if (partialToolCall == null) {
+                return List.of();
+            }
+            ToolCallState state = stateFor(partialToolCall);
+            List<LlmStreamEvent> events = new java.util.ArrayList<>();
+            if (!state.started) {
+                state.started = true;
+                events.add(LlmStreamEvent.toolCallStarted(state.toolCallId, state.index, state.toolName));
+            }
+            if (partialToolCall.partialArguments() != null && !partialToolCall.partialArguments().isEmpty()) {
+                events.add(LlmStreamEvent.toolCallArgumentsDelta(
+                        state.toolCallId,
+                        state.index,
+                        state.toolName,
+                        partialToolCall.partialArguments()));
+            }
+            return events;
+        }
+
+        private List<LlmStreamEvent> toCompleteEvents(CompleteToolCall completeToolCall) {
+            if (completeToolCall == null || completeToolCall.toolExecutionRequest() == null) {
+                return List.of();
+            }
+            ToolExecutionRequest request = completeToolCall.toolExecutionRequest();
+            ToolCallState state = stateFor(completeToolCall.index(), request.id(), request.name());
+            List<LlmStreamEvent> events = new java.util.ArrayList<>();
+            if (!state.started) {
+                state.started = true;
+                events.add(LlmStreamEvent.toolCallStarted(state.toolCallId, state.index, state.toolName));
+            }
+            state.completed = true;
+            state.argumentsJson = request.arguments();
+            events.add(LlmStreamEvent.toolCallCompleted(
+                    state.toolCallId,
+                    state.index,
+                    state.toolName,
+                    state.argumentsJson));
+            return events;
+        }
+
+        private void flushMissing(List<LlmToolCall> toolCalls, Consumer<NativeToolCallEvent> toolCallConsumer) {
+            if (toolCalls == null || toolCalls.isEmpty()) {
+                return;
+            }
+            for (LlmToolCall toolCall : toolCalls) {
+                ToolCallState state = stateFor(
+                        toolCall == null ? null : toolCall.getToolCallIndex(),
+                        toolCall == null ? null : toolCall.getToolCallId(),
+                        toolCall == null ? null : toolCall.getToolName());
+                if (state.completed) {
+                    continue;
+                }
+                state.completed = true;
+                state.argumentsJson = toolCall == null ? null : toolCall.getArgumentsJson();
+                toolCallConsumer.accept(new NativeToolCallEvent(state.toolCallId, state.toolName, state.argumentsJson));
+            }
+        }
+
+        private List<LlmStreamEvent> toMissingCompletionEvents(List<LlmToolCall> toolCalls) {
+            if (toolCalls == null || toolCalls.isEmpty()) {
+                return List.of();
+            }
+            List<LlmStreamEvent> events = new java.util.ArrayList<>();
+            for (LlmToolCall toolCall : toolCalls) {
+                ToolCallState state = stateFor(
+                        toolCall == null ? null : toolCall.getToolCallIndex(),
+                        toolCall == null ? null : toolCall.getToolCallId(),
+                        toolCall == null ? null : toolCall.getToolName());
+                if (!state.started) {
+                    state.started = true;
+                    events.add(LlmStreamEvent.toolCallStarted(state.toolCallId, state.index, state.toolName));
+                }
+                if (state.completed) {
+                    continue;
+                }
+                state.completed = true;
+                state.argumentsJson = toolCall == null ? null : toolCall.getArgumentsJson();
+                events.add(LlmStreamEvent.toolCallCompleted(
+                        state.toolCallId,
+                        state.index,
+                        state.toolName,
+                        state.argumentsJson));
+            }
+            return events;
+        }
+
+        private ToolCallState stateFor(PartialToolCall partialToolCall) {
+            return stateFor(
+                    partialToolCall == null ? null : partialToolCall.index(),
+                    partialToolCall == null ? null : partialToolCall.id(),
+                    partialToolCall == null ? null : partialToolCall.name());
+        }
+
+        private ToolCallState stateFor(Integer index, String toolCallId, String toolName) {
+            String resolvedId = resolveToolCallId(toolCallId, index);
+            ToolCallState byId = resolvedId == null ? null : statesById.get(resolvedId);
+            if (byId != null) {
+                byId.toolName = firstNonBlank(toolName, byId.toolName);
+                return byId;
+            }
+            Integer safeIndex = index == null ? statesByIndex.size() : index;
+            ToolCallState existingByIndex = statesByIndex.get(safeIndex);
+            if (existingByIndex != null) {
+                existingByIndex.toolCallId = firstNonBlank(resolvedId, existingByIndex.toolCallId);
+                existingByIndex.toolName = firstNonBlank(toolName, existingByIndex.toolName);
+                statesById.put(existingByIndex.toolCallId, existingByIndex);
+                return existingByIndex;
+            }
+            ToolCallState created = new ToolCallState(safeIndex, resolvedId, toolName);
+            statesByIndex.put(safeIndex, created);
+            statesById.put(created.toolCallId, created);
+            return created;
+        }
+
+        private String resolveToolCallId(String toolCallId, Integer index) {
+            if (toolCallId != null && !toolCallId.isBlank()) {
+                return toolCallId;
+            }
+            return "tool-call-" + (index == null ? statesByIndex.size() + 1 : index + 1);
+        }
+
+        private String firstNonBlank(String first, String second) {
+            return first != null && !first.isBlank() ? first : second;
+        }
+    }
+
+    private static final class ToolCallState {
+        private final Integer index;
+        private String toolCallId;
+        private String toolName;
+        private String argumentsJson;
+        private boolean started;
+        private boolean completed;
+
+        private ToolCallState(Integer index, String toolCallId, String toolName) {
+            this.index = index;
+            this.toolCallId = toolCallId;
+            this.toolName = toolName;
+        }
     }
 }

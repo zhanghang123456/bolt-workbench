@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { BoltChatStreamEvent } from '~/lib/runtime/bolt-chat-stream';
 import { ProjectActionV2Aggregator } from '~/lib/runtime/project-action-event-v2';
-import { resetStructuredActionRegistry } from '~/lib/runtime/project-action-execution-registry';
 import { applyProjectActionEffect, failProjectActionsForRun } from '~/lib/hooks/project-action-effects';
 import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
 
@@ -27,7 +26,6 @@ export function useProjectActionEventsV2(
 
     if (!events || events.length === 0) {
       aggregator.reset();
-      resetStructuredActionRegistry();
       processedIndexRef.current = 0;
       return;
     }
@@ -35,7 +33,6 @@ export function useProjectActionEventsV2(
     if (events.length < processedIndexRef.current) {
       // 外部替换/截断 events 时重新对齐，避免索引越界后漏消费新一轮 project.action。
       aggregator.reset();
-      resetStructuredActionRegistry();
       processedIndexRef.current = 0;
     }
 

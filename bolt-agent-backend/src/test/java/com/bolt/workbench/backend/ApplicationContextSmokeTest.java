@@ -9,8 +9,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 @SpringBootTest(properties = {
         "spring.flyway.enabled=false",
         "bolt.persistence.startup-check.enabled=false",
-        "spring.datasource.hikari.initialization-fail-timeout=0",
-        "bolt.model.dynamic-cache.mode=memory"
+        "spring.datasource.hikari.initialization-fail-timeout=0"
 })
 class ApplicationContextSmokeTest {
 

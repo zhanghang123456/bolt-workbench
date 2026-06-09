@@ -1,21 +1,14 @@
 package com.bolt.workbench.backend.config;
 
-import java.util.ArrayList;
-import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 @ConfigurationProperties(prefix = "bolt.backend")
 public class FeatureFlagConfig {
 
     private final RoutePolicy routePolicy = new RoutePolicy();
-    private final Credential credential = new Credential();
 
     public RoutePolicy getRoutePolicy() {
         return routePolicy;
-    }
-
-    public Credential getCredential() {
-        return credential;
     }
 
     private final ProjectAction projectAction = new ProjectAction();
@@ -70,19 +63,6 @@ public class FeatureFlagConfig {
 
         public void setPromptAdmin(String promptAdmin) {
             this.promptAdmin = promptAdmin;
-        }
-    }
-
-    public static class Credential {
-
-        private List<String> priority = new ArrayList<>(List.of("request", "cookie", "config"));
-
-        public List<String> getPriority() {
-            return priority;
-        }
-
-        public void setPriority(List<String> priority) {
-            this.priority = priority;
         }
     }
 

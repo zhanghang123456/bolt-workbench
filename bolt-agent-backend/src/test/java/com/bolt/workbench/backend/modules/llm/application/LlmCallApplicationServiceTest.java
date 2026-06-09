@@ -20,6 +20,7 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import com.bolt.workbench.backend.modules.llm.domain.ReasoningModelPolicy;
 import com.bolt.workbench.backend.modules.llm.domain.TokenLimitPolicy;
 import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.LangChain4jLlmExecutor;
@@ -62,11 +63,12 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 class LlmCallApplicationServiceTest {
 
     /**
-     * 验证 llmcall 会通过 runtime resolver 接入 legacy credential，并把同一个 profile 交给模型工厂。
+     * 验证 llmcall 会通过 config-only runtime resolver 进入模型工厂，并保留解析后的 endpoint 事实。
      */
     @Test
     void shouldResolveLegacyRuntimeProfileForLlmCall() {
@@ -113,7 +115,6 @@ class LlmCallApplicationServiceTest {
         assertEquals(ProviderRuntimeUseCase.LLM_CALL, commandCaptor.getValue().getUseCase());
         assertEquals("OpenAI", commandCaptor.getValue().getModelSelection().getProvider());
         assertEquals("gpt-4o", commandCaptor.getValue().getModelSelection().getModel());
-        assertEquals("sk-body", ((Map<?, ?>) commandCaptor.getValue().getRequestBody().get("apiKeys")).get("OpenAI"));
         assertSame(runtimeProfile, preparedExecution.getBridge().getRuntimeProfile());
         assertSame(chatModel, preparedExecution.getBridge().getChatModel());
         assertEquals("https://legacy.example.com/v1", preparedExecution.getBridge().getRuntimeProfile().getEndpoint().getBaseUrl());
@@ -516,10 +517,10 @@ class LlmCallApplicationServiceTest {
 
 
     /**
-     * Native tool mode uses synchronous OpenAI-compatible completion so DeepSeek tool calls are available to chat.
+     * Native tool mode 继续走 LangChain4j streaming executor，不再回退到同步 completion/fallback。
      */
     @Test
-    void shouldUseSynchronousExecutorForNativeToolMode() {
+    void shouldUseStreamingExecutorForNativeToolMode() {
         ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
         ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
         LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
@@ -536,20 +537,19 @@ class LlmCallApplicationServiceTest {
                 langChain4jLlmExecutor,
                 streamingLlmExecutor);
         ProviderRuntimeProfile runtimeProfile = runtimeProfile("Deepseek", "deepseek-v4-flash", "https://api.deepseek.com", true);
-        ChatModel chatModel = Mockito.mock(ChatModel.class);
 
         when(runtimeResolutionService.resolve(any())).thenReturn(ProviderRuntimeResolutionResult.builder()
                 .runtimeProfile(runtimeProfile)
                 .build());
         when(modelCatalogApplicationService.getModelsByProvider(Mockito.eq("Deepseek"), Mockito.any(ModelCatalogQuery.class)))
                 .thenReturn(new ModelListResult(List.of(new ModelInfo("deepseek-v4-flash", "DeepSeek V4 Flash", "Deepseek", 128000, 8192)), List.of(), null));
-        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(chatModel);
+        when(modelFactory.createChatModel(Mockito.same(runtimeProfile))).thenReturn(Mockito.mock(ChatModel.class));
         when(streamingModelFactory.createStreamingChatModel(Mockito.same(runtimeProfile)))
                 .thenReturn(Mockito.mock(StreamingChatModel.class));
-        when(langChain4jLlmExecutor.execute(any(), any())).thenAnswer(invocation -> {
-            Consumer<NativeToolCallEvent> toolConsumer = invocation.getArgument(1);
+        when(streamingLlmExecutor.execute(any(), any(), any())).thenAnswer(invocation -> {
+            Consumer<NativeToolCallEvent> toolConsumer = invocation.getArgument(2);
             toolConsumer.accept(new NativeToolCallEvent("call-1", "project_write_file", "{}"));
-            return LlmTextResult.builder().finishReason("TOOL_EXECUTION").build();
+            return Flux.empty();
         });
 
         LlmCallApplicationService.PreparedExecution preparedExecution = service.prepareExecution(LlmExecutionCommand.builder()
@@ -568,8 +568,49 @@ class LlmCallApplicationServiceTest {
         assertEquals(List.of(), tokens);
         assertEquals(1, calls.size());
         assertEquals("project_write_file", calls.get(0).toolName());
-        verify(langChain4jLlmExecutor).execute(Mockito.same(preparedExecution), any());
-        Mockito.verifyNoInteractions(streamingLlmExecutor);
+        verify(streamingLlmExecutor).execute(Mockito.same(preparedExecution), any(), any());
+        Mockito.verifyNoInteractions(langChain4jLlmExecutor);
+    }
+
+    /**
+     * structured event 流必须由 LangChain4j streaming executor 直接提供，包含 usage/finish。
+     */
+    @Test
+    void shouldUseLangChain4jStructuredEventsForStreamPreparedEvents() {
+        ModelCatalogApplicationService modelCatalogApplicationService = Mockito.mock(ModelCatalogApplicationService.class);
+        ProviderRuntimeResolutionService runtimeResolutionService = Mockito.mock(ProviderRuntimeResolutionService.class);
+        LangChain4jModelFactory modelFactory = Mockito.mock(LangChain4jModelFactory.class);
+        LangChain4jStreamingModelFactory streamingModelFactory = Mockito.mock(LangChain4jStreamingModelFactory.class);
+        LangChain4jStreamingLlmExecutor streamingLlmExecutor = Mockito.mock(LangChain4jStreamingLlmExecutor.class);
+        LlmCallApplicationService service = new LlmCallApplicationService(
+                modelCatalogApplicationService,
+                runtimeResolutionService,
+                modelFactory,
+                streamingModelFactory,
+                tokenLimitPolicy(),
+                new ReasoningModelPolicy(),
+                Mockito.mock(LangChain4jLlmExecutor.class),
+                streamingLlmExecutor);
+
+        when(streamingLlmExecutor.executeEvents(any(), any())).thenReturn(Flux.just(
+                LlmStreamEvent.textDelta("hello"),
+                LlmStreamEvent.usage(new LlmUsage(11, 22, 33)),
+                LlmStreamEvent.finish("STOP")));
+
+        LlmCallApplicationService.PreparedExecution preparedExecution = LlmCallApplicationService.PreparedExecution.builder()
+                .requestContext(new RequestContext("trace-events", "req-events", null, null, null, Map.of(), Map.of()))
+                .options(LlmExecutionOptions.builder().streamOutput(true).build())
+                .build();
+
+        List<LlmStreamEvent> events = service.streamPreparedEvents(preparedExecution).collectList().block();
+
+        assertEquals(3, events.size());
+        assertEquals(LlmStreamEvent.Type.TEXT_DELTA, events.get(0).getType());
+        assertEquals("hello", events.get(0).getDelta());
+        assertEquals(LlmStreamEvent.Type.USAGE, events.get(1).getType());
+        assertEquals(33, events.get(1).getUsage().getTotalTokens());
+        assertEquals(LlmStreamEvent.Type.FINISH, events.get(2).getType());
+        assertEquals("STOP", events.get(2).getFinishReason());
     }
 
     private ProviderRuntimeProfile runtimeProfile(String provider, String model, String baseUrl, boolean legacyUsed) {

@@ -68,16 +68,13 @@ public class DefaultChatRunRecorder implements ChatRunRecorder {
     }
 
     @Override
-    public void markContextPrepared(ChatExecutionState executionState, Long contextSnapshotId) {
+    public void markContextPrepared(ChatExecutionState executionState) {
         Long runId = resolveRunId(executionState);
         if (runId == null) {
             return;
         }
         OffsetDateTime now = dbTimeProvider.now();
         chatRunRepository.markContextPrepared(runId, now);
-        if (contextSnapshotId != null) {
-            chatRunRepository.bindContextSnapshot(runId, contextSnapshotId);
-        }
     }
 
     @Override

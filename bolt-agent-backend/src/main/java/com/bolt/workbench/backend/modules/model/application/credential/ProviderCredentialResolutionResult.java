@@ -3,7 +3,6 @@ package com.bolt.workbench.backend.modules.model.application.credential;
 import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
 import com.bolt.workbench.backend.modules.model.domain.credential.ProviderCredentialRef;
 import com.bolt.workbench.backend.modules.model.domain.credential.ProviderRuntimeCredential;
-import com.bolt.workbench.backend.modules.model.domain.provider.ProviderProfileId;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderResolutionTrace;
 import java.util.List;
 import java.util.Map;
@@ -19,7 +18,6 @@ import lombok.Value;
 public class ProviderCredentialResolutionResult {
 
     String provider;
-    ProviderProfileId profileId;
     String baseUrl;
     Boolean enabled;
     ProviderCredentialRef credentialRef;
@@ -28,7 +26,6 @@ public class ProviderCredentialResolutionResult {
     ProviderResolutionTrace resolutionTrace;
     boolean resolved;
     boolean credentialOptional;
-    boolean legacy;
     @Singular("warning")
     List<String> warnings;
     @Singular("rawSetting")

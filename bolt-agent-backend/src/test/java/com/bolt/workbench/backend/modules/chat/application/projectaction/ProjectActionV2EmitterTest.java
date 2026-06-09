@@ -155,7 +155,7 @@ class ProjectActionV2EmitterTest {
                 events.stream().map(ChatStreamEvent::getType).toList());
         ToolCallFailureResult failure = session.takeLastFailure().orElseThrow();
         assertEquals(ProjectActionValidator.CODE_PATH_TRAVERSAL, failure.getErrorCode());
-        assertTrue(failure.shouldAutoObservation());
+        assertTrue(failure.shouldAutoToolResult());
     }
 
     /**
@@ -174,7 +174,7 @@ class ProjectActionV2EmitterTest {
                 events.stream().map(ChatStreamEvent::getType).toList());
         ToolCallFailureResult failure = session.takeLastFailure().orElseThrow();
         assertEquals(ProjectActionValidator.CODE_BINARY_NOT_ALLOWED, failure.getErrorCode());
-        assertTrue(failure.shouldAutoObservation());
+        assertTrue(failure.shouldAutoToolResult());
     }
 
     /**
@@ -193,7 +193,7 @@ class ProjectActionV2EmitterTest {
         ToolCallFailureResult failure = session.takeLastFailure().orElseThrow();
         assertEquals(ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID, failure.getErrorCode());
         assertEquals("project_write_file", failure.getToolName());
-        assertTrue(failure.shouldAutoObservation());
+        assertTrue(failure.shouldAutoToolResult());
         assertFalse(session.takeLastFailure().isPresent());
     }
 

@@ -8,6 +8,9 @@ interface ExtendedMessage extends Message {
   timestamp?: number;
 }
 
+const RETIRED_LOCAL_STORAGE_KEYS = new Set(['contextOptimizationEnabled', 'promptId']);
+const RETIRED_COOKIE_KEYS = new Set(['apiKeys']);
+
 /**
  * Service for handling import and export operations of application data
  */
@@ -80,9 +83,6 @@ export class ImportExportService {
           // Provider configurations from localStorage
           provider_settings: this._safeGetItem('provider_settings'),
 
-          // API keys from cookies
-          apiKeys: allCookies.apiKeys,
-
           // Selected provider and model
           selectedModel: allCookies.selectedModel,
           selectedProvider: allCookies.selectedProvider,
@@ -96,9 +96,6 @@ export class ImportExportService {
           // Feature flags
           viewed_features: this._safeGetItem('bolt_viewed_features'),
           developer_mode: this._safeGetItem('bolt_developer_mode'),
-
-          // Context optimization
-          contextOptimizationEnabled: this._safeGetItem('contextOptimizationEnabled'),
 
           // Auto-select template
           autoSelectTemplate: this._safeGetItem('autoSelectTemplate'),
@@ -120,8 +117,7 @@ export class ImportExportService {
           bolt_tab_configuration: this._safeGetItem('bolt_tab_configuration'),
           tabConfiguration: allCookies.tabConfiguration,
 
-          // Prompt settings
-          promptId: this._safeGetItem('promptId'),
+          // 输入框缓存仍保留，退役的 prompt selector 配置不再导入导出。
           cachedPrompt: allCookies.cachedPrompt,
         },
 
@@ -161,7 +157,7 @@ export class ImportExportService {
         // Raw data (for debugging and complete backup)
         _raw: {
           localStorage: this._getAllLocalStorage(),
-          cookies: allCookies,
+          cookies: this._filterCookies(allCookies),
         },
 
         // Export metadata
@@ -192,90 +188,6 @@ export class ImportExportService {
       // Try to handle older formats
       await this._importLegacyFormat(importedData);
     }
-  }
-
-  /**
-   * Import API keys from a JSON file
-   * @param keys The API keys to import
-   */
-  static importAPIKeys(keys: Record<string, any>): Record<string, string> {
-    // Get existing keys from cookies
-    const existingKeys = (() => {
-      const storedApiKeys = Cookies.get('apiKeys');
-      return storedApiKeys ? JSON.parse(storedApiKeys) : {};
-    })();
-
-    // Validate and save each key
-    const newKeys = { ...existingKeys };
-    Object.entries(keys).forEach(([key, value]) => {
-      // Skip comment fields
-      if (key.startsWith('_')) {
-        return;
-      }
-
-      // Skip base URL fields (they should be set in .env.local)
-      if (key.includes('_API_BASE_URL')) {
-        return;
-      }
-
-      if (typeof value !== 'string') {
-        throw new Error(`Invalid value for key: ${key}`);
-      }
-
-      // Handle both old and new template formats
-      let normalizedKey = key;
-
-      // Check if this is the old format (e.g., "Anthropic_API_KEY")
-      if (key.includes('_API_KEY')) {
-        // Extract the provider name from the old format
-        normalizedKey = key.replace('_API_KEY', '');
-      }
-
-      /*
-       * Only add non-empty keys
-       * Use the normalized key in the correct format
-       * (e.g., "OpenAI", "Google", "Anthropic")
-       */
-      if (value) {
-        newKeys[normalizedKey] = value;
-      }
-    });
-
-    return newKeys;
-  }
-
-  /**
-   * Create an API keys template
-   * @returns The API keys template
-   */
-  static createAPIKeysTemplate(): Record<string, any> {
-    /*
-     * Create a template with provider names as keys
-     * This matches how the application stores API keys in cookies
-     */
-    const template = {
-      Anthropic: '',
-      OpenAI: '',
-      Google: '',
-      Groq: '',
-      HuggingFace: '',
-      OpenRouter: '',
-      Deepseek: '',
-      Mistral: '',
-      OpenAILike: '',
-      Together: '',
-      xAI: '',
-      Perplexity: '',
-      Cohere: '',
-      AzureOpenAI: '',
-    };
-
-    // Add a comment to explain the format
-    return {
-      _comment:
-        "Fill in your API keys for each provider. Keys will be stored with the provider name (e.g., 'OpenAI'). The application also supports the older format with keys like 'OpenAI_API_KEY' for backward compatibility.",
-      ...template,
-    };
   }
 
   /**
@@ -390,8 +302,8 @@ export class ImportExportService {
         }
       }
 
-      // Import API keys and other provider cookies
-      const providerCookies = ['apiKeys', 'selectedModel', 'selectedProvider', 'providers'];
+      // 仅恢复 provider 选择与非敏感配置，退役的 apiKeys 不再回流浏览器存储。
+      const providerCookies = ['selectedModel', 'selectedProvider', 'providers'];
       providerCookies.forEach((key) => {
         if (data.providers[key]) {
           try {
@@ -406,6 +318,9 @@ export class ImportExportService {
     // Import feature settings
     if (data.features) {
       Object.entries(data.features).forEach(([key, value]) => {
+        if (this._isRetiredLocalStorageKey(key)) {
+          return;
+        }
         if (value !== null && value !== undefined) {
           try {
             this._safeSetItem(key, value);
@@ -424,14 +339,6 @@ export class ImportExportService {
           this._safeSetItem('bolt_tab_configuration', data.ui.bolt_tab_configuration);
         } catch (err) {
           console.error('Error importing tab configuration:', err);
-        }
-      }
-
-      if (data.ui.promptId) {
-        try {
-          this._safeSetItem('promptId', data.ui.promptId);
-        } catch (err) {
-          console.error('Error importing prompt ID:', err);
         }
       }
 
@@ -554,11 +461,13 @@ export class ImportExportService {
         if (key === 'exportDate' || key === 'version' || key === 'appVersion') {
           return;
         }
+        if (this._isRetiredLocalStorageKey(key) || this._isRetiredCookieKey(key)) {
+          return;
+        }
 
         try {
           // Try to determine if this should be a cookie or localStorage item
           const isCookie = [
-            'apiKeys',
             'selectedModel',
             'selectedProvider',
             'providers',
@@ -587,6 +496,9 @@ export class ImportExportService {
    */
   private static _safeGetItem(key: string): any {
     try {
+      if (this._isRetiredLocalStorageKey(key)) {
+        return null;
+      }
       const item = localStorage.getItem(key);
       return item ? JSON.parse(item) : null;
     } catch (err) {
@@ -606,7 +518,7 @@ export class ImportExportService {
       for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
 
-        if (key) {
+        if (key && !this._isRetiredLocalStorageKey(key)) {
           try {
             const value = localStorage.getItem(key);
             result[key] = value ? JSON.parse(value) : null;
@@ -674,6 +586,9 @@ export class ImportExportService {
    */
   private static _safeSetItem(key: string, value: any): void {
     try {
+      if (this._isRetiredLocalStorageKey(key)) {
+        return;
+      }
       localStorage.setItem(key, JSON.stringify(value));
     } catch (err) {
       console.error(`Error setting localStorage item ${key}:`, err);
@@ -687,9 +602,30 @@ export class ImportExportService {
    */
   private static _safeSetCookie(key: string, value: any): void {
     try {
+      if (this._isRetiredCookieKey(key)) {
+        return;
+      }
       Cookies.set(key, typeof value === 'string' ? value : JSON.stringify(value), { expires: 365 });
     } catch (err) {
       console.error(`Error setting cookie ${key}:`, err);
     }
+  }
+
+  /**
+   * 导入导出链路明确跳过已经退役的本地状态，避免旧字段借助备份文件回流。
+   */
+  private static _isRetiredLocalStorageKey(key: string): boolean {
+    return RETIRED_LOCAL_STORAGE_KEYS.has(key);
+  }
+
+  /**
+   * 退役 cookie 只在清理阶段删除，不再被新备份或导入流程保留。
+   */
+  private static _isRetiredCookieKey(key: string): boolean {
+    return RETIRED_COOKIE_KEYS.has(key);
+  }
+
+  private static _filterCookies(cookies: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(cookies).filter(([key]) => !this._isRetiredCookieKey(key)));
   }
 }

@@ -33,8 +33,8 @@ class LangChain4jMessageMapperTest {
         ChatRequest request = mapper.toRequest(
                 new LlmPrompt("system",
                         List.of(
-                                new LlmPromptMessage(LlmPromptRole.USER, "hello"),
-                                new LlmPromptMessage(LlmPromptRole.ASSISTANT, "draft"))),
+                                LlmPromptMessage.text(LlmPromptRole.USER, "hello"),
+                                LlmPromptMessage.text(LlmPromptRole.ASSISTANT, "draft"))),
                 LlmExecutionOptions.builder()
                         .temperature(0.6)
                         .toolChoiceNone(true)
@@ -184,7 +184,7 @@ class LangChain4jMessageMapperTest {
 
     @Test
     void shouldThrowBeforeLangChain4jWhenMessageContentIsBlank() {
-        LlmPrompt prompt = new LlmPrompt(null, List.of(new LlmPromptMessage(LlmPromptRole.USER, " ")));
+        LlmPrompt prompt = new LlmPrompt(null, List.of(LlmPromptMessage.text(LlmPromptRole.USER, " ")));
 
         IllegalArgumentException exception = assertThrows(
                 IllegalArgumentException.class,

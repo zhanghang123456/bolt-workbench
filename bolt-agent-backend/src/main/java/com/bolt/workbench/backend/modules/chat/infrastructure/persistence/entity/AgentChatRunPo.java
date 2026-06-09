@@ -28,8 +28,6 @@ public class AgentChatRunPo {
     private Long requestMessageId;
     @Column("assistant_message_id")
     private Long assistantMessageId;
-    @Column("context_snapshot_id")
-    private Long contextSnapshotId;
     private String provider;
     private String model;
     private String status;

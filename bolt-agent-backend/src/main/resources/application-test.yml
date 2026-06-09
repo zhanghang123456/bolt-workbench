@@ -34,10 +34,12 @@ bolt:
       enabled: false
   provider:
     credential:
-      profile-enabled: true
-      env-enabled: true
+      config-enabled: true
       default-enabled: true
-      legacy:
-        header-enabled: true
-        cookie-enabled: true
-        request-body-enabled: true
+      providers:
+        OpenAI:
+          api-key: ${BOLT_TEST_OPENAI_API_KEY:${OPENAI_API_KEY:}}
+          base-url: ${BOLT_TEST_OPENAI_API_BASE_URL:${OPENAI_API_BASE_URL:https://api.openai.com/v1}}
+        Deepseek:
+          api-key: ${BOLT_TEST_DEEPSEEK_API_KEY:${DEEPSEEK_API_KEY:}}
+          base-url: ${BOLT_TEST_DEEPSEEK_API_BASE_URL:${DEEPSEEK_API_BASE_URL:https://api.deepseek.com}}

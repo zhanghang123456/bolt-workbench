@@ -29,7 +29,6 @@ public class OllamaProviderAdapter extends AbstractModelProviderAdapter implemen
                         .capabilities(new ProviderCapabilities(true, true, false, true, true, false))
                         .build(),
                 ProviderRuntimeConfig.builder()
-                        .baseUrlEnvKey("OLLAMA_API_BASE_URL")
                         .supportsCustomBaseUrl(true)
                         .credentialOptional(true)
                         .publicModelDiscovery(true)

@@ -5,10 +5,14 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
+import com.bolt.workbench.backend.modules.llm.domain.LlmToolCall;
+import com.bolt.workbench.backend.modules.llm.domain.LlmToolResult;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.model.chat.request.ChatRequest;
@@ -167,15 +171,62 @@ public class LangChain4jMessageMapper {
         if (message == null) {
             return null;
         }
-        if (!hasText(message.getContent())) {
-            throw new IllegalArgumentException("LLM prompt message content must not be empty");
-        }
         LlmPromptRole role = message.getRole() == null ? LlmPromptRole.USER : message.getRole();
         return switch (role) {
             case SYSTEM -> SystemMessage.from(message.getContent());
-            case ASSISTANT -> AiMessage.from(message.getContent());
-            case USER -> UserMessage.from(message.getContent());
+            case ASSISTANT -> toAssistantMessage(message);
+            case USER -> toUserMessage(message);
+            case TOOL -> toToolResultMessage(message.getToolResult());
         };
+    }
+
+    private ChatMessage toAssistantMessage(LlmPromptMessage message) {
+        if (!hasText(message.getContent()) && !hasToolCalls(message.getToolCalls())) {
+            throw new IllegalArgumentException("Assistant prompt message must include text or tool calls");
+        }
+        return AiMessage.builder()
+                .text(blankToNull(message.getContent()))
+                .toolExecutionRequests(toToolExecutionRequests(message.getToolCalls()))
+                .build();
+    }
+
+    private ChatMessage toUserMessage(LlmPromptMessage message) {
+        if (!hasText(message.getContent())) {
+            throw new IllegalArgumentException("LLM prompt message content must not be empty");
+        }
+        return UserMessage.from(message.getContent());
+    }
+
+    private ChatMessage toToolResultMessage(LlmToolResult toolResult) {
+        if (toolResult == null || !hasText(toolResult.getToolCallId()) || !hasText(toolResult.getToolName())) {
+            throw new IllegalArgumentException("Tool result prompt message requires toolCallId and toolName");
+        }
+        return ToolExecutionResultMessage.builder()
+                .id(toolResult.getToolCallId())
+                .toolName(toolResult.getToolName())
+                .text(blankToNull(toolResult.getText()))
+                .isError(toolResult.getError())
+                .build();
+    }
+
+    private List<ToolExecutionRequest> toToolExecutionRequests(List<LlmToolCall> toolCalls) {
+        if (!hasToolCalls(toolCalls)) {
+            return List.of();
+        }
+        return toolCalls.stream()
+                .map(this::toToolExecutionRequest)
+                .toList();
+    }
+
+    private ToolExecutionRequest toToolExecutionRequest(LlmToolCall toolCall) {
+        if (toolCall == null || !hasText(toolCall.getToolName())) {
+            throw new IllegalArgumentException("Tool call prompt message requires toolName");
+        }
+        return ToolExecutionRequest.builder()
+                .id(blankToNull(toolCall.getToolCallId()))
+                .name(toolCall.getToolName())
+                .arguments(blankToNull(toolCall.getArgumentsJson()))
+                .build();
     }
 
     private boolean shouldUseOpenAiReasoningParameters(LlmExecutionOptions options, ModelSelection modelSelection) {
@@ -276,5 +327,13 @@ public class LangChain4jMessageMapper {
 
     private boolean hasText(String value) {
         return value != null && !value.isBlank();
+    }
+
+    private boolean hasToolCalls(List<LlmToolCall> toolCalls) {
+        return toolCalls != null && !toolCalls.isEmpty();
+    }
+
+    private String blankToNull(String value) {
+        return hasText(value) ? value : null;
     }
 }

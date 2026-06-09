@@ -5,14 +5,13 @@ import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.infrastructure.web.RequestContextExtractor;
-import com.bolt.workbench.backend.infrastructure.web.SseResponseWriter;
 import com.bolt.workbench.backend.infrastructure.web.TypedSseResponseWriter;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRunCancelResponseDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
-import com.bolt.workbench.backend.modules.chat.api.dto.observation.ChatObservationRequestDto;
-import com.bolt.workbench.backend.modules.chat.api.dto.observation.ChatObservationResponseDto;
+import com.bolt.workbench.backend.modules.chat.api.dto.toolresult.ChatToolResultRequestDto;
+import com.bolt.workbench.backend.modules.chat.api.dto.toolresult.ChatToolResultResponseDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
-import com.bolt.workbench.backend.modules.chat.api.mapper.observation.ChatObservationApiMapper;
+import com.bolt.workbench.backend.modules.chat.api.mapper.toolresult.ChatToolResultApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import lombok.RequiredArgsConstructor;
@@ -44,8 +43,7 @@ public class ChatController {
     private final FeatureFlagService featureFlagService;
     private final RequestContextExtractor requestContextExtractor;
     private final ChatApiMapper chatApiMapper;
-    private final ChatObservationApiMapper chatObservationApiMapper;
-    private final SseResponseWriter sseResponseWriter;
+    private final ChatToolResultApiMapper chatToolResultApiMapper;
     private final TypedSseResponseWriter typedSseResponseWriter;
     private final ChatRunStateGateway chatRunStateGateway;
 
@@ -65,21 +63,6 @@ public class ChatController {
     }
 
     /**
-     * legacy data stream 已从默认主路径隔离，仅保留显式调试/回归入口。
-     */
-    @PostMapping(path = "/legacy", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Mono<Void> chatLegacy(@RequestBody Mono<ChatRequestDto> requestBody, ServerWebExchange exchange) {
-        if (!featureFlagService.useSpringForChat()) {
-            return writeRouteDisabled(exchange);
-        }
-        RequestContext requestContext = requestContextExtractor.extract(exchange);
-        return requestBody
-                .switchIfEmpty(Mono.error(new BizException(ErrorCodes.INVALID_REQUEST, "Request body is required")))
-                .map(request -> chatApiMapper.toExecutionCommand(request, requestContext))
-                .flatMap(command -> sseResponseWriter.write(exchange.getResponse(), chatApplicationService.stream(command)));
-    }
-
-    /**
      * 写入 ChatRun 取消信号；真正终态仍由运行中的 stream 轮询到取消后落库。
      */
     @PostMapping(path = "/runs/{runId}/cancel", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -94,20 +77,20 @@ public class ChatController {
     }
 
     /**
-     * observation 回传只做 DTO 映射与应用层调用，幂等与步进校验统一交给 react 子层。
+     * tool-results 回传只做 DTO 映射与应用层调用，幂等与步进校验统一交给 react 子层。
      */
-    @PostMapping(path = "/runs/{runId}/observations", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    public Mono<ChatObservationResponseDto> submitObservation(
+    @PostMapping(path = "/runs/{runId}/tool-results", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
+    public Mono<ChatToolResultResponseDto> submitToolResults(
             @PathVariable String runId,
-            @RequestBody Mono<ChatObservationRequestDto> requestBody) {
+            @RequestBody Mono<ChatToolResultRequestDto> requestBody) {
         if (!featureFlagService.useSpringForChat()) {
             return Mono.error(new BizException(ErrorCodes.ROUTE_NOT_ENABLED, CHAT_ROUTE_DISABLED_MESSAGE));
         }
         return requestBody
                 .switchIfEmpty(Mono.error(new BizException(ErrorCodes.INVALID_REQUEST, "Request body is required")))
-                .map(request -> chatObservationApiMapper.toSubmitCommand(runId, request))
-                .map(chatApplicationService::submitObservation)
-                .map(chatObservationApiMapper::toResponse);
+                .map(request -> chatToolResultApiMapper.toSubmitCommand(runId, request))
+                .map(chatApplicationService::submitToolResults)
+                .map(chatToolResultApiMapper::toResponse);
     }
 
     /**

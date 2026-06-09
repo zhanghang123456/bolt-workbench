@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import com.bolt.workbench.backend.modules.context.infrastructure.llm.ContextPromptTemplateIds;
 import com.bolt.workbench.backend.modules.llm.domain.PromptRendererType;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplate;
 import com.bolt.workbench.backend.modules.llm.domain.PromptTemplateId;
@@ -21,8 +20,6 @@ public final class PromptTemplates {
     public static final PromptTemplateId CHAT_MAIN_SYSTEM_ID = PromptTemplateId.of("chat.main.system");
     public static final PromptTemplateId CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID =
             PromptTemplateId.of("chat.main.system.native-tools");
-    public static final PromptTemplateId CHAT_MAIN_SYSTEM_ORIGINAL_ID = PromptTemplateId.of("chat.main.system.original");
-    public static final PromptTemplateId CHAT_MAIN_SYSTEM_OPTIMIZED_ID = PromptTemplateId.of("chat.main.system.optimized");
     public static final PromptTemplateId PROMPT_ENHANCER_ID = PromptTemplateId.of("llm.prompt-enhancer");
     public static final PromptTemplateId LLM_DIRECT_CALL_ID = PromptTemplateId.of("llm.direct-call");
     /**
@@ -69,12 +66,6 @@ public final class PromptTemplates {
             - Call project_run_command for project setup, install, start, or verification command suggestions.
             - After all file writing and modifications are complete, you need to call `project_run_command` to start the project.
             - Visible explanatory prose is optional and must never replace native tool calls.""";
-
-    private static final String CHAT_MAIN_SYSTEM_ORIGINAL_CONTENT = CHAT_MAIN_SYSTEM_CONTENT + "\n\n" + """
-            Compatibility profile: favor explicit, production-ready engineering guidance and preserve concise Bolt behavior.""";
-
-    private static final String CHAT_MAIN_SYSTEM_OPTIMIZED_CONTENT = CHAT_MAIN_SYSTEM_CONTENT + "\n\n" + """
-            Optimized profile: keep prose short, avoid repeating unchanged context, and prioritize actionable next steps.""";
 
     /**
      * WebContainer 运行时约束原文，来自前端 getSystemPrompt 的 system_constraints 运行时文本。
@@ -361,31 +352,6 @@ public final class PromptTemplates {
                         CHAT_MAIN_SYSTEM_NATIVE_TOOLS_CONTENT,
                         IN_MEMORY_TEMPLATE_VERSION),
                 new PromptTemplate(
-                        CHAT_MAIN_SYSTEM_ORIGINAL_ID,
-                        PromptTemplateType.CHAT_SYSTEM,
-                        CHAT_MAIN_SYSTEM_ORIGINAL_CONTENT,
-                        IN_MEMORY_TEMPLATE_VERSION),
-                new PromptTemplate(
-                        CHAT_MAIN_SYSTEM_OPTIMIZED_ID,
-                        PromptTemplateType.CHAT_SYSTEM,
-                        CHAT_MAIN_SYSTEM_OPTIMIZED_CONTENT,
-                        IN_MEMORY_TEMPLATE_VERSION),
-                new PromptTemplate(
-                        ContextPromptTemplateIds.CHAT_SUMMARY,
-                        PromptTemplateType.CONTEXT_SUMMARY,
-                        chatSummaryTemplate(),
-                        IN_MEMORY_TEMPLATE_VERSION),
-                new PromptTemplate(
-                        ContextPromptTemplateIds.FILE_SELECTION,
-                        PromptTemplateType.CONTEXT_FILE_SELECTION,
-                        fileSelectionTemplate(),
-                        IN_MEMORY_TEMPLATE_VERSION),
-                new PromptTemplate(
-                        ContextPromptTemplateIds.BUFFER_UPDATE,
-                        PromptTemplateType.CONTEXT_BUFFER_UPDATE,
-                        ph("message"),
-                        IN_MEMORY_TEMPLATE_VERSION),
-                new PromptTemplate(
                         CHAT_MAIN_RUNTIME_CONSTRAINTS_ID,
                         PromptTemplateType.CHAT_SYSTEM,
                         RUNTIME_CONSTRAINTS_FRAGMENT_CONTENT,
@@ -403,23 +369,6 @@ public final class PromptTemplates {
                         SCAFFOLD_POLICY_FRAGMENT_CONTENT,
                         PromptRendererType.RAW,
                         IN_MEMORY_TEMPLATE_VERSION));
-    }
-
-    /**
-     * 将前端保存的 profile id 映射为后端模板 key，未知值按显式模板 key 处理。
-     */
-    public static PromptTemplateId resolveChatMainTemplateId(String promptId) {
-        if (promptId == null || promptId.isBlank() || "default".equalsIgnoreCase(promptId.trim())) {
-            return CHAT_MAIN_SYSTEM_ID;
-        }
-        String normalized = promptId.trim();
-        if ("original".equalsIgnoreCase(normalized)) {
-            return CHAT_MAIN_SYSTEM_ORIGINAL_ID;
-        }
-        if ("optimized".equalsIgnoreCase(normalized)) {
-            return CHAT_MAIN_SYSTEM_OPTIMIZED_ID;
-        }
-        return PromptTemplateId.of(normalized);
     }
 
     /**

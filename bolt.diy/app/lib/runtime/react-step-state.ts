@@ -1,5 +1,5 @@
 import type { BoltChatAgentStepData, BoltChatAgentStepEvent, BoltChatStreamEvent } from '~/lib/runtime/bolt-chat-stream';
-import type { ReactObservationExecutionEvent } from '~/lib/runtime/react-observation-coordinator';
+import type { ReactToolResultExecutionEvent } from '~/lib/runtime/react-tool-result-coordinator';
 
 export interface AgentToolExecutionLine {
   actionId: string;
@@ -132,7 +132,7 @@ function updateStep(step: AgentStepViewState, data: BoltChatAgentStepData): Agen
  */
 export function applyExecutionEventToAgentRunViewState(
   current: AgentRunViewState,
-  event: ReactObservationExecutionEvent,
+  event: ReactToolResultExecutionEvent,
 ): AgentRunViewState {
   const activeStep = [...current.steps]
     .reverse()
@@ -172,7 +172,7 @@ function upsertTool(tools: AgentToolExecutionLine[], tool: AgentToolExecutionLin
 }
 
 function mapExecutionStatus(
-  status: ReactObservationExecutionEvent['status'],
+  status: ReactToolResultExecutionEvent['status'],
 ): AgentToolExecutionLine['status'] {
   switch (status) {
     case 'complete':
@@ -189,7 +189,7 @@ function mapExecutionStatus(
   }
 }
 
-function buildExecutionSummary(event: ReactObservationExecutionEvent): string | undefined {
+function buildExecutionSummary(event: ReactToolResultExecutionEvent): string | undefined {
   if (event.actionType === 'file') {
     return event.filePath
       ? `写入 ${event.filePath}${typeof event.byteLength === 'number' ? ` (${event.byteLength} bytes)` : ''}`

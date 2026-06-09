@@ -29,7 +29,6 @@ public class OpenRouterProviderAdapter extends AbstractModelProviderAdapter impl
                         .build(),
                 ProviderRuntimeConfig.builder()
                         .defaultBaseUrl("https://openrouter.ai/api/v1")
-                        .apiTokenEnvKey("OPEN_ROUTER_API_KEY")
                         .supportsCustomBaseUrl(true)
                         .publicModelDiscovery(true)
                         .modelDiscoveryMode(com.bolt.workbench.backend.modules.model.domain.provider.ModelDiscoveryMode.PUBLIC)

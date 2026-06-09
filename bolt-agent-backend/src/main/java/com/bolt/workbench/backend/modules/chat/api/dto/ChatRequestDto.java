@@ -1,10 +1,8 @@
 package com.bolt.workbench.backend.modules.chat.api.dto;
 
-import com.bolt.workbench.backend.modules.context.contract.dto.WorkspaceFileInputDto;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
-import java.util.Map;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
@@ -22,13 +20,9 @@ import lombok.NoArgsConstructor;
 public class ChatRequestDto extends ChatUnknownFieldsAwareDto {
 
     private List<ChatMessageDto> messages;
-    private Map<String, WorkspaceFileInputDto> files;
-    private String promptId;
-    private Boolean contextOptimization;
     private ChatDesignSchemeDto designScheme;
     private ChatSupabaseConnectionDto supabase;
     private Integer maxLLMSteps;
-    private Map<String, String> apiKeys;
 
     /**
      * 2.2 新增可选 conversationId；旧请求不传时仍按旧协议自动创建 conversation。
@@ -40,6 +34,4 @@ public class ChatRequestDto extends ChatUnknownFieldsAwareDto {
      */
     private String model;
     private Object provider;
-    private Object metadata;
-    private ChatRuntimeOptionsDto runtimeOptions;
 }

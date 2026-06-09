@@ -3,15 +3,12 @@ package com.bolt.workbench.backend.modules.model.application;
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
-import com.bolt.workbench.backend.modules.model.api.dto.ProviderSettingDto;
 import com.bolt.workbench.backend.modules.model.application.capability.DefaultModelCapabilityApplicationService;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityRequirement;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationMode;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationResult;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityValidationService;
 import com.bolt.workbench.backend.modules.model.application.capability.ModelCapabilityViolation;
-import com.bolt.workbench.backend.modules.model.application.discovery.DynamicModelDiscoveryApplicationService;
-import com.bolt.workbench.backend.modules.model.domain.ModelDiscoveryResult;
 import com.bolt.workbench.backend.modules.model.domain.ModelInfo;
 import com.bolt.workbench.backend.modules.model.domain.ModelListResult;
 import com.bolt.workbench.backend.modules.model.domain.ModelProvider;
@@ -27,7 +24,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 统一组装模型目录输出，把静态/动态模型、能力画像与校验结果收口到单一应用服务。
+ * 统一组装模型目录输出，把 provider registry、静态模型与能力画像收口到单一应用服务。
  */
 @Slf4j
 @Service
@@ -35,27 +32,20 @@ import java.util.Map;
 public class ModelCatalogApplicationService {
 
     private final ProviderApplicationService providerApplicationService;
-    private final DynamicModelDiscoveryApplicationService dynamicModelDiscoveryApplicationService;
     private final DefaultModelCapabilityApplicationService modelCapabilityApplicationService;
     private final ModelCapabilityValidationService modelCapabilityValidationService;
 
     /**
-     * 聚合所有已启用 provider 的目录数据，并保持旧响应仍以扁平 `modelList` 为主。
+     * 聚合所有 provider 的静态目录数据，并保持旧响应仍以扁平 `modelList` 为主。
      */
     public ModelListResult getAllModels(ModelCatalogQuery query) {
-        Map<String, ProviderSettingDto> providerSettings = providerApplicationService.resolveProviderSettings(query.getRequestContext());
         List<ModelProvider> allProviders = providerApplicationService.allProviders();
         List<ModelInfo> modelList = new ArrayList<>();
         Map<String, ModelCapabilityProfile> capabilityProfiles = new LinkedHashMap<>();
         Map<String, ModelCapabilityValidationResult> validationResults = new LinkedHashMap<>();
-        Map<String, ModelDiscoveryResult> discoveryResults = new LinkedHashMap<>();
 
         for (ModelProvider provider : allProviders) {
-            if (!isEnabled(provider, providerSettings)) {
-                continue;
-            }
-            CatalogBuildResult catalogBuildResult = buildCatalogModels(provider, query);
-            discoveryResults.put(provider.name(), catalogBuildResult.discoveryResult());
+            CatalogBuildResult catalogBuildResult = buildStaticCatalogModels(provider);
             appendCatalogScope(
                     provider.name(),
                     catalogBuildResult.models(),
@@ -72,12 +62,11 @@ public class ModelCatalogApplicationService {
                 providerApplicationService.allProviderInfos(),
                 providerApplicationService.defaultProviderInfo(),
                 Map.copyOf(capabilityProfiles),
-                Map.copyOf(validationResults),
-                Map.copyOf(discoveryResults));
+                Map.copyOf(validationResults));
     }
 
     /**
-     * 聚合单个 provider 的目录数据，并复用统一的能力校验与动态模型发现入口。
+     * 聚合单个 provider 的静态目录数据，并复用统一的能力校验入口。
      */
     public ModelListResult getModelsByProvider(String providerName, ModelCatalogQuery query) {
         ModelProvider provider;
@@ -92,10 +81,8 @@ public class ModelCatalogApplicationService {
         List<ModelInfo> modelList = new ArrayList<>();
         Map<String, ModelCapabilityProfile> capabilityProfiles = new LinkedHashMap<>();
         Map<String, ModelCapabilityValidationResult> validationResults = new LinkedHashMap<>();
-        Map<String, ModelDiscoveryResult> discoveryResults = new LinkedHashMap<>();
 
-        CatalogBuildResult catalogBuildResult = buildCatalogModels(provider, query);
-        discoveryResults.put(provider.name(), catalogBuildResult.discoveryResult());
+        CatalogBuildResult catalogBuildResult = buildStaticCatalogModels(provider);
         appendCatalogScope(
                 provider.name(),
                 catalogBuildResult.models(),
@@ -111,17 +98,16 @@ public class ModelCatalogApplicationService {
                 providerApplicationService.allProviderInfos(),
                 providerApplicationService.defaultProviderInfo(),
                 Map.copyOf(capabilityProfiles),
-                Map.copyOf(validationResults),
-                Map.copyOf(discoveryResults));
+                Map.copyOf(validationResults));
     }
 
     /**
-     * 合并静态模型、动态模型与 capability-only 模型，确保 DB override 也能体现在目录里。
+     * 合并静态模型与 capability-only 模型，避免目录加载触发任何远端发现或缓存读写。
      */
-    private CatalogBuildResult buildCatalogModels(ModelProvider provider, ModelCatalogQuery query) {
-        List<ModelInfo> staticModels = new ArrayList<>(provider.staticModels());
-        ModelDiscoveryResult discoveryResult = dynamicModelDiscoveryApplicationService.discover(provider, query);
-        List<ModelInfo> mergedModels = new ArrayList<>(mergePreferDynamic(discoveryResult.getDynamicModels(), staticModels));
+    private CatalogBuildResult buildStaticCatalogModels(ModelProvider provider) {
+        List<ModelInfo> mergedModels = provider.staticModels() == null
+                ? new ArrayList<>()
+                : new ArrayList<>(provider.staticModels());
         Map<String, ModelInfo> modelsByKey = new LinkedHashMap<>();
         Map<String, ModelCapabilityProfile> resolvedCapabilities = new LinkedHashMap<>();
 
@@ -133,15 +119,14 @@ public class ModelCatalogApplicationService {
             resolvedCapabilities.put(key, capabilityProfile);
             modelsByKey.putIfAbsent(key, toModelInfo(capabilityProfile));
         }
-        return new CatalogBuildResult(new ArrayList<>(modelsByKey.values()), discoveryResult, Map.copyOf(resolvedCapabilities));
+        return new CatalogBuildResult(new ArrayList<>(modelsByKey.values()), Map.copyOf(resolvedCapabilities));
     }
 
     /**
-     * 单 Provider 目录构建结果，避免动态发现状态和已解析能力画像在合并模型时丢失。
+     * 单 Provider 目录构建结果，避免已解析能力画像在合并模型时丢失。
      */
     private record CatalogBuildResult(
             List<ModelInfo> models,
-            ModelDiscoveryResult discoveryResult,
             Map<String, ModelCapabilityProfile> capabilityProfiles) {
     }
 
@@ -205,31 +190,6 @@ public class ModelCatalogApplicationService {
     }
 
     /**
-     * 目录全量查询仍遵循 legacy provider setting 开关，避免前端隐藏 provider 又被重新列出。
-     */
-    private boolean isEnabled(ModelProvider provider, Map<String, ProviderSettingDto> providerSettings) {
-        if (providerSettings == null || providerSettings.isEmpty()) {
-            return true;
-        }
-        ProviderSettingDto setting = providerSettings.get(provider.name());
-        return setting != null && Boolean.TRUE.equals(setting.getEnabled());
-    }
-
-    /**
-     * 同名模型优先采用动态发现结果，保持与旧前端避免重复选项的兼容约束一致。
-     */
-    private List<ModelInfo> mergePreferDynamic(List<ModelInfo> dynamicModels, List<ModelInfo> staticModels) {
-        Map<String, ModelInfo> merged = new LinkedHashMap<>();
-        for (ModelInfo dynamicModel : dynamicModels) {
-            merged.put(composeKey(dynamicModel.getProvider(), dynamicModel.getName()), dynamicModel);
-        }
-        for (ModelInfo staticModel : staticModels) {
-            merged.putIfAbsent(composeKey(staticModel.getProvider(), staticModel.getName()), staticModel);
-        }
-        return List.copyOf(merged.values());
-    }
-
-    /**
      * 当模型只存在于能力目录时合成最小兼容项，保证目录仍能输出旧字段。
      */
     private ModelInfo toModelInfo(ModelCapabilityProfile capabilityProfile) {
@@ -256,7 +216,6 @@ public class ModelCatalogApplicationService {
                 List.of(),
                 providerApplicationService.allProviderInfos(),
                 providerApplicationService.defaultProviderInfo(),
-                Map.of(),
                 Map.of(),
                 Map.of());
     }

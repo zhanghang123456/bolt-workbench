@@ -4,7 +4,6 @@ import com.bolt.workbench.backend.modules.model.application.capability.ModelCapa
 import com.bolt.workbench.backend.modules.model.application.credential.ProviderCredentialResolutionResult;
 import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderConfigScope;
-import com.bolt.workbench.backend.modules.model.domain.provider.ProviderProfile;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderResolutionStep;
 import com.bolt.workbench.backend.modules.model.domain.provider.ProviderResolutionTrace;
 import org.springframework.stereotype.Component;
@@ -16,21 +15,20 @@ import org.springframework.stereotype.Component;
 public class ProviderResolutionTraceBuilder {
 
     /**
-     * 复用 credential 阶段已有步骤，再附加 profile 选择与 capability 校验，不引入明文信息。
+     * 复用 credential 阶段已有步骤，再附加 config-only 运行时选择与 capability 校验，不引入明文信息。
      */
     public ProviderResolutionTrace build(
-            ProviderProfile selectedProfile,
             ModelCapabilityProfile capabilityProfile,
             ModelCapabilityValidationResult validationResult,
             ProviderCredentialResolutionResult credentialResolutionResult) {
         ProviderResolutionTrace trace = credentialResolutionResult == null || credentialResolutionResult.getResolutionTrace() == null
-                ? ProviderResolutionTrace.builder().legacyPriorityMode("after-profile").build()
+                ? ProviderResolutionTrace.builder().legacyPriorityMode("config-only").build()
                 : credentialResolutionResult.getResolutionTrace();
-        trace = trace.appendStep(buildProfileSelectionStep(selectedProfile));
+        trace = trace.appendStep(buildRuntimeSelectionStep(credentialResolutionResult));
         trace = trace.appendStep(buildCapabilityStep(capabilityProfile, validationResult));
-        ProviderConfigScope resolvedScope = selectedProfile == null ? inferScope(credentialResolutionResult) : selectedProfile.getScope();
+        ProviderConfigScope resolvedScope = inferScope(credentialResolutionResult);
         return trace.withSelection(
-                selectedProfile == null ? "runtime-credential-only" : "runtime-profile-selected",
+                "runtime-config-only",
                 credentialResolutionResult == null ? null : credentialResolutionResult.getCredentialSource(),
                 credentialResolutionResult == null || credentialResolutionResult.getCredentialRef() == null
                         ? null
@@ -43,22 +41,24 @@ public class ProviderResolutionTraceBuilder {
     }
 
     /**
-     * 显式记录最终 profile 选择结果，便于后续审计 workspace/system fallback 命中情况。
+     * 显式记录 config-only runtime 选择结果，便于后续审计后端配置/default 命中情况。
      */
-    private ProviderResolutionStep buildProfileSelectionStep(ProviderProfile selectedProfile) {
+    private ProviderResolutionStep buildRuntimeSelectionStep(ProviderCredentialResolutionResult credentialResolutionResult) {
         return ProviderResolutionStep.builder()
-                .source("runtime-profile-selection")
-                .scope(selectedProfile == null ? null : selectedProfile.getScope())
-                .referenceId(selectedProfile == null || selectedProfile.getProfileId() == null
+                .source("runtime-config-only")
+                .scope(inferScope(credentialResolutionResult))
+                .referenceId(credentialResolutionResult == null || credentialResolutionResult.getCredentialRef() == null
                         ? null
-                        : selectedProfile.getProfileId().getValue())
-                .reason(selectedProfile == null ? "no-profile-selected" : "selected-profile")
-                .matched(selectedProfile != null)
-                .selected(selectedProfile != null)
+                        : credentialResolutionResult.getCredentialRef().getReferenceId())
+                .reason(credentialResolutionResult == null || !credentialResolutionResult.isResolved()
+                        ? "credential-missing"
+                        : "credential-resolved")
+                .matched(credentialResolutionResult != null && credentialResolutionResult.isResolved())
+                .selected(credentialResolutionResult != null && credentialResolutionResult.isResolved())
                 .legacy(false)
-                .credentialRefId(selectedProfile == null || selectedProfile.getCredentialRef() == null
+                .credentialRefId(credentialResolutionResult == null || credentialResolutionResult.getCredentialRef() == null
                         ? null
-                        : selectedProfile.getCredentialRef().getReferenceId())
+                        : credentialResolutionResult.getCredentialRef().getReferenceId())
                 .build();
     }
 

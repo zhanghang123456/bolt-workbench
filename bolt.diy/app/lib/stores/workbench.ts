@@ -18,7 +18,7 @@ import { description } from '~/lib/persistence';
 import Cookies from 'js-cookie';
 import { createSampler } from '~/utils/sampler';
 import type { ActionAlert, DeployAlert, SupabaseAlert } from '~/types/actions';
-import { truncateCommandOutput, type ReactObservationExecutionEvent } from '~/lib/runtime/react-observation-coordinator';
+import { truncateCommandOutput, type ReactToolResultExecutionEvent } from '~/lib/runtime/react-tool-result-coordinator';
 
 const { saveAs } = fileSaver;
 
@@ -37,7 +37,7 @@ type Artifacts = MapStore<Record<string, ArtifactState>>;
 
 export type WorkbenchViewType = 'code' | 'diff' | 'preview';
 
-export type WorkbenchExecutionListener = (event: ReactObservationExecutionEvent) => void;
+export type WorkbenchExecutionListener = (event: ReactToolResultExecutionEvent) => void;
 
 export class WorkbenchStore {
   #previewsStore = new PreviewsStore(webcontainer);
@@ -691,7 +691,7 @@ export class WorkbenchStore {
       return;
     }
 
-    const baseEvent: ReactObservationExecutionEvent = {
+    const baseEvent: ReactToolResultExecutionEvent = {
       runId: artifact.messageId,
       artifactId: artifact.id,
       actionId: data.actionId,
@@ -703,7 +703,7 @@ export class WorkbenchStore {
     if (actionState.type === 'file') {
       const content = typeof actionState.content === 'string' ? actionState.content : '';
       const sha256 = data.action && 'sha256' in data.action ? (data.action as { sha256?: string }).sha256 : undefined;
-      const event: ReactObservationExecutionEvent = {
+      const event: ReactToolResultExecutionEvent = {
         ...baseEvent,
         filePath: actionState.filePath,
         byteLength: new TextEncoder().encode(content).length,
@@ -714,7 +714,7 @@ export class WorkbenchStore {
     }
 
     const preview = truncateCommandOutput(executionResult?.output);
-    const event: ReactObservationExecutionEvent = {
+    const event: ReactToolResultExecutionEvent = {
       ...baseEvent,
       command: actionState.content,
       commandPreview: {

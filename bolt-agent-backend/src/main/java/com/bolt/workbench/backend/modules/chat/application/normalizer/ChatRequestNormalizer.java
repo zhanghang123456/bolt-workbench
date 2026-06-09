@@ -7,17 +7,12 @@ import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatDesignSchemeDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessageDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessagePartDto;
+import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.contract.parser.LegacyChatMessageModelParser;
-import com.bolt.workbench.backend.modules.chat.contract.parser.LegacyChatRequestCompatibilityMapper;
 import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
-import com.bolt.workbench.backend.modules.context.contract.parser.LegacyModelProviderMessageParser;
-import com.bolt.workbench.backend.modules.context.domain.WorkspaceFileMap;
-import com.bolt.workbench.backend.modules.context.infrastructure.workspace.WorkspaceFileMapMapper;
-import com.bolt.workbench.backend.modules.model.api.dto.ProviderSettingDto;
 import com.bolt.workbench.backend.modules.model.application.ProviderApplicationService;
 import com.bolt.workbench.backend.modules.model.domain.ModelProvider;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
@@ -25,6 +20,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.springframework.stereotype.Component;
 
 /**
@@ -35,68 +31,45 @@ public class ChatRequestNormalizer {
 
     static final int DEFAULT_MAX_RESPONSE_SEGMENTS = 2;
 
-    private final WorkspaceFileMapMapper workspaceFileMapMapper;
     private final ProviderApplicationService providerApplicationService;
-    private final LegacyChatMessageModelParser legacyChatMessageModelParser;
-    private final LegacyChatRequestCompatibilityMapper compatibilityMapper;
-    private final LegacyModelProviderMessageParser legacyModelProviderMessageParser;
 
-    public ChatRequestNormalizer(
-            WorkspaceFileMapMapper workspaceFileMapMapper,
-            ProviderApplicationService providerApplicationService,
-            LegacyChatMessageModelParser legacyChatMessageModelParser,
-            LegacyChatRequestCompatibilityMapper compatibilityMapper,
-            LegacyModelProviderMessageParser legacyModelProviderMessageParser) {
-        this.workspaceFileMapMapper = workspaceFileMapMapper;
+    public ChatRequestNormalizer(ProviderApplicationService providerApplicationService) {
         this.providerApplicationService = providerApplicationService;
-        this.legacyChatMessageModelParser = legacyChatMessageModelParser;
-        this.compatibilityMapper = compatibilityMapper;
-        this.legacyModelProviderMessageParser = legacyModelProviderMessageParser;
     }
 
     /**
-     * 以单一入口完成请求归一化，避免字段优先级散落到 controller 与 service。
+     * `/api/chat` 只消费收口后的保留字段，不再接住 legacy files/prompt/凭证/context 开关。
      */
-    public ChatExecutionCommand normalize(LegacyChatRequestCompatibilityMapper.ChatRequestCompatibilityInput input) {
-        if (input == null) {
+    public ChatExecutionCommand normalize(ChatRequestDto request, RequestContext requestContext) {
+        if (request == null) {
             throw new BizException(ErrorCodes.INVALID_REQUEST, "chat request is required");
         }
 
-        WorkspaceFileMap workspaceFiles = workspaceFileMapMapper.map(input.request().getFiles());
-        List<ChatMessage> messages = toMessages(input.request().getMessages());
-
-        String providerName = resolveProviderName(input);
+        List<ChatMessage> messages = toMessages(request.getMessages());
+        String providerName = resolveProviderName(request);
         ModelProvider provider = providerApplicationService.requireProvider(providerName);
-        String modelName = resolveModelName(input);
+        String modelName = blankToNull(request.getModel());
         ModelSelection modelSelection = hasText(modelName) ? new ModelSelection(provider.name(), modelName) : null;
-
-        ProviderConfigRefDto providerConfig = compatibilityMapper.resolveProviderConfig(provider.name());
-        Map<String, ProviderSettingDto> providerSettings = compatibilityMapper.copyProviderSettings(input.providerSettings());
+        ProviderConfigRefDto providerConfig = null;
 
         return ChatExecutionCommand.builder()
-                .requestContext(input.requestContext())
+                .requestContext(mergeConversationId(requestContext, request.getConversationId()))
                 .messages(messages)
-                .workspaceFiles(workspaceFiles)
                 .providerName(provider.name())
                 .modelSelection(modelSelection)
                 .providerConfig(providerConfig)
-                .promptId(input.request().getPromptId())
-                .contextOptimization(Boolean.TRUE.equals(input.request().getContextOptimization()) && !workspaceFiles.allFiles().isEmpty())
-                .designScheme(toDesignScheme(input.request().getDesignScheme()))
-                .supabaseConnection(input.request().getSupabase())
-                .maxLlmSteps(resolveMaxLlmSteps(input))
+                .designScheme(toDesignScheme(request.getDesignScheme()))
+                .supabaseConnection(request.getSupabase())
+                .maxLlmSteps(request.getMaxLLMSteps())
                 .maxResponseSegments(DEFAULT_MAX_RESPONSE_SEGMENTS)
                 .enableContinuation(Boolean.TRUE)
                 .enableToolCalls(hasToolInvocation(messages))
-                .requestBodyApiKeys(copyStringMap(input.request().getApiKeys()))
-                .providerSettings(providerSettings)
-                .contextFiles(List.of())
                 .continuationPolicy(new ChatContinuationPolicy(true, DEFAULT_MAX_RESPONSE_SEGMENTS))
                 .build();
     }
 
     /**
-     * 旧用户消息中的 model/provider marker 在进入应用层前统一剥离，避免污染后续 prompt。
+     * DTO 到领域消息的转换保持最小化，只负责复制角色、内容与 part 结构。
      */
     private List<ChatMessage> toMessages(List<ChatMessageDto> sourceMessages) {
         if (sourceMessages == null || sourceMessages.isEmpty()) {
@@ -106,27 +79,16 @@ public class ChatRequestNormalizer {
         List<ChatMessage> messages = new ArrayList<>(sourceMessages.size());
         for (ChatMessageDto sourceMessage : sourceMessages) {
             ChatMessageRole role = ChatMessageRole.fromValue(sourceMessage == null ? null : sourceMessage.getRole());
-            Object normalizedContent = normalizeContent(role, sourceMessage == null ? null : sourceMessage.getContent());
             messages.add(new ChatMessage(
                     sourceMessage == null ? null : sourceMessage.getId(),
                     role,
-                    normalizedContent,
+                    cloneContent(sourceMessage == null ? null : sourceMessage.getContent()),
                     toParts(sourceMessage == null ? null : sourceMessage.getParts()),
                     copyList(sourceMessage == null ? null : sourceMessage.getAnnotations()),
                     copyList(sourceMessage == null ? null : sourceMessage.getExperimentalAttachments()),
                     sourceMessage == null ? new LinkedHashMap<>() : copyObjectMap(sourceMessage.getExtra())));
         }
         return messages;
-    }
-
-    /**
-     * 只对 user content 做 legacy marker 清洗，其余角色保留原始内容供后续阶段决定如何处理。
-     */
-    private Object normalizeContent(ChatMessageRole role, Object content) {
-        if (role == ChatMessageRole.USER) {
-            return legacyModelProviderMessageParser.removeLegacyMarkers(content);
-        }
-        return cloneContent(content);
     }
 
     private List<ChatMessagePart> toParts(List<ChatMessagePartDto> sourceParts) {
@@ -147,26 +109,12 @@ public class ChatRequestNormalizer {
         return parts;
     }
 
-    private String resolveProviderName(LegacyChatRequestCompatibilityMapper.ChatRequestCompatibilityInput input) {
-        String provider = firstNonBlank(
-                legacyChatMessageModelParser.parse(input.request().getMessages()).getProvider(),
-                input.structuredProviderName());
+    private String resolveProviderName(ChatRequestDto request) {
+        String provider = readStructuredProviderName(request == null ? null : request.getProvider());
         if (hasText(provider)) {
             return provider;
         }
         return providerApplicationService.defaultProvider().name();
-    }
-
-    private String resolveModelName(LegacyChatRequestCompatibilityMapper.ChatRequestCompatibilityInput input) {
-        return firstNonBlank(
-                legacyChatMessageModelParser.parse(input.request().getMessages()).getModel(),
-                input.request().getModel());
-    }
-
-    private Integer resolveMaxLlmSteps(LegacyChatRequestCompatibilityMapper.ChatRequestCompatibilityInput input) {
-        return input.request().getRuntimeOptions() != null && input.request().getRuntimeOptions().getMaxLlmSteps() != null
-                ? input.request().getRuntimeOptions().getMaxLlmSteps()
-                : input.request().getMaxLLMSteps();
     }
 
     private Object toDesignScheme(ChatDesignSchemeDto designSchemeDto) {
@@ -208,13 +156,6 @@ public class ChatRequestNormalizer {
         return new ArrayList<>(source);
     }
 
-    private Map<String, String> copyStringMap(Map<String, String> source) {
-        if (source == null || source.isEmpty()) {
-            return Map.of();
-        }
-        return new LinkedHashMap<>(source);
-    }
-
     private Map<String, Object> copyObjectMap(Map<String, Object> source) {
         if (source == null || source.isEmpty()) {
             return new LinkedHashMap<>();
@@ -245,5 +186,43 @@ public class ChatRequestNormalizer {
             }
         }
         return null;
+    }
+
+    /**
+     * provider 字段只认 `{name}` 或直接字符串，避免再次把旧 provider metadata 混入主链路。
+     */
+    private String readStructuredProviderName(Object provider) {
+        if (provider instanceof Map<?, ?> map) {
+            Object name = map.get("name");
+            return name == null ? null : blankToNull(Objects.toString(name, null));
+        }
+        return provider == null ? null : blankToNull(Objects.toString(provider, null));
+    }
+
+    /**
+     * 会话 ID 继续允许 body 可选覆盖，但不再借助 legacy compatibility mapper 承载其它字段合并。
+     */
+    private RequestContext mergeConversationId(RequestContext requestContext, String bodyConversationId) {
+        String resolvedConversationId = hasText(bodyConversationId)
+                ? bodyConversationId.trim()
+                : requestContext == null ? null : requestContext.getConversationId();
+        if (requestContext == null) {
+            return new RequestContext(null, null, null, null, resolvedConversationId, Map.of(), Map.of());
+        }
+        if (Objects.equals(requestContext.getConversationId(), resolvedConversationId)) {
+            return requestContext;
+        }
+        return new RequestContext(
+                requestContext.getTraceId(),
+                requestContext.getRequestId(),
+                requestContext.getClientVersion(),
+                requestContext.getWorkspaceId(),
+                resolvedConversationId,
+                requestContext.getHeaders(),
+                requestContext.getCookies());
+    }
+
+    private String blankToNull(String value) {
+        return hasText(value) ? value.trim() : null;
     }
 }
