@@ -143,7 +143,7 @@ public class ProjectActionValidator {
         char first = filePath.charAt(0);
         if (first == '/' || first == '\\') {
             return ProjectActionValidationResult.rejected(
-                    CODE_PATH_ABSOLUTE, "filePath must be relative");
+                    CODE_PATH_ABSOLUTE, "filePath must be inside the project root and project-relative;");
         }
         if (WINDOWS_DRIVE_PATTERN.matcher(filePath).matches()) {
             return ProjectActionValidationResult.rejected(

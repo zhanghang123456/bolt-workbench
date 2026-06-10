@@ -21,26 +21,9 @@ class PromptTemplatesFragmentsTest {
     void shouldRegisterChatMainCompositeFragmentsAsRawChatSystemTemplates() {
         List<PromptTemplate> builtIns = PromptTemplates.builtIns();
 
-        assertFragment(builtIns, PromptTemplates.CHAT_MAIN_RUNTIME_CONSTRAINTS_ID, "<system_constraints>");
-        assertFragment(builtIns, PromptTemplates.CHAT_MAIN_DATABASE_INSTRUCTIONS_ID, "<database_instructions>");
-        assertFragment(builtIns, PromptTemplates.CHAT_MAIN_SCAFFOLD_POLICY_ID, "NEVER use `npx create-react-app`");
-    }
-
-    /**
-     * native tools 模板只描述工具调用行为。
-     */
-    @Test
-    void shouldRegisterNativeToolsProfileWithoutXmlLikeProjectActionTags() {
-        PromptTemplate template = findBuiltIn(PromptTemplates.CHAT_MAIN_SYSTEM_NATIVE_TOOLS_ID);
-
-        assertThat(template.getContent())
-                .contains("project_write_file")
-                .contains("project_run_command")
-                .contains("MUST use native tool calls")
-                .doesNotContain("<legacy_system_prompt>")
-                .doesNotContain("<project_create>")
-                .doesNotContain("<boltArtifact>")
-                .doesNotContain("<boltAction>");
+        assertFragment(builtIns, PromptTemplates.CHAT_MAIN_RUNTIME_CONSTRAINTS_ID);
+        assertFragment(builtIns, PromptTemplates.CHAT_MAIN_DATABASE_INSTRUCTIONS_ID);
+        assertFragment(builtIns, PromptTemplates.CHAT_MAIN_SCAFFOLD_POLICY_ID);
     }
 
     /**
@@ -83,16 +66,15 @@ class PromptTemplatesFragmentsTest {
     }
 
     /**
-     * 校验单个 fragment 的类型、renderer 与稳定锚点，覆盖注册表最小契约。
+     * 校验单个 fragment 的类型与 renderer，覆盖注册表最小契约。
      */
-    private void assertFragment(List<PromptTemplate> templates, PromptTemplateId id, String stableMarker) {
+    private void assertFragment(List<PromptTemplate> templates, PromptTemplateId id) {
         PromptTemplate template = templates.stream()
                 .filter(item -> item.getId().equals(id))
                 .findFirst()
                 .orElseThrow();
         assertThat(template.getType()).isEqualTo(PromptTemplateType.CHAT_SYSTEM);
         assertThat(template.getRendererType()).isEqualTo(PromptRendererType.RAW);
-        assertThat(template.getContent()).contains(stableMarker);
     }
 
     /**

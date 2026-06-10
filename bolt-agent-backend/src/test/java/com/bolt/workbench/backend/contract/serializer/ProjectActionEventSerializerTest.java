@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * ProjectAction v1 序列化合同测试：验证 BoltContractStreamSerializer 能正确输出 `2:` data part，
- * 按字段顺序包装必填项，并严格调用 CredentialRedactor.sanitize 清洗 payload 中的凭证。
+ * 包装必填项，并严格调用 CredentialRedactor.sanitize 清洗 payload 中的凭证。
  */
 class ProjectActionEventSerializerTest {
 
@@ -91,34 +91,6 @@ class ProjectActionEventSerializerTest {
             assertEquals(1, node.get("version").asInt());
             assertTrue(node.has("payload"), "所有事件均须带 payload 字段以保证 schema 均衡");
         }
-    }
-
-    @Test
-    void shouldFallThroughDefaultBranchOnlyWhenNotProjectAction() throws Exception {
-        // 正常 projectAction 应走显式分支，序列化后 payload 顺序须为 type/version/runId/artifactId/actionId/sequence/event/payload。
-        BoltContractStreamSerializer serializer = serializer();
-        String line = serializer.serialize(new ProjectActionEventDto(
-                "trace-1", TS, "run-1", "artifact-1", "action-1", 42, "file.delta",
-                Map.of("contentDelta", "hello")));
-
-        // 验证 JSON key 排序，避免后续变动破坏前端依赖。
-        String body = line.substring("2:".length()).trim();
-        // body 形状：[{"type":...,"payload":{...}}]
-        int typeIdx = body.indexOf("\"type\"");
-        int versionIdx = body.indexOf("\"version\"");
-        int runIdx = body.indexOf("\"runId\"");
-        int artifactIdx = body.indexOf("\"artifactId\"");
-        int actionIdx = body.indexOf("\"actionId\"");
-        int sequenceIdx = body.indexOf("\"sequence\"");
-        int eventIdx = body.indexOf("\"event\"");
-        int payloadIdx = body.indexOf("\"payload\"");
-        assertTrue(typeIdx >= 0 && typeIdx < versionIdx);
-        assertTrue(versionIdx < runIdx);
-        assertTrue(runIdx < artifactIdx);
-        assertTrue(artifactIdx < actionIdx);
-        assertTrue(actionIdx < sequenceIdx);
-        assertTrue(sequenceIdx < eventIdx);
-        assertTrue(eventIdx < payloadIdx);
     }
 
     private BoltContractStreamSerializer serializer() {

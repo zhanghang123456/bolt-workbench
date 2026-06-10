@@ -11,6 +11,11 @@ import { actionRunnerDenyListEnabled } from '~/lib/stores/settings';
 import { validateShellCommand as validateShellDenyCommand } from './shell-deny-list';
 
 const logger = createScopedLogger('ActionRunner');
+const PROJECT_EXECUTION_ROOT = '/home/project';
+
+function wrapWithProjectExecutionRoot(command: string) {
+  return `cd ${PROJECT_EXECUTION_ROOT} && ${command}`;
+}
 
 export type ActionStatus = 'pending' | 'running' | 'complete' | 'aborted' | 'failed';
 
@@ -330,7 +335,8 @@ export class ActionRunner {
       action.content = validationResult.modifiedCommand;
     }
 
-    const resp = await shell.executeCommand(this.runnerId.get(), action.content, () => {
+    const executableCommand = wrapWithProjectExecutionRoot(action.content);
+    const resp = await shell.executeCommand(this.runnerId.get(), executableCommand, () => {
       logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
       action.abort();
     });
@@ -361,7 +367,8 @@ export class ActionRunner {
       unreachable('Shell terminal not found');
     }
 
-    const resp = await shell.executeCommand(this.runnerId.get(), action.content, () => {
+    const executableCommand = wrapWithProjectExecutionRoot(action.content);
+    const resp = await shell.executeCommand(this.runnerId.get(), executableCommand, () => {
       logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
       action.abort();
     });
@@ -689,26 +696,6 @@ export class ActionRunner {
           }
         } catch (error) {
           logger.debug('Could not validate rm command files:', error);
-        }
-      }
-    }
-
-    // Handle cd commands to non-existent directories
-    if (trimmedCommand.startsWith('cd ')) {
-      const cdMatch = trimmedCommand.match(/^cd\s+(.+)$/);
-
-      if (cdMatch) {
-        const targetDir = cdMatch[1].trim();
-
-        try {
-          const webcontainer = await this.#webcontainer;
-          await webcontainer.fs.readdir(targetDir);
-        } catch {
-          return {
-            shouldModify: true,
-            modifiedCommand: `mkdir -p ${targetDir} && cd ${targetDir}`,
-            warning: 'Directory does not exist, created it first',
-          };
         }
       }
     }

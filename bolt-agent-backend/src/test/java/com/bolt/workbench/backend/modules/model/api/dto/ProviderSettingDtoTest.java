@@ -3,6 +3,7 @@ package com.bolt.workbench.backend.modules.model.api.dto;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
@@ -32,7 +33,8 @@ class ProviderSettingDtoTest {
         ProviderSettingDto dto = new ProviderSettingDto(true, "http://localhost:11434", "gpt-4o-mini");
 
         String json = objectMapper.writeValueAsString(dto);
+        JsonNode node = objectMapper.readTree(json);
 
-        assertTrue(json.contains("\"openAiLikeApiModels\":\"gpt-4o-mini\""));
+        assertEquals("gpt-4o-mini", node.path("openAiLikeApiModels").asText());
     }
 }

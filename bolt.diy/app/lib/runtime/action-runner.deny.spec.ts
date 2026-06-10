@@ -4,6 +4,8 @@ import { actionRunnerDenyListEnabled } from '~/lib/stores/settings';
 import type { ActionAlert } from '~/types/actions';
 import type { BoltShell } from '~/utils/shell';
 
+const PROJECT_ROOT_PREFIX = 'cd /home/project && ';
+
 function createShellMock() {
   return {
     ready: vi.fn().mockResolvedValue(undefined),
@@ -45,6 +47,18 @@ function shellAction(actionId: string, content: string) {
     actionId,
     action: {
       type: 'shell' as const,
+      content,
+    },
+  };
+}
+
+function startAction(actionId: string, content: string) {
+  return {
+    artifactId: 'artifact-1',
+    messageId: 'message-1',
+    actionId,
+    action: {
+      type: 'start' as const,
       content,
     },
   };
@@ -107,7 +121,11 @@ describe('ActionRunner shell deny-list', () => {
 
     expect(runner.actions.get()[denied.actionId].status).toBe('failed');
     expect(runner.actions.get()[allowed.actionId].status).toBe('complete');
-    expect(shell.executeCommand).toHaveBeenCalledWith(expect.any(String), 'npm install', expect.any(Function));
+    expect(shell.executeCommand).toHaveBeenCalledWith(
+      expect.any(String),
+      `${PROJECT_ROOT_PREFIX}npm install`,
+      expect.any(Function),
+    );
   });
 
   it('passes denied commands through when the feature flag is disabled', async () => {
@@ -123,7 +141,71 @@ describe('ActionRunner shell deny-list', () => {
     expect(runner.actions.get()[action.actionId].status).toBe('complete');
     expect(shell.executeCommand).toHaveBeenCalledWith(
       expect.any(String),
-      'npx create-react-app demo',
+      `${PROJECT_ROOT_PREFIX}npx create-react-app demo`,
+      expect.any(Function),
+    );
+  });
+});
+
+describe('ActionRunner execution root normalization', () => {
+  afterEach(() => {
+    actionRunnerDenyListEnabled.set(true);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('wraps shell actions in the default project root before execution', async () => {
+    const { runner, shell } = createRunner();
+    const action = shellAction('action-shell-root', 'pwd');
+
+    runner.addAction(action);
+    await runner.runAction(action);
+
+    expect(shell.executeCommand).toHaveBeenCalledWith(
+      expect.any(String),
+      `${PROJECT_ROOT_PREFIX}pwd`,
+      expect.any(Function),
+    );
+  });
+
+  it('wraps start actions in the default project root before execution', async () => {
+    vi.useFakeTimers();
+
+    const { runner, shell } = createRunner();
+    const action = startAction('action-start-root', 'npm run dev');
+
+    runner.addAction(action);
+    const runPromise = runner.runAction(action);
+
+    await vi.advanceTimersByTimeAsync(2000);
+    await runPromise;
+
+    expect(shell.executeCommand).toHaveBeenCalledWith(
+      expect.any(String),
+      `${PROJECT_ROOT_PREFIX}npm run dev`,
+      expect.any(Function),
+    );
+  });
+
+  it('does not create /project when validating shell cd commands', async () => {
+    const webcontainer = {
+      workdir: '/home/project',
+      fs: {
+        readdir: vi.fn().mockRejectedValue(new Error('missing')),
+        readFile: vi.fn().mockRejectedValue(new Error('missing')),
+      },
+    };
+    const shell = createShellMock();
+    const runner = new ActionRunner(Promise.resolve(webcontainer as any), vi.fn(() => shell));
+    const action = shellAction('action-project-cd', 'cd /project');
+
+    runner.addAction(action);
+    await runner.runAction(action);
+
+    expect(webcontainer.fs.readdir).not.toHaveBeenCalled();
+    expect(shell.executeCommand).toHaveBeenCalledWith(
+      expect.any(String),
+      `${PROJECT_ROOT_PREFIX}cd /project`,
       expect.any(Function),
     );
   });

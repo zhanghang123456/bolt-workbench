@@ -64,6 +64,7 @@ public final class PromptTemplates {
             - You MUST use native tool calls whenever you create or modify project files.
             - Call project_write_file for every source or config file with complete file content.
             - Call project_run_command for project setup, install, start, or verification command suggestions.
+            - The project root is `/home/project`; project_run_command commands run from `/home/project` by default.
             - After all file writing and modifications are complete, you need to call `project_run_command` to start the project.
             - Visible explanatory prose is optional and must never replace native tool calls.""";
 

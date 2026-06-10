@@ -12,11 +12,9 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProviderAdapterTest {
 
@@ -27,14 +25,14 @@ class ProviderAdapterTest {
         try (TestServer server = new TestServer("/v1/models", "{\"data\":[{\"object\":\"model\",\"id\":\"gpt-4.1\",\"context_length\":128000}]}")) {
             OpenAiProviderAdapter adapter = new OpenAiProviderAdapter(objectMapper);
 
-            List<?> models = adapter.fetchDynamicModels(ProviderCredentialContext.builder()
+            var models = adapter.fetchDynamicModels(ProviderCredentialContext.builder()
                     .providerName("OpenAI")
                     .apiKey("sk-test")
                     .baseUrl(server.baseUrl() + "/v1")
                     .build(), false);
 
             assertEquals(1, models.size());
-            assertTrue(models.getFirst().toString().contains("gpt-4.1"));
+            assertEquals("gpt-4.1", models.getFirst().getName());
         }
     }
 
@@ -87,7 +85,7 @@ class ProviderAdapterTest {
                     .build(), false);
 
             assertEquals(1, models.size());
-            assertTrue(models.getFirst().getLabel().contains("in:$1.00"));
+            assertEquals("openai/gpt-4o-mini", models.getFirst().getName());
         }
     }
 

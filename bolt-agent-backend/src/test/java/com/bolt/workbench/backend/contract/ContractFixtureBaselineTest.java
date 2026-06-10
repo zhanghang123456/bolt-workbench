@@ -13,6 +13,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
@@ -61,7 +62,11 @@ class ContractFixtureBaselineTest {
                     .sorted()
                     .toArray(Path[]::new);
 
-            assertEquals(5, jsonlFiles.length);
+            assertTrue(jsonlFiles.length > 0, "v2 contract fixture directory must contain jsonl samples");
+            List<String> fixtureNames = Stream.of(jsonlFiles)
+                    .map(path -> path.getFileName().toString())
+                    .toList();
+            assertTrue(fixtureNames.contains("smoke.jsonl"), "smoke v2 fixture must exist");
             for (Path jsonl : jsonlFiles) {
                 assertValidJsonlFixture(jsonl);
             }

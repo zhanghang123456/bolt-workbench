@@ -135,7 +135,232 @@ class NativeToolCallAdapterTest {
         assertEquals("shell.action", event.getEvent());
         assertEquals("npm install", event.getPayload().get("command"));
         assertEquals(true, event.getPayload().get("requiresApproval"));
+        assertCommandPayload(event, "npm install", "npm install", "npm install", "/home/project");
         assertEquals(3, event.getSequence());
+    }
+
+    /**
+     * 默认无 inline cd 时固定执行根为 /home/project，并输出稳定归一化字段。
+     */
+    @Test
+    void shouldUseDefaultProjectRootForRunCommandWithoutInlineCd() {
+        String json = "{\"command\":\"pwd\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertEquals("shell.action", events.get(0).getEvent());
+        assertCommandPayload(events.get(0), "pwd", "pwd", "pwd", "/home/project");
+    }
+
+    /**
+     * legacy /project 根目录 inline cd 被剥离，不再原样下发到 shell.action。
+     */
+    @Test
+    void shouldNormalizeLegacyProjectRootInlineCd() {
+        String json = "{\"command\":\"cd /project && pwd\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertCommandPayload(events.get(0), "cd /project && pwd", "pwd", "pwd", "/home/project");
+    }
+
+    /**
+     * legacy /project 根目录的分号形式同样被剥离。
+     */
+    @Test
+    void shouldNormalizeLegacyProjectRootSemicolonInlineCd() {
+        String json = "{\"command\":\"cd /project; pwd\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertCommandPayload(events.get(0), "cd /project; pwd", "pwd", "pwd", "/home/project");
+    }
+
+    /**
+     * legacy /project 子目录归一到 /home/project 子目录，事件命令只保留 root-relative cd。
+     */
+    @Test
+    void shouldNormalizeLegacyProjectSubdirInlineCd() {
+        String json = "{\"command\":\"cd /project/app && npm install\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertCommandPayload(events.get(0),
+                "cd /project/app && npm install",
+                "npm install",
+                "cd app && npm install",
+                "/home/project/app");
+    }
+
+    /**
+     * canonical /home/project 根目录 inline cd 同样剥离。
+     */
+    @Test
+    void shouldNormalizeCanonicalProjectRootInlineCd() {
+        String json = "{\"command\":\"cd /home/project && pwd\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertCommandPayload(events.get(0), "cd /home/project && pwd", "pwd", "pwd", "/home/project");
+    }
+
+    /**
+     * canonical /home/project 子目录归一到 root-relative commandForEvent。
+     */
+    @Test
+    void shouldNormalizeCanonicalProjectSubdirInlineCd() {
+        String json = "{\"command\":\"cd /home/project/app && npm install\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertCommandPayload(events.get(0),
+                "cd /home/project/app && npm install",
+                "npm install",
+                "cd app && npm install",
+                "/home/project/app");
+    }
+
+    /**
+     * 相对目录 inline cd 归一到 /home/project 下的有效目录。
+     */
+    @Test
+    void shouldNormalizeRelativeInlineCd() {
+        String json = "{\"command\":\"cd app && npm test\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertCommandPayload(events.get(0),
+                "cd app && npm test",
+                "npm test",
+                "cd app && npm test",
+                "/home/project/app");
+    }
+
+    /**
+     * cd . 归一为项目根目录，并剥离 inline cd。
+     */
+    @Test
+    void shouldNormalizeDotInlineCd() {
+        String json = "{\"command\":\"cd .; pwd\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertCommandPayload(events.get(0), "cd .; pwd", "pwd", "pwd", "/home/project");
+    }
+
+    /**
+     * 起始 cd 归一化后没有命令正文时必须拒绝。
+     */
+    @Test
+    void shouldRejectCommandEmptyAfterInlineCdNormalization() {
+        String json = "{\"command\":\"cd /project &&   \"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertEquals("action.error", events.get(0).getEvent());
+        assertEquals(NativeToolCallAdapter.CODE_COMMAND_EMPTY_AFTER_NORMALIZATION,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
+     * /tmp 等非项目绝对路径作为起始 cd 目标必须拒绝。
+     */
+    @Test
+    void shouldRejectTmpInlineCd() {
+        String json = "{\"command\":\"cd /tmp && npm install\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertEquals("action.error", events.get(0).getEvent());
+        assertEquals(NativeToolCallAdapter.CODE_COMMAND_CWD_ABSOLUTE_FORBIDDEN,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
+     * ~ 作为起始 cd 目标必须拒绝。
+     */
+    @Test
+    void shouldRejectTildeInlineCd() {
+        String json = "{\"command\":\"cd ~ && npm install\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertEquals("action.error", events.get(0).getEvent());
+        assertEquals(NativeToolCallAdapter.CODE_COMMAND_CWD_INVALID,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
+     * 起始 cd 中任意 .. segment 都拒绝，避免越界目录。
+     */
+    @Test
+    void shouldRejectTraversalInlineCd() {
+        String json = "{\"command\":\"cd ../x && npm install\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertEquals("action.error", events.get(0).getEvent());
+        assertEquals(NativeToolCallAdapter.CODE_COMMAND_CWD_TRAVERSAL,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
+     * Windows drive prefix 作为起始 cd 目标必须拒绝。
+     */
+    @Test
+    void shouldRejectWindowsDriveInlineCd() {
+        String json = "{\"command\":\"cd C:\\\\x && npm install\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertEquals("action.error", events.get(0).getEvent());
+        assertEquals(NativeToolCallAdapter.CODE_COMMAND_CWD_INVALID,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
+     * 起始 cd 目标包含 NUL / 控制字符必须拒绝。
+     */
+    @Test
+    void shouldRejectControlCharacterInlineCd() {
+        String json = "{\"command\":\"cd app\\" + "u0000x && npm install\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertEquals("action.error", events.get(0).getEvent());
+        assertEquals(NativeToolCallAdapter.CODE_COMMAND_CWD_INVALID,
+                events.get(0).getPayload().get("code"));
+    }
+
+    /**
+     * 引号内出现 cd /project 不属于起始 inline cd，应保持命令正文不变。
+     */
+    @Test
+    void shouldKeepQuotedInlineCdTextUnchanged() {
+        String json = "{\"command\":\"printf 'cd /project && pwd'\"}";
+        List<ProjectActionEventDto> events = adapter.convert(
+                "trace-1", "run-1", "art-1", "act-1", 1, "project_run_command", json);
+
+        assertEquals(1, events.size());
+        assertCommandPayload(events.get(0),
+                "printf 'cd /project && pwd'",
+                "printf 'cd /project && pwd'",
+                "printf 'cd /project && pwd'",
+                "/home/project");
     }
 
     /**
@@ -207,5 +432,18 @@ class NativeToolCallAdapterTest {
         assertEquals(1, events.size());
         assertEquals(ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
                 events.get(0).getPayload().get("code"));
+    }
+
+    private void assertCommandPayload(
+            ProjectActionEventDto event,
+            String originalCommand,
+            String normalizedCommand,
+            String commandForEvent,
+            String effectiveCwd) {
+        assertEquals(commandForEvent, event.getPayload().get("command"));
+        assertEquals(originalCommand, event.getPayload().get("originalCommand"));
+        assertEquals(normalizedCommand, event.getPayload().get("normalizedCommand"));
+        assertEquals(commandForEvent, event.getPayload().get("commandForEvent"));
+        assertEquals(effectiveCwd, event.getPayload().get("effectiveCwd"));
     }
 }
