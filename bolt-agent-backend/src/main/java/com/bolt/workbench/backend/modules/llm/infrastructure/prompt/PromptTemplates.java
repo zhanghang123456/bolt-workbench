@@ -63,10 +63,13 @@ public final class PromptTemplates {
             - Native project tool mode is active.
             - You MUST use native tool calls whenever you create or modify project files.
             - Call project_write_file for every source or config file with complete file content.
+            - project_write_file.filePath must be project-relative. Use `src/App.tsx`. Do not use `/home/project/package.json`.
             - Call project_run_command for project setup, install, start, or verification command suggestions.
             - The project root is `/home/project`; project_run_command commands run from `/home/project` by default.
+            - You do not need to write `cd /home/project &&` inside project_run_command commands.
             - After all file writing and modifications are complete, you need to call `project_run_command` to start the project.
-            - Visible explanatory prose is optional and must never replace native tool calls.""";
+            - Before each batch of native tool calls, briefly state what was just completed and what you will do next.
+            - Visible explanatory prose must never replace native tool calls.""";
 
     /**
      * WebContainer 运行时约束原文，来自前端 getSystemPrompt 的 system_constraints 运行时文本。

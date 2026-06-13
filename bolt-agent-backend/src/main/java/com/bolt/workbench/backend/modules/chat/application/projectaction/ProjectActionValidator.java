@@ -4,6 +4,7 @@ import com.bolt.workbench.backend.modules.chat.domain.projectaction.ProjectActio
 import com.bolt.workbench.backend.modules.chat.domain.projectaction.ProjectActionValidationResult;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptor;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
+import java.util.ArrayList;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.List;
@@ -18,6 +19,9 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class ProjectActionValidator {
+
+    private static final String PROJECT_ROOT = "/home/project";
+    private static final String LEGACY_PROJECT_ROOT = "/project";
 
     /** 单条相对路径上限，避免 path explosion。 */
     public static final int MAX_PATH_LENGTH = 512;
@@ -118,59 +122,79 @@ public class ProjectActionValidator {
             Pattern.compile("(?i)cat\\s+[^|]*\\.env[^|]*\\|\\s*(curl|wget|nc)\\b"));
 
     /**
-     * 校验 file action 的 filePath，集中处理空、绝对、穿越、占位、控制字符、超长与凭证路径。
+     * 归一化并校验 file action 的 filePath：集中处理空、绝对、穿越、占位、控制字符、超长与凭证路径。
+     * 这是后续唯一安全边界入口；其他调用点只能消费其结果。
      */
-    public ProjectActionValidationResult validateFilePath(String filePath) {
+    public ProjectActionPathNormalizationResult normalizeFilePath(String filePath) {
         if (filePath == null) {
-            return ProjectActionValidationResult.rejected(
+            return ProjectActionPathNormalizationResult.rejected(
                     CODE_MISSING_FILE_PATH, "filePath is required for file action");
         }
-        if (filePath.isEmpty()) {
-            return ProjectActionValidationResult.rejected(
+        String normalizedInput = filePath.replace('\\', '/');
+        if (normalizedInput.isBlank()) {
+            return ProjectActionPathNormalizationResult.rejected(
                     CODE_PATH_EMPTY, "filePath must not be empty");
         }
-        if (filePath.length() > MAX_PATH_LENGTH) {
-            return ProjectActionValidationResult.rejected(
+        if (normalizedInput.length() > MAX_PATH_LENGTH) {
+            return ProjectActionPathNormalizationResult.rejected(
                     CODE_PATH_TOO_LONG, "filePath length exceeds " + MAX_PATH_LENGTH);
         }
-        for (int i = 0; i < filePath.length(); i++) {
-            char c = filePath.charAt(i);
+        for (int i = 0; i < normalizedInput.length(); i++) {
+            char c = normalizedInput.charAt(i);
             if (c < 0x20 || c == 0x7F) {
-                return ProjectActionValidationResult.rejected(
+                return ProjectActionPathNormalizationResult.rejected(
                         CODE_PATH_CONTROL_CHAR, "filePath contains a control character");
             }
         }
-        char first = filePath.charAt(0);
-        if (first == '/' || first == '\\') {
-            return ProjectActionValidationResult.rejected(
-                    CODE_PATH_ABSOLUTE, "filePath must be inside the project root and project-relative;");
-        }
-        if (WINDOWS_DRIVE_PATTERN.matcher(filePath).matches()) {
-            return ProjectActionValidationResult.rejected(
+        if (WINDOWS_DRIVE_PATTERN.matcher(normalizedInput).matches()) {
+            return ProjectActionPathNormalizationResult.rejected(
                     CODE_PATH_WINDOWS_DRIVE, "filePath must not use a Windows drive prefix");
         }
-        String normalized = filePath.replace('\\', '/');
+
+        String stripped = stripProjectRootPrefix(normalizedInput);
+        if (stripped == null) {
+            return ProjectActionPathNormalizationResult.rejected(
+                    CODE_PATH_ABSOLUTE, "filePath must be inside the project root and project-relative");
+        }
+
+        String normalized = canonicalizeProjectRelativePath(stripped);
+        if (normalized.isEmpty()) {
+            return ProjectActionPathNormalizationResult.rejected(
+                    CODE_PATH_EMPTY, "filePath resolves to an empty project-relative path");
+        }
         for (String segment : normalized.split("/")) {
             if ("..".equals(segment)) {
-                return ProjectActionValidationResult.rejected(
+                return ProjectActionPathNormalizationResult.rejected(
                         CODE_PATH_TRAVERSAL, "filePath contains '..' traversal segment");
             }
         }
+
         String lower = normalized.toLowerCase(Locale.ROOT);
         String fileName = lower.contains("/") ? lower.substring(lower.lastIndexOf('/') + 1) : lower;
         for (String suffix : FORBIDDEN_PATH_SUFFIXES) {
             if (fileName.endsWith(suffix)) {
-                return ProjectActionValidationResult.rejected(
+                return ProjectActionPathNormalizationResult.rejected(
                         CODE_PATH_FORBIDDEN, "filePath points to a forbidden credential file");
             }
         }
         for (String token : FORBIDDEN_PATH_TOKENS) {
             if (lower.contains(token)) {
-                return ProjectActionValidationResult.rejected(
+                return ProjectActionPathNormalizationResult.rejected(
                         CODE_PATH_FORBIDDEN, "filePath points to a forbidden credential file");
             }
         }
-        return ProjectActionValidationResult.accepted();
+        return ProjectActionPathNormalizationResult.accepted(normalized);
+    }
+
+    /**
+     * 旧入口保留：继续返回 ProjectActionValidationResult，但内部复用新的归一化入口。
+     */
+    public ProjectActionValidationResult validateFilePath(String filePath) {
+        ProjectActionPathNormalizationResult pathResult = normalizeFilePath(filePath);
+        if (pathResult.isAccepted()) {
+            return ProjectActionValidationResult.accepted();
+        }
+        return ProjectActionValidationResult.rejected(pathResult.getErrorCode(), pathResult.getErrorMessage());
     }
 
     /**
@@ -252,9 +276,10 @@ public class ProjectActionValidator {
         }
         return switch (action.getType()) {
             case FILE -> {
-                ProjectActionValidationResult pathResult = validateFilePath(action.getFilePath());
+                ProjectActionPathNormalizationResult pathResult = normalizeFilePath(action.getFilePath());
                 if (pathResult.isRejected()) {
-                    yield pathResult;
+                    yield ProjectActionValidationResult.rejected(
+                            pathResult.getErrorCode(), pathResult.getErrorMessage());
                 }
                 yield validateFileContent(action.getContent());
             }
@@ -325,5 +350,32 @@ public class ProjectActionValidator {
                     "ACTIVE_SET must contain project_write_file and project_run_command");
         }
         return ProjectActionValidationResult.accepted();
+    }
+
+    private String stripProjectRootPrefix(String normalizedInput) {
+        if (PROJECT_ROOT.equals(normalizedInput) || LEGACY_PROJECT_ROOT.equals(normalizedInput)) {
+            return "";
+        }
+        if (normalizedInput.startsWith(PROJECT_ROOT + "/")) {
+            return normalizedInput.substring(PROJECT_ROOT.length() + 1);
+        }
+        if (normalizedInput.startsWith(LEGACY_PROJECT_ROOT + "/")) {
+            return normalizedInput.substring(LEGACY_PROJECT_ROOT.length() + 1);
+        }
+        if (normalizedInput.startsWith("/")) {
+            return null;
+        }
+        return normalizedInput;
+    }
+
+    private String canonicalizeProjectRelativePath(String path) {
+        List<String> segments = new ArrayList<>();
+        for (String segment : path.split("/")) {
+            if (segment.isEmpty() || ".".equals(segment)) {
+                continue;
+            }
+            segments.add(segment);
+        }
+        return String.join("/", segments);
     }
 }

@@ -10,20 +10,7 @@
 - 读取 `00-control.md`。
 - 读取 `01-shared-contract.md`。
 
-## 允许修改范围
-- `project_run_command` 后端命令归一化入口。
-- `project_run_command` 后端事件映射入口。
-- `ActionRunner.#runShellAction(...)`。
-- `ActionRunner.#runStartAction(...)`。
-- `ActionRunner.#validateShellCommand(...)`。
-- T02 单测、集成测试、fixture。
 
-## 禁止修改范围
-- `docs/6.9/native-command-workdir-governance-plan.md`。
-- `cwd` schema。
-- 非 `project_run_command` 工具。
-- UI 组件。
-- 非命令执行链路业务逻辑。
 
 ## 实现要求
 - 新增默认项目根目录常量 `/home/project`。

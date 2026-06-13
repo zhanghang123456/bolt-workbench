@@ -15,7 +15,8 @@ export type BoltChatStreamKnownEventName =
   | 'project.action.file.opened'
   | 'project.action.file.delta'
   | 'project.action.file.closed'
-  | 'project.action.command.requested';
+  | 'project.action.command.requested'
+  | 'project.action.action.error';
 
 export type BoltChatFinishReason = 'stop' | 'tool_calls' | 'length' | 'error' | 'cancelled' | string;
 
@@ -62,6 +63,10 @@ export interface BoltChatProjectActionData extends BoltChatBaseData {
   byteLength?: number;
   sha256?: string;
   command?: string;
+  commandForEvent?: string;
+  effectiveCwd?: string;
+  originalCommand?: string;
+  normalizedCommand?: string;
   requiresApproval?: boolean;
   riskLevel?: string;
 }
@@ -100,6 +105,7 @@ export type BoltChatStreamEvent =
   | { event: 'project.action.file.delta'; data: BoltChatProjectActionData }
   | { event: 'project.action.file.closed'; data: BoltChatProjectActionData }
   | { event: 'project.action.command.requested'; data: BoltChatProjectActionData }
+  | { event: 'project.action.action.error'; data: BoltChatProjectActionData & BoltChatErrorData }
   | { event: string; data: Record<string, unknown>; unknown: true };
 
 export interface BoltChatAssistantMessageState {
@@ -140,6 +146,7 @@ const KNOWN_EVENTS = new Set<string>([
   'project.action.file.delta',
   'project.action.file.closed',
   'project.action.command.requested',
+  'project.action.action.error',
 ]);
 
 export function createInitialBoltChatStreamState(): BoltChatStreamState {

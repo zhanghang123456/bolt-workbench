@@ -6,11 +6,9 @@ const isBrowser = typeof window !== 'undefined';
 
 type MCPSettings = {
   mcpConfig: MCPConfig;
-  maxLLMSteps: number;
 };
 
 const defaultSettings = {
-  maxLLMSteps: 5,
   mcpConfig: {
     mcpServers: {},
   },
@@ -46,7 +44,7 @@ export const useMCPStore = create<Store & Actions>((set, get) => ({
 
       if (savedConfig) {
         try {
-          const settings = JSON.parse(savedConfig) as MCPSettings;
+          const settings = normalizeSettings(JSON.parse(savedConfig));
           const serverTools = await updateServerConfig(settings.mcpConfig);
           set(() => ({ settings, serverTools }));
         } catch (error) {
@@ -112,4 +110,12 @@ async function updateServerConfig(config: MCPConfig) {
   const data = (await response.json()) as MCPServerTools;
 
   return data;
+}
+
+function normalizeSettings(value: unknown): MCPSettings {
+  const parsed = value as Partial<MCPSettings> | null;
+
+  return {
+    mcpConfig: parsed?.mcpConfig ?? defaultSettings.mcpConfig,
+  };
 }

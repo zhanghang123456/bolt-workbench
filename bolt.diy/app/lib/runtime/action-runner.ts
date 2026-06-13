@@ -11,10 +11,34 @@ import { actionRunnerDenyListEnabled } from '~/lib/stores/settings';
 import { validateShellCommand as validateShellDenyCommand } from './shell-deny-list';
 
 const logger = createScopedLogger('ActionRunner');
-const PROJECT_EXECUTION_ROOT = '/home/project';
 
-function wrapWithProjectExecutionRoot(command: string) {
-  return `cd ${PROJECT_EXECUTION_ROOT} && ${command}`;
+export interface ResolvedFileActionPath {
+  fullPath: string;
+  relativePath: string;
+}
+
+export function resolveFileActionPath(webcontainerWorkdir: string, filePath: string): ResolvedFileActionPath {
+  const normalizedInput = filePath.replace(/\\/g, '/');
+  const fullPath = nodePath.normalize(
+    nodePath.isAbsolute(normalizedInput) ? normalizedInput : nodePath.join(webcontainerWorkdir, normalizedInput),
+  );
+  const normalizedWorkdir = nodePath.normalize(webcontainerWorkdir);
+  const relativePath = nodePath.relative(normalizedWorkdir, fullPath).replace(/\\/g, '/');
+
+  if (
+    !relativePath ||
+    relativePath === '..' ||
+    relativePath.startsWith('../') ||
+    relativePath.startsWith('..\\') ||
+    nodePath.isAbsolute(relativePath)
+  ) {
+    throw new Error(`File action path escapes project root: ${filePath}`);
+  }
+
+  return {
+    fullPath,
+    relativePath,
+  };
 }
 
 export type ActionStatus = 'pending' | 'running' | 'complete' | 'aborted' | 'failed';
@@ -335,8 +359,7 @@ export class ActionRunner {
       action.content = validationResult.modifiedCommand;
     }
 
-    const executableCommand = wrapWithProjectExecutionRoot(action.content);
-    const resp = await shell.executeCommand(this.runnerId.get(), executableCommand, () => {
+    const resp = await shell.executeCommand(this.runnerId.get(), action.content, () => {
       logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
       action.abort();
     });
@@ -367,8 +390,7 @@ export class ActionRunner {
       unreachable('Shell terminal not found');
     }
 
-    const executableCommand = wrapWithProjectExecutionRoot(action.content);
-    const resp = await shell.executeCommand(this.runnerId.get(), executableCommand, () => {
+    const resp = await shell.executeCommand(this.runnerId.get(), action.content, () => {
       logger.debug(`[${action.type}]:Aborting Action\n\n`, action);
       action.abort();
     });
@@ -387,7 +409,7 @@ export class ActionRunner {
     }
 
     const webcontainer = await this.#webcontainer;
-    const relativePath = nodePath.relative(webcontainer.workdir, action.filePath);
+    const { relativePath } = resolveFileActionPath(webcontainer.workdir, action.filePath);
 
     let folder = nodePath.dirname(relativePath);
 
@@ -420,7 +442,7 @@ export class ActionRunner {
   async getFileHistory(filePath: string): Promise<FileHistory | null> {
     try {
       const webcontainer = await this.#webcontainer;
-      const historyPath = this.#getHistoryPath(filePath);
+      const historyPath = this.#getHistoryPath(webcontainer.workdir, filePath);
       const content = await webcontainer.fs.readFile(historyPath, 'utf-8');
 
       return JSON.parse(content);
@@ -431,8 +453,8 @@ export class ActionRunner {
   }
 
   async saveFileHistory(filePath: string, history: FileHistory) {
-    // const webcontainer = await this.#webcontainer;
-    const historyPath = this.#getHistoryPath(filePath);
+    const webcontainer = await this.#webcontainer;
+    const historyPath = this.#getHistoryPath(webcontainer.workdir, filePath);
 
     await this.#runFileAction({
       type: 'file',
@@ -442,8 +464,9 @@ export class ActionRunner {
     } as any);
   }
 
-  #getHistoryPath(filePath: string) {
-    return nodePath.join('.history', filePath);
+  #getHistoryPath(webcontainerWorkdir: string, filePath: string) {
+    const { relativePath } = resolveFileActionPath(webcontainerWorkdir, filePath);
+    return nodePath.join('.history', relativePath);
   }
 
   async #runBuildAction(action: ActionState) {

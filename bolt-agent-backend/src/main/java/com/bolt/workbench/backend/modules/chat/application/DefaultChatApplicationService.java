@@ -10,6 +10,7 @@ import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersi
 import com.bolt.workbench.backend.modules.chat.application.prompt.ChatMainPromptAdapter;
 import com.bolt.workbench.backend.modules.chat.application.react.orchestration.ChatReactExecutionContext;
 import com.bolt.workbench.backend.modules.chat.application.react.orchestration.ChatReactOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.react.prompt.LlmToolHistoryCompactor;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSessionRegistry;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultAcceptResult;
@@ -85,6 +86,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private static final String RESPONSE_IN_PROGRESS = "Generating Response";
     private static final String RESPONSE_COMPLETE = "Response Generated";
     private static final String FINISH_REASON_PLACEHOLDER = "unknown";
+    static final int DEFAULT_REACT_MAX_LLM_STEPS = 50;
 
     private final FakeChatStreamFactory fakeChatStreamFactory;
     private final LlmCallApplicationService llmCallApplicationService;
@@ -101,6 +103,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private ChatReactOrchestrator chatReactOrchestrator;
     private AgentRunSessionRegistry agentRunSessionRegistry;
     private AgentToolResultIngestService agentToolResultIngestService;
+    private LlmToolHistoryCompactor llmToolHistoryCompactor;
     private final boolean fakeStreamEnabled;
     private final Duration cancellationPollInterval;
     /** native tool calls 到 ProjectAction SSE 的主链路发射器；未注入时仅保留 token/usage 兼容路径。 */
@@ -206,6 +209,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     @Autowired(required = false)
     public void setAgentToolResultIngestService(AgentToolResultIngestService agentToolResultIngestService) {
         this.agentToolResultIngestService = agentToolResultIngestService;
+    }
+
+    @Autowired(required = false)
+    public void setLlmToolHistoryCompactor(LlmToolHistoryCompactor llmToolHistoryCompactor) {
+        this.llmToolHistoryCompactor = llmToolHistoryCompactor;
     }
 
     /**
@@ -348,9 +356,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                     preparedExecution);
         }
         String runId = resolveRunId(executionState);
-        int maxSteps = command != null && command.getMaxLlmSteps() != null && command.getMaxLlmSteps() > 0
-                ? command.getMaxLlmSteps()
-                : 1;
+        int maxSteps = resolveReactMaxSteps(command);
         AgentRunSession session = agentRunSessionRegistry.create(runId == null ? traceId : runId, maxSteps);
         ProjectActionV2Emitter.Session projectActionSession = projectActionV2Emitter == null
                 ? null
@@ -377,6 +383,13 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 .build();
         return chatReactOrchestrator.orchestrate(reactExecutionContext)
                 .doFinally(signalType -> agentRunSessionRegistry.remove(runId == null ? traceId : runId));
+    }
+
+    static int resolveReactMaxSteps(ChatExecutionCommand command) {
+        if (command != null && command.getMaxLlmSteps() != null && command.getMaxLlmSteps() > 0) {
+            return command.getMaxLlmSteps();
+        }
+        return DEFAULT_REACT_MAX_LLM_STEPS;
     }
 
     /**
@@ -1069,7 +1082,8 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         String systemPrompt = chatMainPromptAdapter == null
                 ? legacySystemPrompt
                 : chatMainPromptAdapter.renderSystemPrompt(command, executionState, legacySystemPrompt, contextBuffer);
-        return new LlmPrompt(blankToNull(systemPrompt), promptMessages);
+        LlmPrompt rawPrompt = new LlmPrompt(blankToNull(systemPrompt), promptMessages);
+        return llmToolHistoryCompactor == null ? rawPrompt : llmToolHistoryCompactor.compact(rawPrompt);
     }
 
     /**

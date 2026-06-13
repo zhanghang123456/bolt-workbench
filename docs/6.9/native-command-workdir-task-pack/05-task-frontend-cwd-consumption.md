@@ -12,21 +12,6 @@
 - 读取 `01-shared-contract.md`。
 - 读取 `04-task-structured-cwd-schema-and-backend-validation.md`。
 
-## 允许修改范围
-- `bolt-chat-stream` command event 类型。
-- `project-action-event-v2` command 聚合类型。
-- `project-action-effects` command action 组装。
-- 前端 shell/start action 类型。
-- `ActionRunner.#runShellAction(...)` 与 `ActionRunner.#runStartAction(...)` 的 `effectiveCwd` 消费。
-- tool-result 摘要相关前端类型或测试。
-- T05 单元测试、前端集成测试。
-
-## 禁止修改范围
-- `docs/6.9/native-command-workdir-governance-plan.md`。
-- 后端 schema。
-- 后端 `cwd` 规范化规则。
-- 非 `project_run_command` 工具。
-- 与命令执行无关的 UI 组件。
 
 ## 实现要求
 - 前端 command 事件类型增加 `cwd?: string`。

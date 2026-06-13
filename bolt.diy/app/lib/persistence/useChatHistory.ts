@@ -8,7 +8,6 @@ import { logStore } from '~/lib/stores/logs'; // Import logStore
 import {
   getMessages,
   getNextId,
-  getUrlId,
   openDatabase,
   setMessages,
   duplicateChat,
@@ -22,6 +21,7 @@ import type { Snapshot } from './types';
 import { webcontainer } from '~/lib/webcontainer';
 import { detectProjectCommands, createCommandActionsString } from '~/utils/projectCommands';
 import type { ContextAnnotation } from '~/types/context';
+import { setCurrentChatIdScope } from '~/utils/fileLocks';
 
 export interface ChatHistoryItem {
   id: string;
@@ -63,11 +63,10 @@ export function useChatHistory() {
     }
 
     if (mixedId) {
-      Promise.all([
-        getMessages(db, mixedId),
-        getSnapshot(db, mixedId), // Fetch snapshot from DB
-      ])
-        .then(async ([storedMessages, snapshot]) => {
+      getMessages(db, mixedId)
+        .then(async (storedMessages) => {
+          const snapshot = storedMessages ? await getSnapshot(db, storedMessages.id) : undefined;
+
           if (storedMessages && storedMessages.messages.length > 0) {
             /*
              * const snapshotStr = localStorage.getItem(`snapshot:${mixedId}`); // Remove localStorage usage
@@ -170,7 +169,7 @@ ${value.content}
                  */
                 ...filteredMessages,
               ];
-              restoreSnapshot(mixedId);
+              restoreSnapshot(storedMessages.id, snapshot);
             }
 
             setInitialMessages(filteredMessages);
@@ -178,6 +177,7 @@ ${value.content}
             setUrlId(storedMessages.urlId);
             description.set(storedMessages.description);
             chatId.set(storedMessages.id);
+            setCurrentChatIdScope(storedMessages.id);
             chatMetadata.set(storedMessages.metadata);
           } else {
             navigate('/', { replace: true });
@@ -283,13 +283,6 @@ ${value.content}
 
       let _urlId = urlId;
 
-      if (!urlId && firstArtifact?.id) {
-        const urlId = await getUrlId(db, firstArtifact.id);
-        _urlId = urlId;
-        navigateChat(urlId);
-        setUrlId(urlId);
-      }
-
       let chatSummary: string | undefined = undefined;
       const lastMessage = messages[messages.length - 1];
 
@@ -316,6 +309,9 @@ ${value.content}
         const nextId = await getNextId(db);
 
         chatId.set(nextId);
+        setCurrentChatIdScope(nextId);
+        _urlId = nextId;
+        setUrlId(nextId);
 
         if (!urlId) {
           navigateChat(nextId);
@@ -336,7 +332,7 @@ ${value.content}
         db,
         finalChatId, // Use the potentially updated chatId
         [...archivedMessages, ...messages],
-        urlId,
+        _urlId,
         description.get(),
         undefined,
         chatMetadata.get(),

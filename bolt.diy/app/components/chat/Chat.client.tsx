@@ -41,10 +41,18 @@ import { supabaseConnection } from '~/lib/stores/supabase';
 import { defaultDesignScheme, type DesignScheme } from '~/types/design-scheme';
 import type { ElementInfo } from '~/components/workbench/Inspector';
 import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
-import { useMCPStore } from '~/lib/stores/mcp';
 import type { LlmErrorAlertType } from '~/types/actions';
 import { AgentStepPanel } from './agent-step-panel/AgentStepPanel';
 import { buildChatRequestPayload, buildUserMessageContent } from './chatRequest';
+import {
+  installToolResultTraceGlobal,
+  traceExecutionEvent,
+  traceProjectActionEffect,
+  traceSseEvent,
+  traceToolResultsPostCompleted,
+  traceToolResultsPostFailed,
+  traceToolResultsPostStarted,
+} from '~/lib/runtime/tool-result-trace';
 
 const logger = createScopedLogger('Chat');
 
@@ -136,7 +144,6 @@ export const ChatImpl = memo(
     const { showChat } = useStore(chatStore);
     const [animationScope, animate] = useAnimate();
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
-    const mcpSettings = useMCPStore((state) => state.settings);
     const currentRunIdRef = useRef<string | undefined>(undefined);
     const cancelledRunIdsRef = useRef<Set<string>>(new Set());
     const toolResultCoordinatorRef = useRef<ReactToolResultCoordinator | null>(null);
@@ -158,6 +165,7 @@ export const ChatImpl = memo(
     } = useBoltChatStream({
       api: '/api/chat',
       onEvent: (event) => {
+        traceSseEvent(event);
         setAgentRunViewState((current) => {
           const next = reduceAgentRunViewState(current, event);
           if (next.autoExpanded) {
@@ -187,6 +195,10 @@ export const ChatImpl = memo(
     const streamAssistantMessageIdsRef = useRef<Set<string>>(new Set());
     const projectActionArtifactMessageIdsRef = useRef<Set<string>>(new Set());
 
+    useEffect(() => {
+      installToolResultTraceGlobal();
+    }, []);
+
     const ensureToolResultCoordinator = useCallback(() => {
       if (toolResultCoordinatorRef.current == null) {
         toolResultCoordinatorRef.current = new ReactToolResultCoordinator();
@@ -196,16 +208,53 @@ export const ChatImpl = memo(
 
     const submitToolResults = useCallback(
       async (submission: ReactToolResultPendingSubmission) => {
-        const response = await fetch(`/api/chat/runs/${encodeURIComponent(submission.runId)}/tool-results`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(submission.body),
-        });
+        traceToolResultsPostStarted(submission);
+        let response: Response;
+
+        try {
+          response = await fetch(`/api/chat/runs/${encodeURIComponent(submission.runId)}/tool-results`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(submission.body),
+          });
+        } catch (fetchError) {
+          traceToolResultsPostFailed({
+            runId: submission.runId,
+            stepIndex: submission.body.stepIndex,
+            submissionId: submission.body.submissionId,
+            error: fetchError,
+          });
+          throw fetchError;
+        }
 
         if (!response.ok) {
+          const responseText = await response.text().catch(() => '');
+          traceToolResultsPostFailed({
+            runId: submission.runId,
+            stepIndex: submission.body.stepIndex,
+            submissionId: submission.body.submissionId,
+            status: response.status,
+            responseText,
+          });
+
+          if (response.status === 400 && responseText.includes('submissionId does not match current waiting step')) {
+            ensureToolResultCoordinator().markSubmissionStale(submission.runId, submission.body.submissionId);
+            logger.warn('Ignoring stale tool result submission', {
+              runId: submission.runId,
+              submissionId: submission.body.submissionId,
+            });
+            return;
+          }
+
           throw new Error(`Tool result submit failed: HTTP ${response.status}`);
         }
 
+        traceToolResultsPostCompleted({
+          runId: submission.runId,
+          stepIndex: submission.body.stepIndex,
+          submissionId: submission.body.submissionId,
+          status: response.status,
+        });
         ensureToolResultCoordinator().markSubmissionCompleted(submission.runId, submission.body.submissionId);
       },
       [ensureToolResultCoordinator],
@@ -274,13 +323,11 @@ export const ChatImpl = memo(
               anonKey: supabaseConn?.credentials?.anonKey,
             },
           },
-          maxLLMSteps: mcpSettings.maxLLMSteps,
         }),
       [
         designScheme,
         supabaseConn,
         selectedProject,
-        mcpSettings.maxLLMSteps,
         model,
         provider.name,
       ],
@@ -378,6 +425,7 @@ export const ChatImpl = memo(
     useProjectActionEventsV2(chatStreamEvents, {
       onArtifactOpened: appendProjectActionArtifactPlaceholder,
       onEffect: (effect) => {
+        traceProjectActionEffect(effect);
         if (
           effect.kind === 'fileOpen' ||
           effect.kind === 'fileStream' ||
@@ -414,6 +462,7 @@ export const ChatImpl = memo(
 
     useEffect(() => {
       const unsubscribe = workbenchStore.subscribeExecution((event) => {
+        traceExecutionEvent(event);
         recordToolResultExecutionEvent(event);
         setAgentRunViewState((current) => applyExecutionEventToAgentRunViewState(current, event));
         const submission = ensureToolResultCoordinator().onExecutionEvent(event);

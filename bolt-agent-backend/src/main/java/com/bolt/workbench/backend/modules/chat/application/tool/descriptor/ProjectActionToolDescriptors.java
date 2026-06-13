@@ -32,12 +32,12 @@ public final class ProjectActionToolDescriptors {
             """
             {
               "type": "object",
-              "description": "Create or replace a project file with complete text content.",
+              "description": "Create or replace a project file with complete text content. The filePath must be project-relative, for example src/App.tsx. ",
               "additionalProperties": false,
               "properties": {
                 "filePath": {
                   "type": "string",
-                  "description": "Workspace-relative file path to create or replace."
+                  "description": "Project-relative file path inside the workspace root."
                 },
                 "content": {
                   "type": "string",
@@ -68,7 +68,7 @@ public final class ProjectActionToolDescriptors {
     /** project_write_file 工具描述符实例，包含稳定 schema hash。 */
     public static final ProjectActionToolDescriptor WRITE_FILE = ProjectActionToolDescriptor.builder()
             .name(PROJECT_WRITE_FILE)
-            .description("Create or replace a project file with complete text content.")
+            .description("Create or replace a project file with complete text content. filePath must be project-relative, for example src/App.tsx, not /home/project/package.json.")
             .parameterSchemaJson(PROJECT_WRITE_FILE_SCHEMA_JSON)
             .schemaHash(schemaHash(PROJECT_WRITE_FILE_SCHEMA_JSON))
             .build();

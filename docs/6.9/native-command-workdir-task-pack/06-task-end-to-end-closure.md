@@ -18,19 +18,6 @@
 - 读取 `04-task-structured-cwd-schema-and-backend-validation.md`。
 - 读取 `05-task-frontend-cwd-consumption.md`。
 
-## 允许修改范围
-- `project_run_command` 端到端测试。
-- `project_run_command` 契约 fixture。
-- `project_run_command` smoke 测试脚本。
-- 测试断言辅助工具。
-- 闭环验收记录。
-
-## 禁止修改范围
-- `docs/6.9/native-command-workdir-governance-plan.md`。
-- 已冻结字段名：`cwd`、`effectiveCwd`、`originalCommand`、`normalizedCommand`、`commandForEvent`。
-- 非 `project_run_command` 工具。
-- 与闭环验收无关的 UI 组件。
-- 通过 prompt 绕过执行层校验。
 
 ## 实现要求
 - 复用 `01-shared-contract.md` 的共享 fixture。

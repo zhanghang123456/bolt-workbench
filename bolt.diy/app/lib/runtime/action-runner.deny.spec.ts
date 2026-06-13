@@ -4,8 +4,6 @@ import { actionRunnerDenyListEnabled } from '~/lib/stores/settings';
 import type { ActionAlert } from '~/types/actions';
 import type { BoltShell } from '~/utils/shell';
 
-const PROJECT_ROOT_PREFIX = 'cd /home/project && ';
-
 function createShellMock() {
   return {
     ready: vi.fn().mockResolvedValue(undefined),
@@ -123,7 +121,7 @@ describe('ActionRunner shell deny-list', () => {
     expect(runner.actions.get()[allowed.actionId].status).toBe('complete');
     expect(shell.executeCommand).toHaveBeenCalledWith(
       expect.any(String),
-      `${PROJECT_ROOT_PREFIX}npm install`,
+      'npm install',
       expect.any(Function),
     );
   });
@@ -141,20 +139,20 @@ describe('ActionRunner shell deny-list', () => {
     expect(runner.actions.get()[action.actionId].status).toBe('complete');
     expect(shell.executeCommand).toHaveBeenCalledWith(
       expect.any(String),
-      `${PROJECT_ROOT_PREFIX}npx create-react-app demo`,
+      'npx create-react-app demo',
       expect.any(Function),
     );
   });
 });
 
-describe('ActionRunner execution root normalization', () => {
+describe('ActionRunner command execution', () => {
   afterEach(() => {
     actionRunnerDenyListEnabled.set(true);
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it('wraps shell actions in the default project root before execution', async () => {
+  it('passes shell actions to the shell unchanged', async () => {
     const { runner, shell } = createRunner();
     const action = shellAction('action-shell-root', 'pwd');
 
@@ -163,12 +161,12 @@ describe('ActionRunner execution root normalization', () => {
 
     expect(shell.executeCommand).toHaveBeenCalledWith(
       expect.any(String),
-      `${PROJECT_ROOT_PREFIX}pwd`,
+      'pwd',
       expect.any(Function),
     );
   });
 
-  it('wraps start actions in the default project root before execution', async () => {
+  it('passes start actions to the shell unchanged', async () => {
     vi.useFakeTimers();
 
     const { runner, shell } = createRunner();
@@ -182,7 +180,7 @@ describe('ActionRunner execution root normalization', () => {
 
     expect(shell.executeCommand).toHaveBeenCalledWith(
       expect.any(String),
-      `${PROJECT_ROOT_PREFIX}npm run dev`,
+      'npm run dev',
       expect.any(Function),
     );
   });
@@ -205,7 +203,7 @@ describe('ActionRunner execution root normalization', () => {
     expect(webcontainer.fs.readdir).not.toHaveBeenCalled();
     expect(shell.executeCommand).toHaveBeenCalledWith(
       expect.any(String),
-      `${PROJECT_ROOT_PREFIX}cd /project`,
+      'cd /project',
       expect.any(Function),
     );
   });

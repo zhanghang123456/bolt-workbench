@@ -16,21 +16,19 @@ interface BuildChatRequestBodyOptions {
   providerName: string;
   designScheme: DesignScheme;
   supabase: ChatRequestSupabasePayload;
-  maxLLMSteps: number;
 }
 
 /**
  * `/api/chat` 新请求体只保留共享契约允许的字段，避免 retired 字段继续回流主链路。
  */
 export function buildChatRequestPayload(options: BuildChatRequestBodyOptions) {
-  const { messages, model, providerName, designScheme, supabase, maxLLMSteps } = options;
+  const { messages, model, providerName, designScheme, supabase } = options;
   return {
     messages,
     model,
     provider: { name: providerName },
     designScheme,
     supabase,
-    maxLLMSteps,
   };
 }
 

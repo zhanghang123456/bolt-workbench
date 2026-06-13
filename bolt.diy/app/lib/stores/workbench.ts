@@ -1,6 +1,6 @@
 import { atom, map, type MapStore, type ReadableAtom, type WritableAtom } from 'nanostores';
 import type { EditorDocument, ScrollPosition } from '~/components/editor/codemirror/CodeMirrorEditor';
-import { ActionRunner, type ActionState } from '~/lib/runtime/action-runner';
+import { ActionRunner, resolveFileActionPath, type ActionState } from '~/lib/runtime/action-runner';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
 import { webcontainer } from '~/lib/webcontainer';
 import type { ITerminal } from '~/types/terminal';
@@ -12,7 +12,6 @@ import { TerminalStore } from './terminal';
 import JSZip from 'jszip';
 import fileSaver from 'file-saver';
 import { Octokit, type RestEndpointMethodTypes } from '@octokit/rest';
-import { path } from '~/utils/path';
 import { extractRelativePath } from '~/utils/diff';
 import { description } from '~/lib/persistence';
 import Cookies from 'js-cookie';
@@ -599,9 +598,27 @@ export class WorkbenchStore {
 
     if (data.action.type === 'file') {
       const wc = await webcontainer;
-      const fullPath = path.isAbsolute(data.action.filePath)
-        ? data.action.filePath
-        : path.join(wc.workdir, data.action.filePath);
+      let fullPath: string;
+
+      try {
+        fullPath = resolveFileActionPath(wc.workdir, data.action.filePath).fullPath;
+      } catch {
+        await artifact.runner.runAction(data, isStreaming);
+
+        if (!isStreaming) {
+          this.#emitExecutionEvent(artifact, data, artifact.runner.actions.get()[data.actionId], artifact.runner.getExecutionResult(data.actionId));
+        }
+
+        return;
+      }
+
+      const normalizedData: ActionCallbackData = {
+        ...data,
+        action: {
+          ...data.action,
+          filePath: fullPath,
+        },
+      };
 
       /*
        * For scoped locks, we would need to implement diff checking here
@@ -622,7 +639,7 @@ export class WorkbenchStore {
       const previousFile = this.#filesStore.getFile(fullPath);
       const previousContent = previousFile?.content ?? doc?.value;
 
-      if (!isStreaming && previousContent !== undefined && previousContent !== data.action.content) {
+      if (!isStreaming && previousContent !== undefined && previousContent !== normalizedData.action.content) {
         /*
          * 全量 write 保持原写入语义，只把写入前后的内容挂到 action 状态，
          * 供 Artifact/Workbench 以 old vs new 方式解释覆盖。
@@ -630,23 +647,23 @@ export class WorkbenchStore {
         artifact.runner.setFileDiffBaseline(data.actionId, {
           filePath: fullPath,
           oldContent: previousContent,
-          newContent: data.action.content,
+          newContent: normalizedData.action.content,
         });
       }
 
       if (isStreaming || !doc) {
-        await artifact.runner.runAction(data, isStreaming);
+        await artifact.runner.runAction(normalizedData, isStreaming);
       }
 
-      this.#editorStore.updateFile(fullPath, data.action.content);
+      this.#editorStore.updateFile(fullPath, normalizedData.action.content);
 
-      if (!isStreaming && data.action.content) {
+      if (!isStreaming && normalizedData.action.content) {
         await this.saveFile(fullPath);
       }
 
       if (!isStreaming) {
-        await artifact.runner.runAction(data);
-        this.#emitExecutionEvent(artifact, data, artifact.runner.actions.get()[data.actionId], artifact.runner.getExecutionResult(data.actionId));
+        await artifact.runner.runAction(normalizedData);
+        this.#emitExecutionEvent(artifact, normalizedData, artifact.runner.actions.get()[data.actionId], artifact.runner.getExecutionResult(data.actionId));
         this.resetAllFileModifications();
       }
     } else {

@@ -2,8 +2,10 @@ package com.bolt.workbench.backend.modules.chat.application.projectaction;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionPathNormalizationResult;
 import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureCategory;
 import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult;
+import com.bolt.workbench.backend.modules.chat.application.tool.ProjectRunCommandNormalizer;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolDescriptors;
 import com.bolt.workbench.backend.modules.chat.domain.projectaction.ProjectActionValidationResult;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
@@ -18,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,6 +29,7 @@ import org.springframework.stereotype.Component;
  */
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class ProjectActionV2Emitter {
 
     private static final int PROTOCOL_VERSION = 2;
@@ -46,6 +50,7 @@ public class ProjectActionV2Emitter {
         private final String runId;
         private final String artifactId;
         private final ToolCallArgumentAccumulator accumulator = new ToolCallArgumentAccumulator();
+        private final Map<String, String> normalizedFilePaths = new LinkedHashMap<>();
         private int nextSequence = 1;
         private boolean artifactOpened;
         private String activeFileKey;
@@ -70,6 +75,9 @@ public class ProjectActionV2Emitter {
             }
             List<ChatStreamEvent> events = new ArrayList<>();
             validateWriteMetadataIfAvailable(state);
+            if (state.isFailed()) {
+                return failureDisplayEvents(state);
+            }
             if (canEmitFile(state)) {
                 tryOpenFile(state, events);
                 emitContentDeltaIfAvailable(state, events);
@@ -123,19 +131,17 @@ public class ProjectActionV2Emitter {
             if (state.isFileOpened()) {
                 return;
             }
-            String path = parser.readStringField(state.getArgumentsJson(), "filePath");
-            if (path == null) {
-                return;
-            }
-            validateWriteMetadata(path, state);
-            if (state.isFailed()) {
-                events.addAll(failureDisplayEvents(state));
+            String normalizedFilePath = normalizedFilePath(state);
+            if (normalizedFilePath == null) {
+                if (state.isFailed()) {
+                    events.addAll(failureDisplayEvents(state));
+                }
                 return;
             }
             ensureArtifactOpened(events);
-            events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_OPENED, Map.of(
-                    "path", path,
-                    "actionId", state.getActionId())));
+            events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_OPENED, normalizedWriteFilePayload(
+                    state.getActionId(),
+                    normalizedFilePath)));
             state.markFileOpened();
             activeFileKey = state.getKey();
         }
@@ -154,12 +160,13 @@ public class ProjectActionV2Emitter {
                 return events;
             }
             emitContentDelta(state, writeFile.content(), events);
-            events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED, Map.of(
-                    "actionId", state.getActionId(),
-                    "path", writeFile.path(),
-                    "byteLength", writeFile.content().getBytes(StandardCharsets.UTF_8).length,
-                    "sha256", sha256(writeFile.content()))));
+            events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED, normalizedWriteFilePayload(
+                    state.getActionId(),
+                    writeFile.normalizedFilePath(),
+                    writeFile.content().getBytes(StandardCharsets.UTF_8).length,
+                    sha256(writeFile.content()))));
             state.markClosed();
+            normalizedFilePaths.remove(state.getKey());
             if (state.getKey().equals(activeFileKey)) {
                 activeFileKey = null;
             }
@@ -221,7 +228,7 @@ public class ProjectActionV2Emitter {
             if (path == null) {
                 return;
             }
-            validateWriteMetadata(path, state);
+            normalizedFilePath(state);
         }
 
         private CompletedWriteFile validateCompleteWriteFile(ToolCallArgumentAccumulator.State state) {
@@ -236,7 +243,18 @@ public class ProjectActionV2Emitter {
             }
             String path = textOrNull(fullArguments, "filePath");
             String content = textOrNull(fullArguments, "content");
-            validateWriteMetadata(path, state);
+            if (path == null) {
+                failState(
+                        state,
+                        ToolCallFailureCategory.INPUT_SCHEMA_ERROR,
+                        ProjectActionValidator.CODE_MISSING_FILE_PATH,
+                        "project_write_file filePath is required");
+                return null;
+            }
+            String normalizedFilePath = normalizedFilePath(state);
+            if (normalizedFilePath == null) {
+                return null;
+            }
             if (content == null) {
                 failState(
                         state,
@@ -250,23 +268,37 @@ public class ProjectActionV2Emitter {
                 failValidation(state, contentResult);
                 return null;
             }
-            return new CompletedWriteFile(path, content);
+            return new CompletedWriteFile(normalizedFilePath, content);
         }
 
         private List<ChatStreamEvent> completeRunCommand(ToolCallArgumentAccumulator.State state) {
             JsonNode fullArguments = parser.tryParseObject(state.getArgumentsJson());
             String command = textOrNull(fullArguments, "command");
-            ProjectActionValidationResult commandResult = validator.validateCommand(command);
+            ProjectRunCommandNormalizer.RunCommandNormalization normalization =
+                    ProjectRunCommandNormalizer.normalize(command);
+            if (normalization.isRejected()) {
+                return failState(
+                        state,
+                        semanticCategory(normalization.errorCode()),
+                        normalization.errorCode(),
+                        normalization.errorMessage());
+            }
+            ProjectActionValidationResult commandResult = validator.validateCommand(normalization.normalizedCommand());
             if (commandResult.isRejected()) {
                 return failValidation(state, commandResult);
             }
             List<ChatStreamEvent> events = new ArrayList<>();
             ensureArtifactOpened(events);
-            events.add(event(ChatStreamEventType.PROJECT_ACTION_COMMAND_REQUESTED, Map.of(
-                    "actionId", state.getActionId(),
-                    "command", command,
-                    "requiresApproval", true,
-                    "riskLevel", "medium")));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("actionId", state.getActionId());
+            payload.put("command", normalization.commandForEvent());
+            payload.put("commandForEvent", normalization.commandForEvent());
+            payload.put("effectiveCwd", normalization.effectiveCwd());
+            payload.put("normalizedCommand", normalization.normalizedCommand());
+            payload.put("originalCommand", normalization.originalCommand());
+            payload.put("requiresApproval", true);
+            payload.put("riskLevel", "medium");
+            events.add(event(ChatStreamEventType.PROJECT_ACTION_COMMAND_REQUESTED, payload));
             state.markClosed();
             return events;
         }
@@ -289,17 +321,45 @@ public class ProjectActionV2Emitter {
                 return;
             }
             String delta = content.substring(state.getEmittedContentChars());
-            events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_DELTA, Map.of(
-                    "actionId", state.getActionId(),
-                    "delta", delta)));
+            String normalizedFilePath = normalizedFilePath(state);
+            if (normalizedFilePath == null) {
+                if (state.isFailed()) {
+                    events.addAll(failureDisplayEvents(state));
+                }
+                return;
+            }
+            events.add(event(ChatStreamEventType.PROJECT_ACTION_FILE_DELTA, normalizedWriteFilePayload(
+                    state.getActionId(),
+                    normalizedFilePath,
+                    delta)));
             state.setEmittedContentChars(content.length());
         }
 
-        private void validateWriteMetadata(String path, ToolCallArgumentAccumulator.State state) {
-            ProjectActionValidationResult pathResult = validator.validateFilePath(path);
-            if (pathResult.isRejected()) {
-                failValidation(state, pathResult);
+        private String normalizedFilePath(ToolCallArgumentAccumulator.State state) {
+            if (state == null || state.isFailed()) {
+                return null;
             }
+            String cached = normalizedFilePaths.get(state.getKey());
+            if (cached != null) {
+                return cached;
+            }
+            String path = parser.readStringField(state.getArgumentsJson(), "filePath");
+            if (path == null) {
+                return null;
+            }
+            ProjectActionPathNormalizationResult pathResult = validator.normalizeFilePath(path);
+            if (pathResult.isRejected()) {
+                failState(
+                        state,
+                        semanticCategory(pathResult.getErrorCode()),
+                        pathResult.getErrorCode(),
+                        pathResult.getErrorMessage());
+                return null;
+            }
+            String normalizedFilePath = pathResult.getNormalizedFilePath();
+            normalizedFilePaths.put(state.getKey(), normalizedFilePath);
+            logNormalizedPathIfNeeded(path, normalizedFilePath);
+            return normalizedFilePath;
         }
 
         /**
@@ -332,6 +392,7 @@ public class ProjectActionV2Emitter {
                 String message) {
             if (state != null) {
                 state.markFailed();
+                normalizedFilePaths.remove(state.getKey());
             }
             lastFailure = ToolCallFailureResult.builder()
                     .success(false)
@@ -410,6 +471,53 @@ public class ProjectActionV2Emitter {
             }
             return ChatStreamEvent.of(type, data);
         }
+
+        private Map<String, Object> normalizedWriteFilePayload(String actionId, String normalizedFilePath) {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("actionId", actionId);
+            payload.put("normalizedFilePath", normalizedFilePath);
+            payload.put("path", normalizedFilePath);
+            return payload;
+        }
+
+        private Map<String, Object> normalizedWriteFilePayload(
+                String actionId,
+                String normalizedFilePath,
+                String delta) {
+            Map<String, Object> payload = normalizedWriteFilePayload(actionId, normalizedFilePath);
+            payload.put("delta", delta);
+            return payload;
+        }
+
+        private Map<String, Object> normalizedWriteFilePayload(
+                String actionId,
+                String normalizedFilePath,
+                long byteLength,
+                String sha256) {
+            Map<String, Object> payload = normalizedWriteFilePayload(actionId, normalizedFilePath);
+            payload.put("byteLength", Math.toIntExact(byteLength));
+            payload.put("sha256", sha256);
+            return payload;
+        }
+
+        private void logNormalizedPathIfNeeded(String originalFilePath, String normalizedFilePath) {
+            if (originalFilePath == null || normalizedFilePath == null) {
+                return;
+            }
+            String normalizedInput = originalFilePath.replace('\\', '/');
+            boolean absoluteProjectPath =
+                    normalizedInput.startsWith("/home/project") || normalizedInput.startsWith("/project");
+            if (!absoluteProjectPath || normalizedInput.equals(normalizedFilePath)) {
+                return;
+            }
+            log.info(
+                    "normalized native write file path: originalFilePath={}, normalizedFilePath={}, traceId={}, runId={}, artifactId={}",
+                    originalFilePath,
+                    normalizedFilePath,
+                    traceId,
+                    runId,
+                    artifactId);
+        }
     }
 
     private String textOrNull(JsonNode node, String field) {
@@ -441,6 +549,6 @@ public class ProjectActionV2Emitter {
         }
     }
 
-    private record CompletedWriteFile(String path, String content) {
+    private record CompletedWriteFile(String normalizedFilePath, String content) {
     }
 }

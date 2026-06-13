@@ -15,7 +15,6 @@ describe('chatRequest', () => {
           supabaseUrl: 'https://demo.supabase.co',
         },
       },
-      maxLLMSteps: 6,
     });
 
     expect(payload).toEqual({
@@ -30,12 +29,12 @@ describe('chatRequest', () => {
           supabaseUrl: 'https://demo.supabase.co',
         },
       },
-      maxLLMSteps: 6,
     });
     expect(payload).not.toHaveProperty('apiKeys');
     expect(payload).not.toHaveProperty('files');
     expect(payload).not.toHaveProperty('promptId');
     expect(payload).not.toHaveProperty('contextOptimization');
+    expect(payload).not.toHaveProperty('maxLLMSteps');
   });
 
   it('buildUserMessageContent 不再注入 model/provider marker', () => {

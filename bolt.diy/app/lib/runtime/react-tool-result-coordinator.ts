@@ -1,6 +1,7 @@
 import { createScopedLogger } from '~/utils/logger';
 import type { ActionStatus } from '~/lib/runtime/action-runner';
 import type { BoltChatAgentStepEvent, BoltChatStreamEvent } from '~/lib/runtime/bolt-chat-stream';
+import { traceCoordinatorDecision } from '~/lib/runtime/tool-result-trace';
 
 const logger = createScopedLogger('reactToolResultCoordinator');
 
@@ -82,6 +83,7 @@ interface RunTrackingState {
   cancelled: boolean;
   failed: boolean;
   lastSubmittedSubmissionId?: string;
+  staleSubmissionIds: Set<string>;
 }
 
 export class ReactToolResultCoordinator {
@@ -89,6 +91,10 @@ export class ReactToolResultCoordinator {
 
   onChatEvent(event: BoltChatStreamEvent): ReactToolResultPendingSubmission | undefined {
     if (!isAgentStepEvent(event) || !event.data.runId) {
+      traceCoordinatorDecision({
+        reason: 'ignored_non_step_or_missing_run',
+        data: { event: event.event },
+      });
       return undefined;
     }
 
@@ -96,6 +102,7 @@ export class ReactToolResultCoordinator {
 
     switch (event.event) {
       case 'agent.step.started': {
+        executionEventsByRun.delete(event.data.runId);
         run.currentStep = {
           stepIndex: event.data.stepIndex,
           submissionId: buildSubmissionId(event.data.runId, event.data.stepIndex, []),
@@ -105,12 +112,23 @@ export class ReactToolResultCoordinator {
           terminal: false,
         };
         run.pendingSubmission = undefined;
+        traceCoordinatorDecision({
+          runId: event.data.runId,
+          stepIndex: event.data.stepIndex,
+          reason: 'step_started',
+        });
         return undefined;
       }
       case 'agent.step.waiting_observation': {
         const step = run.currentStep;
 
         if (!step || step.stepIndex !== event.data.stepIndex) {
+          traceCoordinatorDecision({
+            runId: event.data.runId,
+            stepIndex: event.data.stepIndex,
+            reason: 'waiting_step_mismatch',
+            data: { currentStepIndex: step?.stepIndex },
+          });
           return undefined;
         }
 
@@ -125,6 +143,12 @@ export class ReactToolResultCoordinator {
           run.currentStep.terminal = true;
         }
 
+        traceCoordinatorDecision({
+          runId: event.data.runId,
+          stepIndex: event.data.stepIndex,
+          reason: event.event,
+          data: { stepStatus: event.data.stepStatus },
+        });
         return undefined;
       }
       default:
@@ -137,16 +161,35 @@ export class ReactToolResultCoordinator {
     const step = run?.currentStep;
 
     if (!step) {
+      traceCoordinatorDecision({
+        runId,
+        actionId,
+        reason: 'project_action_without_step',
+        data: { toolName },
+      });
       return;
     }
 
     step.actionsById.set(actionId, { actionId, toolName });
+    traceCoordinatorDecision({
+      runId,
+      stepIndex: step.stepIndex,
+      actionId,
+      reason: 'project_action_tracked',
+      data: { toolName, trackedActionIds: Array.from(step.actionsById.keys()) },
+    });
   }
 
   onExecutionEvent(event: ReactToolResultExecutionEvent): ReactToolResultPendingSubmission | undefined {
     const run = this.runs.get(event.runId);
 
     if (!run?.currentStep || run.cancelled || run.failed) {
+      traceCoordinatorDecision({
+        runId: event.runId,
+        actionId: event.actionId,
+        reason: 'execution_ignored_no_active_run',
+        data: { cancelled: run?.cancelled, failed: run?.failed, hasStep: !!run?.currentStep },
+      });
       return undefined;
     }
 
@@ -156,6 +199,13 @@ export class ReactToolResultCoordinator {
       step.actionsById.set(event.actionId, {
         actionId: event.actionId,
         toolName: event.actionType === 'shell' || event.actionType === 'start' ? 'project_run_command' : 'project_write_file',
+      });
+      traceCoordinatorDecision({
+        runId: event.runId,
+        stepIndex: step.stepIndex,
+        actionId: event.actionId,
+        reason: 'execution_auto_tracked_action',
+        data: { actionType: event.actionType },
       });
     }
 
@@ -207,6 +257,20 @@ export class ReactToolResultCoordinator {
     run.pendingSubmission = undefined;
   }
 
+  markSubmissionStale(runId: string, submissionId: string): void {
+    const run = this.runs.get(runId);
+
+    if (!run) {
+      return;
+    }
+
+    run.staleSubmissionIds.add(submissionId);
+
+    if (run.pendingSubmission?.body.submissionId === submissionId) {
+      run.pendingSubmission = undefined;
+    }
+  }
+
   resetRun(runId?: string): void {
     if (!runId) {
       this.runs.clear();
@@ -229,6 +293,7 @@ export class ReactToolResultCoordinator {
       workspaceFiles: [],
       cancelled: false,
       failed: false,
+      staleSubmissionIds: new Set(),
     };
     this.runs.set(runId, created);
     return created;
@@ -238,31 +303,102 @@ export class ReactToolResultCoordinator {
     const step = run.currentStep;
 
     if (!step || step.stepStatus !== 'WAITING_FOR_OBSERVATION' || step.toolResultsSent || step.terminal) {
+      traceCoordinatorDecision({
+        runId: run.runId,
+        stepIndex: step?.stepIndex,
+        reason: 'not_ready_to_submit',
+        data: {
+          hasStep: !!step,
+          stepStatus: step?.stepStatus,
+          toolResultsSent: step?.toolResultsSent,
+          terminal: step?.terminal,
+        },
+      });
       return undefined;
     }
 
     if (run.cancelled || run.failed) {
+      traceCoordinatorDecision({
+        runId: run.runId,
+        stepIndex: step.stepIndex,
+        reason: 'run_cancelled_or_failed',
+        data: { cancelled: run.cancelled, failed: run.failed },
+      });
       return undefined;
     }
 
     if (run.lastSubmittedSubmissionId === step.submissionId) {
+      traceCoordinatorDecision({
+        runId: run.runId,
+        stepIndex: step.stepIndex,
+        submissionId: step.submissionId,
+        reason: 'already_submitted',
+      });
       return undefined;
     }
 
     const executionEvents = getExecutionEventsForRun(run.runId);
     const trackedEvents = executionEvents.filter((item) => step.actionsById.has(item.actionId));
+    const expectedCount = step.toolCallCount;
+
+    if (typeof expectedCount === 'number' && expectedCount > 0) {
+      if (trackedEvents.length < expectedCount) {
+        traceCoordinatorDecision({
+          runId: run.runId,
+          stepIndex: step.stepIndex,
+          reason: 'tracked_count_less_than_expected',
+          data: decisionSnapshot(step, trackedEvents, expectedCount),
+        });
+        return undefined;
+      }
+
+      if (trackedEvents.length > expectedCount) {
+        logger.warn('More tracked tool result events than waiting step expected', {
+          runId: run.runId,
+          stepIndex: step.stepIndex,
+          trackedCount: trackedEvents.length,
+          toolCallCount: expectedCount,
+        });
+      }
+    }
 
     if (trackedEvents.length === 0) {
+      traceCoordinatorDecision({
+        runId: run.runId,
+        stepIndex: step.stepIndex,
+        reason: 'no_tracked_events',
+        data: decisionSnapshot(step, trackedEvents, expectedCount),
+      });
       return undefined;
     }
 
     const pendingEvents = trackedEvents.filter((item) => item.status === 'pending' || item.status === 'running');
 
     if (pendingEvents.length > 0) {
+      traceCoordinatorDecision({
+        runId: run.runId,
+        stepIndex: step.stepIndex,
+        reason: 'pending_events_exist',
+        data: {
+          ...decisionSnapshot(step, trackedEvents, expectedCount),
+          pendingActionIds: pendingEvents.map((item) => item.actionId),
+        },
+      });
       return undefined;
     }
 
     const submissionId = buildSubmissionId(run.runId, step.stepIndex, trackedEvents.map((item) => item.actionId));
+
+    if (run.staleSubmissionIds.has(submissionId)) {
+      traceCoordinatorDecision({
+        runId: run.runId,
+        stepIndex: step.stepIndex,
+        submissionId,
+        reason: 'stale_submission',
+      });
+      return undefined;
+    }
+
     step.submissionId = submissionId;
     const toolResults = trackedEvents.map((item) => toToolResult(item, step.actionsById.get(item.actionId)?.toolName));
     const submission: ReactToolResultPendingSubmission = {
@@ -281,6 +417,13 @@ export class ReactToolResultCoordinator {
     };
 
     run.pendingSubmission = submission;
+    traceCoordinatorDecision({
+      runId: run.runId,
+      stepIndex: step.stepIndex,
+      submissionId,
+      reason: 'submission_ready',
+      data: decisionSnapshot(step, trackedEvents, expectedCount),
+    });
     return submission;
   }
 }
@@ -299,6 +442,20 @@ export function clearToolResultExecutionEvents(runId: string): void {
 
 function getExecutionEventsForRun(runId: string): ReactToolResultExecutionEvent[] {
   return Array.from(executionEventsByRun.get(runId)?.values() ?? []);
+}
+
+function decisionSnapshot(
+  step: StepTrackingState,
+  trackedEvents: ReactToolResultExecutionEvent[],
+  expectedCount?: number,
+): Record<string, unknown> {
+  return {
+    toolCallCount: expectedCount,
+    trackedCount: trackedEvents.length,
+    trackedActionIds: trackedEvents.map((item) => item.actionId),
+    trackedStatuses: trackedEvents.map((item) => item.status),
+    actionsById: Array.from(step.actionsById.keys()),
+  };
 }
 
 function toToolResult(

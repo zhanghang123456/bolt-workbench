@@ -130,7 +130,9 @@ X-Bolt-Chat-Stream: v2
 - build/native 模式下，当主模型返回 `finishReason=tool_calls` 时，不得直接等价为业务完成。
 - native build 的唯一闭环语义是“assistant(toolExecutionRequests) -> 前端真实执行 -> `POST /api/chat/runs/{runId}/tool-results` -> 后端用 `ToolExecutionResultMessage[]` 续步或收口”；不得再以 manifest gate 或 required-files gate 判定 `run.completed`。
 - step state 必须保存 assistant tool-call message、expected `toolCallId` 集合与 `submissionId`；不再保存 observation 文本回灌摘要。
+- ReAct 续轮进入 LLM 前必须使用 model-facing tool history 压缩：原始 run state / UI / 持久化记录保留完整 tool arguments/result，`LlmPrompt` 中的 `project_write_file.content`、长 stdout/stderr 与早期工具历史只保留结构化摘要；最近一组 tool call/result 仍保持 provider tool-calling 配对。
 - validator 拒绝时直接生成同一 `toolCallId` 的 synthetic tool result，并在后端立即续步；不进入等待前端回传。
+- 未显式传入正数 `maxLlmSteps` 时，ReAct 主路径默认最多执行 50 个 LLM step；前端默认不再发送该参数，默认值由后端统一控制。
 
 ## Required Regression Checks
 

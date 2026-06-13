@@ -7,6 +7,11 @@ import {
 import { createScopedLogger } from './logger';
 
 const logger = createScopedLogger('FileLocks');
+let currentChatIdScope: string | undefined;
+
+export function setCurrentChatIdScope(chatId: string | undefined): void {
+  currentChatIdScope = chatId;
+}
 
 /**
  * Get the current chat ID from the URL
@@ -14,6 +19,10 @@ const logger = createScopedLogger('FileLocks');
  */
 export function getCurrentChatId(): string {
   try {
+    if (currentChatIdScope) {
+      return currentChatIdScope;
+    }
+
     if (typeof window !== 'undefined') {
       // Extract chat ID from URL (format: /chat/123)
       const match = window.location.pathname.match(/\/chat\/([^/]+)/);

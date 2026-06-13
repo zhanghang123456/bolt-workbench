@@ -11,19 +11,7 @@
 - 读取 `01-shared-contract.md`。
 - 读取 `02-task-execution-root-command-normalization.md`。
 
-## 允许修改范围
-- `project_run_command` 工具描述文本。
-- native-tools 主 prompt。
-- prompt 快照测试。
-- 工具描述快照测试。
-- BUG-008 P0 回归脚本或验证记录。
 
-## 禁止修改范围
-- `docs/6.9/native-command-workdir-governance-plan.md`。
-- 执行层校验逻辑与执行层包装逻辑。
-- command 归一化逻辑。
-- `cwd` schema。
-- UI 组件。
 
 ## 实现要求
 - 在工具描述中标明默认执行目录 `/home/project`。

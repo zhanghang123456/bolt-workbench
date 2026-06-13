@@ -34,6 +34,78 @@ describe('ReactToolResultCoordinator', () => {
     clearToolResultExecutionEvents(runId);
   });
 
+  it('waits for toolCallCount tracked actions before submitting', () => {
+    const coordinator = new ReactToolResultCoordinator();
+    const runId = 'run-incomplete';
+
+    coordinator.onChatEvent(stepEvent('agent.step.started', runId, 1, 'CREATED'));
+    coordinator.onProjectAction(runId, 'action-file', 'project_write_file');
+    coordinator.onProjectAction(runId, 'action-shell', 'project_run_command');
+    coordinator.onChatEvent(stepEvent('agent.step.waiting_observation', runId, 1, 'WAITING_FOR_OBSERVATION', 2));
+    recordToolResultExecutionEvent(fileEvent(runId, 'action-file', 'complete'));
+
+    expect(coordinator.onExecutionEvent(fileEvent(runId, 'action-file', 'complete'))).toBeUndefined();
+
+    clearToolResultExecutionEvents(runId);
+  });
+
+  it('keeps execution-before-waiting cached until waiting step arrives', () => {
+    const coordinator = new ReactToolResultCoordinator();
+    const runId = 'run-waiting-late';
+
+    coordinator.onChatEvent(stepEvent('agent.step.started', runId, 1, 'CREATED'));
+    coordinator.onProjectAction(runId, 'action-file', 'project_write_file');
+    recordToolResultExecutionEvent(fileEvent(runId, 'action-file', 'complete'));
+    expect(coordinator.onExecutionEvent(fileEvent(runId, 'action-file', 'complete'))).toBeUndefined();
+
+    const submission = coordinator.onChatEvent(
+      stepEvent('agent.step.waiting_observation', runId, 1, 'WAITING_FOR_OBSERVATION', 1),
+    );
+
+    expect(submission).toBeTruthy();
+    expect(submission?.body.toolResults.map((item) => item.toolCallId)).toEqual(['action-file']);
+
+    clearToolResultExecutionEvents(runId);
+  });
+
+  it('does not reuse a stale submission after a server mismatch', () => {
+    const coordinator = new ReactToolResultCoordinator();
+    const runId = 'run-stale';
+
+    coordinator.onChatEvent(stepEvent('agent.step.started', runId, 1, 'CREATED'));
+    coordinator.onProjectAction(runId, 'action-file', 'project_write_file');
+    coordinator.onChatEvent(stepEvent('agent.step.waiting_observation', runId, 1, 'WAITING_FOR_OBSERVATION', 1));
+    recordToolResultExecutionEvent(fileEvent(runId, 'action-file', 'complete'));
+
+    const submission = coordinator.onExecutionEvent(fileEvent(runId, 'action-file', 'complete'));
+    expect(submission).toBeTruthy();
+
+    coordinator.markSubmissionStale(runId, submission!.body.submissionId);
+    expect(coordinator.onExecutionEvent(fileEvent(runId, 'action-file', 'complete'))).toBeUndefined();
+
+    clearToolResultExecutionEvents(runId);
+  });
+
+  it('does not let old step execution events satisfy a new step', () => {
+    const coordinator = new ReactToolResultCoordinator();
+    const runId = 'run-new-step';
+
+    coordinator.onChatEvent(stepEvent('agent.step.started', runId, 1, 'CREATED'));
+    coordinator.onProjectAction(runId, 'old-action', 'project_write_file');
+    recordToolResultExecutionEvent(fileEvent(runId, 'old-action', 'complete'));
+    expect(
+      coordinator.onChatEvent(stepEvent('agent.step.waiting_observation', runId, 1, 'WAITING_FOR_OBSERVATION', 1)),
+    ).toBeTruthy();
+
+    coordinator.onChatEvent(stepEvent('agent.step.started', runId, 2, 'CREATED'));
+    coordinator.onProjectAction(runId, 'new-action', 'project_write_file');
+    expect(
+      coordinator.onChatEvent(stepEvent('agent.step.waiting_observation', runId, 2, 'WAITING_FOR_OBSERVATION', 1)),
+    ).toBeUndefined();
+
+    clearToolResultExecutionEvents(runId);
+  });
+
   it('does not emit after run cancellation', () => {
     const coordinator = new ReactToolResultCoordinator();
     const runId = 'run-cancel';

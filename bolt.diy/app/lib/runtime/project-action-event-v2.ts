@@ -175,7 +175,9 @@ export class ProjectActionV2Aggregator {
   }
 
   private handleCommandRequested(data: RequiredProjectActionIdentity): ProjectActionEffect[] {
-    if (typeof data.command !== 'string' || data.command.length === 0) {
+    const command = this.resolveCommand(data);
+
+    if (!command) {
       return [];
     }
 
@@ -185,10 +187,20 @@ export class ProjectActionV2Aggregator {
         runId: data.runId,
         artifactId: data.artifactId,
         actionId: data.actionId,
-        command: data.command,
+        command,
         requiresApproval: data.requiresApproval !== false,
       },
     ];
+  }
+
+  private resolveCommand(data: RequiredProjectActionIdentity): string {
+    if (typeof data.commandForEvent === 'string' && data.commandForEvent.length > 0) {
+      return data.commandForEvent;
+    }
+    if (typeof data.command === 'string' && data.command.length > 0) {
+      return data.command;
+    }
+    return '';
   }
 
   private fileKey(data: Pick<RequiredProjectActionIdentity, 'runId' | 'artifactId' | 'actionId'>): string {

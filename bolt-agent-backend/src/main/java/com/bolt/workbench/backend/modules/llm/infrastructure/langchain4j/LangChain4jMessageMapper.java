@@ -149,7 +149,7 @@ public class LangChain4jMessageMapper {
                     continue;
                 }
                 LlmPromptRole role = message.getRole() == null ? LlmPromptRole.USER : message.getRole();
-                appendSection(builder, role.name().toLowerCase() + " #" + (index + 1), message.getContent());
+                appendMessageSection(builder, role.name().toLowerCase() + " #" + (index + 1), role, message);
             }
         }
         return builder.append(System.lineSeparator()).append("===== END LLM FULL PROMPT =====").toString();
@@ -159,12 +159,77 @@ public class LangChain4jMessageMapper {
      * 每个消息段保留原始换行，方便在终端中直接核对完整上下文与用户输入。
      */
     private void appendSection(StringBuilder builder, String title, String content) {
+        appendSectionHeader(builder, title);
+        builder.append(content == null ? "" : content);
+    }
+
+    private void appendMessageSection(
+            StringBuilder builder,
+            String title,
+            LlmPromptRole role,
+            LlmPromptMessage message) {
+        appendSectionHeader(builder, title);
+        if (role == LlmPromptRole.ASSISTANT && hasToolCalls(message.getToolCalls())) {
+            builder.append("toolCalls=").append(formatToolCalls(message.getToolCalls()));
+            appendLineIfContentFollows(builder, message.getContent());
+        }
+        if (role == LlmPromptRole.TOOL && message.getToolResult() != null) {
+            appendToolResult(builder, message.getToolResult());
+            appendLineIfContentFollows(builder, message.getContent());
+        }
+        builder.append(message.getContent() == null ? "" : message.getContent());
+    }
+
+    private void appendSectionHeader(StringBuilder builder, String title) {
         builder.append(System.lineSeparator())
                 .append("----- ")
                 .append(title)
                 .append(" -----")
+                .append(System.lineSeparator());
+    }
+
+    private String formatToolCalls(List<LlmToolCall> toolCalls) {
+        if (!hasToolCalls(toolCalls)) {
+            return "[]";
+        }
+        StringBuilder builder = new StringBuilder("[");
+        for (int index = 0; index < toolCalls.size(); index++) {
+            if (index > 0) {
+                builder.append(", ");
+            }
+            LlmToolCall toolCall = toolCalls.get(index);
+            if (toolCall == null) {
+                builder.append("null");
+                continue;
+            }
+            builder.append("{id=")
+                    .append(toolCall.getToolCallId())
+                    .append(", name=")
+                    .append(toolCall.getToolName());
+            if (toolCall.getToolCallIndex() != null) {
+                builder.append(", index=").append(toolCall.getToolCallIndex());
+            }
+            builder.append(", arguments=")
+                    .append(toolCall.getArgumentsJson())
+                    .append("}");
+        }
+        return builder.append("]").toString();
+    }
+
+    private void appendToolResult(StringBuilder builder, LlmToolResult toolResult) {
+        builder.append("toolCallId=").append(toolResult.getToolCallId())
                 .append(System.lineSeparator())
-                .append(content == null ? "" : content);
+                .append("toolName=").append(toolResult.getToolName())
+                .append(System.lineSeparator())
+                .append("isError=").append(toolResult.getError())
+                .append(System.lineSeparator())
+                .append("text=").append(toolResult.getText());
+    }
+
+    private void appendLineIfContentFollows(StringBuilder builder, String content) {
+        if (content != null) {
+            builder.append(System.lineSeparator());
+        }
     }
 
     private ChatMessage toMessage(LlmPromptMessage message) {

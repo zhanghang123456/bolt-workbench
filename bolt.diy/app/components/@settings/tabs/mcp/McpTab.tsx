@@ -36,7 +36,6 @@ export default function McpTab() {
 
   const [isSaving, setIsSaving] = useState(false);
   const [mcpConfigText, setMCPConfigText] = useState('');
-  const [maxLLMSteps, setMaxLLMSteps] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [isCheckingServers, setIsCheckingServers] = useState(false);
   const [expandedServer, setExpandedServer] = useState<string | null>(null);
@@ -52,7 +51,6 @@ export default function McpTab() {
 
   useEffect(() => {
     setMCPConfigText(JSON.stringify(settings.mcpConfig, null, 2));
-    setMaxLLMSteps(settings.maxLLMSteps);
     setError(null);
   }, [settings]);
 
@@ -66,10 +64,6 @@ export default function McpTab() {
     }
   }, [mcpConfigText]);
 
-  const handleMaxLLMCallChange = (value: string) => {
-    setMaxLLMSteps(parseInt(value, 10));
-  };
-
   const handleSave = async () => {
     if (!parsedConfig) {
       return;
@@ -80,7 +74,6 @@ export default function McpTab() {
     try {
       await updateSettings({
         mcpConfig: parsedConfig,
-        maxLLMSteps,
       });
       toast.success('MCP configuration saved');
 
@@ -177,21 +170,6 @@ export default function McpTab() {
             />
           </div>
           <div>{error && <p className="mt-2 mb-2 text-sm text-bolt-elements-icon-error">{error}</p>}</div>
-          <div>
-            <label htmlFor="max-llm-steps" className="block text-sm text-bolt-elements-textSecondary mb-2">
-              Maximum number of sequential LLM calls (steps)
-            </label>
-            <input
-              id="max-llm-steps"
-              type="number"
-              placeholder="Maximum number of sequential LLM calls"
-              min="1"
-              max="20"
-              value={maxLLMSteps}
-              onChange={(e) => handleMaxLLMCallChange(e.target.value)}
-              className="w-full px-3 py-2 text-bolt-elements-textPrimary text-sm rounded-lg bg-white dark:bg-bolt-elements-background-depth-4 border border-bolt-elements-borderColor dark:border-bolt-elements-borderColor-dark focus:outline-none focus:ring-2 focus:ring-blue-500"
-            />
-          </div>
           <div className="mt-2 text-sm text-bolt-elements-textSecondary">
             The MCP configuration format is identical to the one used in Claude Desktop.
             <a

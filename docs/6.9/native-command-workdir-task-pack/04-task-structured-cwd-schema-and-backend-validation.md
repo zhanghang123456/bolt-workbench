@@ -12,22 +12,6 @@
 - 读取 `01-shared-contract.md`。
 - 读取 `02-task-execution-root-command-normalization.md`。
 
-## 允许修改范围
-- `project_run_command` 参数 schema。
-- `project_run_command` DTO 或参数解析结构。
-- `project_run_command` 后端 `cwd` 规范化 helper。
-- `project_run_command` 后端冲突校验 helper。
-- `project_run_command` 事件 payload。
-- `project_run_command` 契约 fixture。
-- T04 单元测试与集成测试。
-
-## 禁止修改范围
-- `docs/6.9/native-command-workdir-governance-plan.md`。
-- `workdir` 字段。
-- 前端 action 类型。
-- 前端执行层包装逻辑。
-- 非 `project_run_command` 工具 schema。
-- UI 组件。
 
 ## 实现要求
 - 在 `project_run_command` 参数 schema 中新增 `cwd?: string`。
