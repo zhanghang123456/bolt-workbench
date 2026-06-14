@@ -18,8 +18,6 @@ import com.bolt.workbench.backend.modules.chat.application.react.toolresult.Agen
 import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultSubmitCommand;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolGate;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolSelection;
-import com.bolt.workbench.backend.modules.chat.application.tool.NativeProjectActionEmissionResult;
-import com.bolt.workbench.backend.modules.chat.application.tool.NativeProjectActionEmitter;
 import com.bolt.workbench.backend.modules.chat.application.tool.ProjectActionNativeModeResolver;
 import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult;
 import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolSpecificationMapper;
@@ -49,7 +47,6 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmToolResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
-import com.bolt.workbench.backend.modules.llm.infrastructure.langchain4j.NativeToolCallEvent;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamV2Mapper;
 import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
@@ -106,8 +103,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private LlmToolHistoryCompactor llmToolHistoryCompactor;
     private final boolean fakeStreamEnabled;
     private final Duration cancellationPollInterval;
-    /** native tool calls 到 ProjectAction SSE 的主链路发射器；未注入时仅保留 token/usage 兼容路径。 */
-    private NativeProjectActionEmitter nativeProjectActionEmitter;
     /** typed SSE v2 ProjectAction 增量发射器；未注入时只保留 tool.call 状态事件。 */
     private ProjectActionV2Emitter projectActionV2Emitter;
     /**
@@ -125,7 +120,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private ProjectActionToolSpecificationMapper projectActionToolSpecificationMapper;
 
     /**
-     * 保留精简重载供现有测试入口使用；真实主链路统一走 native tool calls。
+     * 保留精简重载供现有测试入口使用。
      */
     public DefaultChatApplicationService(
             FakeChatStreamFactory fakeChatStreamFactory,
@@ -240,14 +235,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     @Autowired(required = false)
     public void setProjectActionToolSpecificationMapper(ProjectActionToolSpecificationMapper projectActionToolSpecificationMapper) {
         this.projectActionToolSpecificationMapper = projectActionToolSpecificationMapper;
-    }
-
-    /**
-     * 注入 native ProjectAction emitter；测试未注入时主链路不会回退到文本项目动作协议。
-     */
-    @Autowired(required = false)
-    public void setNativeProjectActionEmitter(NativeProjectActionEmitter nativeProjectActionEmitter) {
-        this.nativeProjectActionEmitter = nativeProjectActionEmitter;
     }
 
     /**
@@ -810,16 +797,14 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             LlmCallApplicationService.PreparedExecution preparedExecution) {
         Flux<Long> cancellationSignal = createCancellationPollingSignal(executionState);
         StringBuilder assistantResponse = new StringBuilder();
-        List<NativeToolCallEvent> nativeToolCalls = new ArrayList<>();
         Consumer<LlmTextResult> completionConsumer = result -> recordSegmentCompletion(executionState, result);
         Flux<String> tokenFlux = isNativeToolModeEnabled(executionState)
-                ? llmCallApplicationService.streamPreparedExecution(preparedExecution, completionConsumer, nativeToolCalls::add)
+                ? llmCallApplicationService.streamPreparedExecution(preparedExecution, completionConsumer, ignored -> {
+                })
                 : llmCallApplicationService.streamPreparedExecution(preparedExecution, completionConsumer);
         return tokenFlux
                 .map(token -> mapTokenEvent(traceId, token, executionState, assistantResponse))
                 .takeUntilOther(cancellationSignal)
-                // T06：本段完成后只消费 native tool calls，不再解析 assistant 文本中的 XML-like 项目动作协议。
-                .concatWith(Flux.defer(() -> emitNativeProjectActions(traceId, executionState, nativeToolCalls)))
                 .concatWith(Flux.defer(() -> continueIfNecessary(
                         traceId,
                         command,
@@ -827,38 +812,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         executionState,
                         messages,
                         assistantResponse.toString())));
-    }
-
-    /**
-     * 将本段 native tool calls 转为 ProjectAction SSE；无调用时留给终态 no-call 判定处理。
-     */
-    private Flux<StreamEventDto> emitNativeProjectActions(
-            String traceId,
-            ChatExecutionState executionState,
-            List<NativeToolCallEvent> nativeToolCalls) {
-        if (!isNativeToolModeEnabled(executionState) || nativeToolCalls == null || nativeToolCalls.isEmpty()) {
-            return Flux.empty();
-        }
-        executionState.recordNativeToolCalls(nativeToolCalls.size());
-        if (nativeProjectActionEmitter == null) {
-            executionState.recordNativeFailureCode("native_tool_schema_error");
-            return Flux.error(nativeToolFailure("native_tool_schema_error", "Native ProjectAction emitter is not configured"));
-        }
-        String runId = resolveRunId(executionState);
-        NativeProjectActionEmissionResult result = nativeProjectActionEmitter.emit(
-                traceId,
-                runId == null ? traceId : runId,
-                nativeToolCalls);
-        executionState.recordNativeEmission(
-                result.getAcceptedActionCount(),
-                result.getRejectedActionCount(),
-                result.getFilePaths(),
-                result.getContentHashes(),
-                result.getValidationCodes());
-        if (result.getRejectedActionCount() > 0) {
-            executionState.recordNativeFailureCode("native_tool_validation_failed");
-        }
-        return Flux.fromIterable(result.getEvents());
     }
 
     /**
