@@ -68,7 +68,7 @@ public final class PromptTemplates {
             - The project root is `/home/project`; project_run_command commands run from `/home/project` by default.
             - You do not need to write `cd /home/project &&` inside project_run_command commands.
             - After all file writing and modifications are complete, you need to call `project_run_command` to start the project.
-            - Before each batch of native tool calls, briefly state what was just completed and what you will do next.
+            - Before each batch of tool calls, briefly state what was just completed and what you will do next.
             - Visible explanatory prose must never replace native tool calls.""";
 
     /**

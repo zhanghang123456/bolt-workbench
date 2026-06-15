@@ -1,7 +1,7 @@
 package com.bolt.workbench.backend.modules.chat.infrastructure.tool;
 
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatToolInvocationCoordinator;
 import com.bolt.workbench.backend.modules.chat.domain.tool.ChatToolInvocation;
 import org.springframework.stereotype.Component;

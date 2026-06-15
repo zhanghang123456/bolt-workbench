@@ -1,4 +1,4 @@
-package com.bolt.workbench.backend.modules.chat.application.normalizer;
+package com.bolt.workbench.backend.modules.chat.application;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.ProviderConfigRefDto;
@@ -8,7 +8,6 @@ import com.bolt.workbench.backend.modules.chat.api.dto.ChatDesignSchemeDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessageDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessagePartDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;

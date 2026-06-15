@@ -1,6 +1,6 @@
-package com.bolt.workbench.backend.modules.chat.application.react.orchestration;
+package com.bolt.workbench.backend.modules.chat.application.react.loop;
 
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
@@ -11,25 +11,23 @@ import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationServ
 import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import java.time.Duration;
 import java.util.List;
-import java.util.function.Function;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.Builder;
 import lombok.Getter;
 import reactor.core.publisher.Flux;
 
-/**
- * 把 ReAct 主循环所需依赖打包成上下文，避免 orchestrator 反向耦合 DefaultChatApplicationService。
- */
 @Getter
 @Builder
-public class ChatReactExecutionContext {
+public class ReActExecutionContext {
 
     private String traceId;
     private ChatExecutionCommand command;
     private ChatExecutionState executionState;
     private AgentRunSession runSession;
     private List<ChatMessage> initialMessages;
+    private LlmCallApplicationService.PreparedExecution initialPreparedExecution;
     private Duration observationTimeout;
     private Function<List<ChatMessage>, LlmCallApplicationService.PreparedExecution> preparedExecutionFactory;
     private Function<LlmCallApplicationService.PreparedExecution, Flux<LlmStreamEvent>> llmStreamFactory;

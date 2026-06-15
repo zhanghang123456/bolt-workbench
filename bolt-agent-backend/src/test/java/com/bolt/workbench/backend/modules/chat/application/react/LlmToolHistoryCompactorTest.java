@@ -1,4 +1,4 @@
-package com.bolt.workbench.backend.modules.chat.application.react.prompt;
+package com.bolt.workbench.backend.modules.chat.application.react;
 
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;

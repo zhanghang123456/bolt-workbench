@@ -4,7 +4,7 @@ import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.infrastructure.persistence.time.DbTimeProvider;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.conversation.ChatConversationResolver;
 import com.bolt.workbench.backend.modules.chat.application.message.ChatMessageRecorder;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;

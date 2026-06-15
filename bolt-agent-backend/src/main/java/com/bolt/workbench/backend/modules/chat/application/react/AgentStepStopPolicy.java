@@ -1,4 +1,4 @@
-package com.bolt.workbench.backend.modules.chat.application.react.policy;
+package com.bolt.workbench.backend.modules.chat.application.react;
 
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunState;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStopReason;

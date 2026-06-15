@@ -2,8 +2,8 @@ package com.bolt.workbench.backend.modules.chat.api.mapper;
 
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.application.normalizer.ChatRequestNormalizer;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatRequestNormalizer;
 import org.springframework.stereotype.Component;
 
 /**

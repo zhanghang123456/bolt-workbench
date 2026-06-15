@@ -1,4 +1,4 @@
-package com.bolt.workbench.backend.modules.chat.application.react.dispatch;
+package com.bolt.workbench.backend.modules.chat.application.react;
 
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultBatch;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultItem;

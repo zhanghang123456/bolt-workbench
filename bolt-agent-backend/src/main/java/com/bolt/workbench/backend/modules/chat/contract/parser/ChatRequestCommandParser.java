@@ -1,6 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.contract.parser;
 
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 
 /**
  * 预留兼容请求解析边界，后续将旧请求体稳定映射为内部执行命令。

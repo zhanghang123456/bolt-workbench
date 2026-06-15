@@ -87,7 +87,7 @@ export class ProjectActionV2Aggregator {
   }
 
   private handleFileOpened(data: RequiredProjectActionIdentity): ProjectActionEffect[] {
-    if (typeof data.path !== 'string' || data.path.length === 0) {
+    if (typeof data.normalizedFilePath !== 'string' || data.normalizedFilePath.length === 0) {
       return [];
     }
 
@@ -101,7 +101,7 @@ export class ProjectActionV2Aggregator {
     const shouldRun = !artifact.activeFileKey;
 
     this.files.set(key, {
-      filePath: data.path,
+      filePath: data.normalizedFilePath,
       content: '',
       closed: false,
       running: shouldRun,
@@ -119,7 +119,7 @@ export class ProjectActionV2Aggregator {
         runId: data.runId,
         artifactId: data.artifactId,
         actionId: data.actionId,
-        filePath: data.path,
+        filePath: data.normalizedFilePath,
         status: shouldRun ? 'running' : 'pending',
       },
     ];

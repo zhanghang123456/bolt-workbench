@@ -15,7 +15,7 @@ import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
 import com.bolt.workbench.backend.modules.chat.api.mapper.toolresult.ChatToolResultApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStepStatus;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultAcceptResult;
 import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultSubmitCommand;

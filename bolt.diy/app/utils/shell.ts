@@ -91,6 +91,15 @@ export async function newShellProcess(webcontainer: WebContainer, terminal: ITer
 
 export type ExecutionResult = { output: string; exitCode: number } | undefined;
 
+const ACTIVE_OUTPUT_BUFFER_LIMIT = 16 * 1024;
+
+interface ActiveExecutionSnapshot {
+  sessionId: string;
+  output: string;
+  exitCode?: number;
+  completed: boolean;
+}
+
 export class BoltShell {
   #initialized: (() => void) | undefined;
   #readyPromise: Promise<void>;
@@ -102,6 +111,7 @@ export class BoltShell {
   >();
   #outputStream: ReadableStreamDefaultReader<string> | undefined;
   #shellInputStream: WritableStreamDefaultWriter<string> | undefined;
+  #activeExecutionSnapshot: ActiveExecutionSnapshot | undefined;
 
   constructor() {
     this.#readyPromise = new Promise((resolve) => {
@@ -238,6 +248,11 @@ export class BoltShell {
     }
 
     //start a new execution
+    this.#activeExecutionSnapshot = {
+      sessionId,
+      output: '',
+      completed: false,
+    };
     this.terminal.input(command.trim() + '\n');
 
     //wait for the execution to finish
@@ -261,6 +276,19 @@ export class BoltShell {
   async getCurrentExecutionResult(): Promise<ExecutionResult> {
     const { output, exitCode } = await this.waitTillOscCode('exit');
     return { output, exitCode };
+  }
+
+  getActiveExecutionSnapshot(sessionId: string): ExecutionResult {
+    const snapshot = this.#activeExecutionSnapshot;
+
+    if (!snapshot || snapshot.sessionId !== sessionId) {
+      return undefined;
+    }
+
+    return {
+      output: cleanTerminalOutput(snapshot.output),
+      exitCode: snapshot.exitCode ?? 0,
+    };
   }
 
   onQRCodeDetected?: (qrCode: string) => void;
@@ -289,6 +317,7 @@ export class BoltShell {
       const text = value || '';
       fullOutput += text;
       buffer += text; // <-- Accumulate in buffer
+      this.#appendActiveExecutionOutput(text);
 
       // Extract Expo URL from buffer and set store
       const expoUrlMatch = buffer.match(expoUrlRegex);
@@ -309,6 +338,7 @@ export class BoltShell {
 
       if (osc === 'exit') {
         exitCode = parseInt(code, 10);
+        this.#markActiveExecutionCompleted(exitCode);
       }
 
       if (osc === waitCode) {
@@ -317,6 +347,31 @@ export class BoltShell {
     }
 
     return { output: fullOutput, exitCode };
+  }
+
+  #appendActiveExecutionOutput(chunk: string) {
+    const snapshot = this.#activeExecutionSnapshot;
+
+    if (!snapshot || snapshot.completed || !chunk) {
+      return;
+    }
+
+    snapshot.output += chunk;
+
+    if (snapshot.output.length > ACTIVE_OUTPUT_BUFFER_LIMIT) {
+      snapshot.output = snapshot.output.slice(-ACTIVE_OUTPUT_BUFFER_LIMIT);
+    }
+  }
+
+  #markActiveExecutionCompleted(exitCode: number) {
+    const snapshot = this.#activeExecutionSnapshot;
+
+    if (!snapshot) {
+      return;
+    }
+
+    snapshot.exitCode = exitCode;
+    snapshot.completed = true;
   }
 }
 

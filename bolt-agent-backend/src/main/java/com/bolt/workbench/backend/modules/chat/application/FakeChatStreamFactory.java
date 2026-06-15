@@ -1,7 +1,7 @@
 package com.bolt.workbench.backend.modules.chat.application;
 
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
 import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionStreamEventMapper;
 import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;

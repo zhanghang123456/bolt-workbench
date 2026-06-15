@@ -67,7 +67,7 @@ describe('useProjectActionEventsV2', () => {
     const secondEvent = projectActionEvent('project.action.file.opened', {
       actionId: 'file-open',
       sequence: 2,
-      path: 'src/App.tsx',
+      normalizedFilePath: 'src/App.tsx',
     });
 
     const { rerender } = renderHook(({ streamEvents }) => useProjectActionEventsV2(streamEvents), {

@@ -1,9 +1,9 @@
-package com.bolt.workbench.backend.modules.chat.application.react.orchestration;
+package com.bolt.workbench.backend.modules.chat.application.react.loop;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
-import com.bolt.workbench.backend.modules.chat.application.react.dispatch.AgentToolResultMessageAssembler;
-import com.bolt.workbench.backend.modules.chat.application.react.policy.AgentStepStopPolicy;
+import com.bolt.workbench.backend.modules.chat.application.react.AgentToolResultMessageAssembler;
+import com.bolt.workbench.backend.modules.chat.application.react.AgentStepStopPolicy;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStepState;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStopReason;
@@ -33,12 +33,9 @@ import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-/**
- * 默认 ReAct 编排器负责 step 四态、tool result 等待与下一步续跑，不直接触碰 Web DTO。
- */
 @Service
 @RequiredArgsConstructor
-public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
+public class DefaultReActLoopRunner implements ReActLoopRunner {
 
     private final ChatStreamV2Mapper chatStreamV2Mapper;
     private final AgentToolResultMessageAssembler agentToolResultMessageAssembler;
@@ -46,12 +43,12 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
     private final ChatUsageAccumulator chatUsageAccumulator;
 
     @Override
-    public Flux<ChatStreamEvent> orchestrate(ChatReactExecutionContext context) {
+    public Flux<ChatStreamEvent> run(ReActExecutionContext context) {
         return executeStep(context, context.getInitialMessages(), 1);
     }
 
     private Flux<ChatStreamEvent> executeStep(
-            ChatReactExecutionContext context,
+            ReActExecutionContext context,
             List<ChatMessage> messages,
             int stepIndex) {
         AgentRunSession runSession = context.getRunSession();
@@ -64,14 +61,24 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
                 context,
                 messages,
                 accumulator,
-                context.getPreparedExecutionFactory().apply(messages));
+                resolvePreparedExecution(context, messages, stepIndex));
         return Flux.concat(createdEvent, planEvents)
                 .concatWith(Mono.defer(() -> finalizeStep(context, messages, accumulator, stepIndex)).flatMapMany(events -> events))
                 .onErrorResume(error -> emitStepFailure(context, stepIndex, error));
     }
 
+    private LlmCallApplicationService.PreparedExecution resolvePreparedExecution(
+            ReActExecutionContext context,
+            List<ChatMessage> messages,
+            int stepIndex) {
+        if (stepIndex == 1 && context.getInitialPreparedExecution() != null) {
+            return context.getInitialPreparedExecution();
+        }
+        return context.getPreparedExecutionFactory().apply(messages);
+    }
+
     private Flux<ChatStreamEvent> streamPlanningSegments(
-            ChatReactExecutionContext context,
+            ReActExecutionContext context,
             List<ChatMessage> messages,
             StepAccumulator accumulator,
             LlmCallApplicationService.PreparedExecution preparedExecution) {
@@ -83,7 +90,7 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
     }
 
     private Flux<ChatStreamEvent> mapLlmEvent(
-            ChatReactExecutionContext context,
+            ReActExecutionContext context,
             StepAccumulator accumulator,
             LlmStreamEvent event) {
         if (event == null || event.getType() == null) {
@@ -125,7 +132,7 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
                 List<ChatStreamEvent> supplementalEvents = mapSupplementalEvents(context, event);
                 ToolCallFailureResult toolFailure = resolveAutoToolResultFailure(context, event);
                 if (toolFailure != null && toolFailure.shouldAutoToolResult()) {
-                    accumulator.recordSyntheticToolResultBatch(toToolResultBatch(context, accumulator, toolFailure));
+                    accumulator.recordSyntheticToolResultBatch(toToolResultBatch(context, toolFailure));
                 }
                 yield Flux.concat(
                         Flux.fromIterable(supplementalEvents),
@@ -150,7 +157,7 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
     }
 
     private Flux<ChatStreamEvent> continuePlanningIfNecessary(
-            ChatReactExecutionContext context,
+            ReActExecutionContext context,
             List<ChatMessage> messages,
             StepAccumulator accumulator) {
         if (accumulator.hasToolCalls()) {
@@ -174,7 +181,7 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
     }
 
     private Mono<Flux<ChatStreamEvent>> finalizeStep(
-            ChatReactExecutionContext context,
+            ReActExecutionContext context,
             List<ChatMessage> messages,
             StepAccumulator accumulator,
             int stepIndex) {
@@ -211,7 +218,7 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
     }
 
     private Mono<Flux<ChatStreamEvent>> waitForToolResults(
-            ChatReactExecutionContext context,
+            ReActExecutionContext context,
             List<ChatMessage> messages,
             StepAccumulator accumulator,
             int stepIndex) {
@@ -233,7 +240,7 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
     }
 
     private Flux<ChatStreamEvent> resumeAfterToolResults(
-            ChatReactExecutionContext context,
+            ReActExecutionContext context,
             List<ChatMessage> messages,
             AgentToolResultBatch toolResultBatch,
             int stepIndex) {
@@ -277,19 +284,18 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         return second;
     }
 
-    private List<ChatStreamEvent> mapSupplementalEvents(ChatReactExecutionContext context, LlmStreamEvent event) {
+    private List<ChatStreamEvent> mapSupplementalEvents(ReActExecutionContext context, LlmStreamEvent event) {
         return context.getSupplementalEventMapper() == null ? List.of() : context.getSupplementalEventMapper().apply(event);
     }
 
-    private ToolCallFailureResult resolveAutoToolResultFailure(ChatReactExecutionContext context, LlmStreamEvent event) {
+    private ToolCallFailureResult resolveAutoToolResultFailure(ReActExecutionContext context, LlmStreamEvent event) {
         return context.getAutoObservationFailureExtractor() == null
                 ? null
                 : context.getAutoObservationFailureExtractor().apply(event);
     }
 
     private AgentToolResultBatch toToolResultBatch(
-            ChatReactExecutionContext context,
-            StepAccumulator accumulator,
+            ReActExecutionContext context,
             ToolCallFailureResult failure) {
         String toolCallId = firstNonBlank(failure.getToolCallId(), failure.getActionId());
         Set<String> toolCallIds = toolCallId == null ? Set.of() : Set.of(toolCallId);
@@ -312,13 +318,13 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
                 .build();
     }
 
-    private void recordStopReason(ChatReactExecutionContext context, String stopReason) {
+    private void recordStopReason(ReActExecutionContext context, String stopReason) {
         if (context.getStopReasonRecorder() != null) {
             context.getStopReasonRecorder().accept(stopReason);
         }
     }
 
-    private Flux<ChatStreamEvent> emitStepFailure(ChatReactExecutionContext context, int stepIndex, Throwable error) {
+    private Flux<ChatStreamEvent> emitStepFailure(ReActExecutionContext context, int stepIndex, Throwable error) {
         AgentStopReason stopReason = classifyStopReason(error);
         String failureCode = stopReason.getCode();
         String failureMessage = error == null || error.getMessage() == null ? "React step failed" : error.getMessage();
@@ -345,7 +351,7 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         return AgentStopReason.RUNTIME_ERROR;
     }
 
-    private Flux<Long> cancellationSignal(ChatReactExecutionContext context) {
+    private Flux<Long> cancellationSignal(ReActExecutionContext context) {
         return context.getCancellationSignalSupplier() == null
                 ? Flux.never()
                 : context.getCancellationSignalSupplier().get();
@@ -408,7 +414,14 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
         }
 
         private List<LlmToolCall> getStructuredToolCalls() {
-            return List.copyOf(toolCallsById.values());
+            return toolCallsById.values().stream()
+                    .map(toolCall -> LlmToolCall.builder()
+                            .toolCallId(toolCall.getToolCallId())
+                            .toolCallIndex(toolCall.getToolCallIndex())
+                            .toolName(toolCall.getToolName())
+                            .argumentsJson(toolCall.getArgumentsJson())
+                            .build())
+                    .toList();
         }
 
         private Set<String> getExpectedToolCallIds() {
@@ -427,7 +440,7 @@ public class DefaultChatReactOrchestrator implements ChatReactOrchestrator {
             if (toolCallId != null && !toolCallId.isBlank()) {
                 return toolCallId;
             }
-            return "tool-call-" + (toolCallIndex == null ? toolCallsById.size() + 1 : toolCallIndex + 1);
+            return "tool-call-" + (toolCallIndex == null ? toolCallsById.size() : toolCallIndex);
         }
     }
 }

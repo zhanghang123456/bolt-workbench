@@ -82,8 +82,8 @@ function interleavedFileEvents(): ReturnType<typeof parseBoltChatJsonl> {
   return parseBoltChatJsonl(
     [
       jsonl('project.action.artifact.opened', { actionId: 'artifact-open', sequence: 1, title: 'Create files' }),
-      jsonl('project.action.file.opened', { actionId: 'file-a', sequence: 2, path: 'src/A.ts' }),
-      jsonl('project.action.file.opened', { actionId: 'file-b', sequence: 3, path: 'src/B.ts' }),
+      jsonl('project.action.file.opened', { actionId: 'file-a', sequence: 2, normalizedFilePath: 'src/A.ts' }),
+      jsonl('project.action.file.opened', { actionId: 'file-b', sequence: 3, normalizedFilePath: 'src/B.ts' }),
       jsonl('project.action.file.delta', { actionId: 'file-b', sequence: 4, delta: 'B' }),
       jsonl('project.action.file.delta', { actionId: 'file-a', sequence: 5, delta: 'A' }),
       jsonl('project.action.file.closed', { actionId: 'file-a', sequence: 6, byteLength: 1 }),

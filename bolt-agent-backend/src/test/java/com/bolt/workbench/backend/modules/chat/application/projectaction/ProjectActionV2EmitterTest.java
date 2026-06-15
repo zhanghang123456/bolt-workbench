@@ -43,7 +43,7 @@ class ProjectActionV2EmitterTest {
                 ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
                 ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED),
                 events.stream().map(ChatStreamEvent::getType).toList());
-        assertEquals("src/App.tsx", events.get(1).getData().get("path"));
+        assertEquals("src/App.tsx", events.get(1).getData().get("normalizedFilePath"));
         assertEquals("hel", events.get(2).getData().get("delta"));
         assertEquals("lo", events.get(3).getData().get("delta"));
         assertEquals(5, events.get(4).getData().get("byteLength"));
@@ -109,14 +109,14 @@ class ProjectActionV2EmitterTest {
                 .findFirst()
                 .orElseThrow()
                 .getData()
-                .get("path"));
+                .get("normalizedFilePath"));
         assertEquals("src/B.ts", events.stream()
                 .filter(event -> event.getType() == ChatStreamEventType.PROJECT_ACTION_FILE_OPENED)
                 .skip(1)
                 .findFirst()
                 .orElseThrow()
                 .getData()
-                .get("path"));
+                .get("normalizedFilePath"));
     }
 
     /**
@@ -175,6 +175,35 @@ class ProjectActionV2EmitterTest {
         ToolCallFailureResult failure = session.takeLastFailure().orElseThrow();
         assertEquals(ProjectActionValidator.CODE_BINARY_NOT_ALLOWED, failure.getErrorCode());
         assertTrue(failure.shouldAutoToolResult());
+    }
+
+    /**
+     * 当前 active 文件失败后必须释放串行锁，避免后续文件被卡死在无事件的 waiting_observation。
+     */
+    @Test
+    void shouldReleaseActiveFileAfterFailureSoNextFileCanProceed() {
+        ProjectActionV2Emitter.Session session = emitter.openSession("trace-release", "run-release");
+
+        List<ChatStreamEvent> failedEvents = session.onArgumentsDelta(argumentsDelta("call-failed",
+                "{\"filePath\":\"src/A.ts\",\"content\":\"bad\\u0000content\"}"));
+        List<ChatStreamEvent> nextFileEvents = session.onArgumentsDelta(argumentsDelta("call-next",
+                "{\"filePath\":\"src/B.ts\",\"content\":\"ok\"}"));
+        List<ChatStreamEvent> completedEvents = session.onToolCallCompleted(
+                completed("call-next", ProjectActionToolDescriptors.PROJECT_WRITE_FILE));
+
+        assertEquals(List.of(
+                ChatStreamEventType.PROJECT_ACTION_ARTIFACT_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_ACTION_ERROR),
+                failedEvents.stream().map(ChatStreamEvent::getType).toList());
+        assertEquals(List.of(
+                ChatStreamEventType.PROJECT_ACTION_FILE_OPENED,
+                ChatStreamEventType.PROJECT_ACTION_FILE_DELTA,
+                ChatStreamEventType.PROJECT_ACTION_FILE_CLOSED),
+                nextFileEvents.stream().map(ChatStreamEvent::getType).toList());
+        assertTrue(completedEvents.isEmpty());
+        assertEquals("src/B.ts", nextFileEvents.get(0).getData().get("normalizedFilePath"));
+        assertEquals("ok", nextFileEvents.get(1).getData().get("delta"));
     }
 
     /**

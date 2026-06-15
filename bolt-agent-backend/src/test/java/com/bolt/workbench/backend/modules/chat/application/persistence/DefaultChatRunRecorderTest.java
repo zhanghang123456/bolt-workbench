@@ -8,7 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.bolt.workbench.backend.infrastructure.persistence.time.DbTimeProvider;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunRepository;
 import com.bolt.workbench.backend.modules.chat.domain.repository.ChatRunUsageRepository;

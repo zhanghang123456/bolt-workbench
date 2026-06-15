@@ -11,6 +11,14 @@ import { actionRunnerDenyListEnabled } from '~/lib/stores/settings';
 import { validateShellCommand as validateShellDenyCommand } from './shell-deny-list';
 
 const logger = createScopedLogger('ActionRunner');
+const START_ACTION_OBSERVE_MS = 100000;
+const START_FAILURE_PATTERNS = [
+  /\berror\b/i,
+  /\bfailed\b/i,
+  /\bexception\b/i,
+  /\bnpm ERR!\b/i,
+  /\[vite:[^\]]+\]/i,
+];
 
 export interface ResolvedFileActionPath {
   fullPath: string;
@@ -260,6 +268,9 @@ export class ActionRunner {
         }
         case 'start': {
           // making the start app non blocking
+          const shell = this.#shellTerminal();
+          await shell.ready();
+          const sessionId = this.runnerId.get();
 
           this.#runStartAction(action)
             .then(() => this.#updateAction(actionId, { status: 'complete' }))
@@ -287,7 +298,26 @@ export class ActionRunner {
            * adding a delay to avoid any race condition between 2 start actions
            * i am up for a better approach
            */
-          await new Promise((resolve) => setTimeout(resolve, 2000));
+          await new Promise((resolve) => setTimeout(resolve, START_ACTION_OBSERVE_MS));
+          const startSnapshot = shell.getActiveExecutionSnapshot(sessionId);
+          this.#executionResults.set(actionId, startSnapshot);
+
+          if (action.abortSignal.aborted) {
+            this.#updateAction(actionId, { status: 'aborted' });
+            return;
+          }
+
+          const snapshotOutput = startSnapshot?.output ?? '';
+
+          if (this.#hasStartFailureSignal(snapshotOutput)) {
+            this.#updateAction(actionId, {
+              status: 'failed',
+              error: 'Start command reported an error during the initial 5s observation window',
+            });
+            return;
+          }
+
+          this.#updateAction(actionId, { status: 'complete' });
 
           return;
         }
@@ -832,5 +862,13 @@ export class ActionRunner {
       title: `Command Failed (exit code: ${exitCode})`,
       details: `Command: ${trimmedCommand}\n\nOutput: ${output || 'No output available'}${suggestion}`,
     };
+  }
+
+  #hasStartFailureSignal(output: string): boolean {
+    if (!output) {
+      return false;
+    }
+
+    return START_FAILURE_PATTERNS.some((pattern) => pattern.test(output));
   }
 }

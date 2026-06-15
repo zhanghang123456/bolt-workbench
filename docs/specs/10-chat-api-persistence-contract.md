@@ -50,6 +50,7 @@ X-Bolt-Chat-Stream: v2
 - v2 主路径不得输出 legacy `x-vercel-ai-data-stream: v1` header，也不得输出 `0:` / `2:` / `8:` / `d:` legacy 前缀行。
 - v2 frame 必须使用 `event: <type>` + `data: <json>` + 空行；`data.protocolVersion` 固定为 `2`。
 - v2 主路径至少覆盖 `run.started`、`message.delta`、`message.completed`、`run.completed`、`run.failed` 与 `project.action.*` 事件。
+- `project.action.file.opened` / `project.action.file.delta` / `project.action.file.closed` 的文件路径主契约固定为 `normalizedFilePath`；前端、运行态摘要、fixture 与测试不得再依赖 `path` / `filePath` 别名。
 - 若启用 ReAct step additive 事件，只允许输出 `agent.step.started`、`agent.step.waiting_observation`、`agent.step.observed`、`agent.step.completed`，且 `stepStatus` 只能取 `CREATED`、`WAITING_FOR_OBSERVATION`、`COMPLETED`、`FAILED`。
 - `project.action.file.delta` 是 build 模式文件增量写入主路径；前端主路径不得依赖 `useChat.data -> useProjectActionEvents` 或 legacy 文本 `<boltArtifact>` / `<boltAction>` parser。
 - `/api/chat` build/native 主路径只消费 LangChain4j streaming 结构化事件；provider raw SSE / 自定义 normalizer 不再是主链路组成部分。

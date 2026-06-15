@@ -1,4 +1,4 @@
-package com.bolt.workbench.backend.modules.chat.application.command;
+package com.bolt.workbench.backend.modules.chat.application;
 
 import com.bolt.workbench.backend.common.dto.ProviderConfigRefDto;
 import com.bolt.workbench.backend.common.dto.RequestContext;

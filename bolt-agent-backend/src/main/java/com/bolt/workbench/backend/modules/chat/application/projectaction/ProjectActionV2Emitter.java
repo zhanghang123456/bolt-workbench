@@ -393,6 +393,9 @@ public class ProjectActionV2Emitter {
             if (state != null) {
                 state.markFailed();
                 normalizedFilePaths.remove(state.getKey());
+                if (state.getKey().equals(activeFileKey)) {
+                    activeFileKey = null;
+                }
             }
             lastFailure = ToolCallFailureResult.builder()
                     .success(false)
@@ -476,7 +479,6 @@ public class ProjectActionV2Emitter {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("actionId", actionId);
             payload.put("normalizedFilePath", normalizedFilePath);
-            payload.put("path", normalizedFilePath);
             return payload;
         }
 

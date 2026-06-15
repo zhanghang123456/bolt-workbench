@@ -1,7 +1,7 @@
 package com.bolt.workbench.backend.modules.chat.application;
 
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultAcceptResult;
 import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultSubmitCommand;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;

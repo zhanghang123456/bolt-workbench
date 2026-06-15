@@ -3,7 +3,7 @@ package com.bolt.workbench.backend.modules.chat.infrastructure.tool;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.domain.tool.ChatToolInvocation;
 import java.util.Map;
 import org.junit.jupiter.api.Test;

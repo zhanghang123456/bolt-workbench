@@ -1,6 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.message;
 
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversation;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageRecord;
 import java.util.Map;

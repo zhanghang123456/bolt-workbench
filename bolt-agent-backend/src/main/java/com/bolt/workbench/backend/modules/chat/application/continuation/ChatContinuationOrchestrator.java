@@ -1,6 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.continuation;
 
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;

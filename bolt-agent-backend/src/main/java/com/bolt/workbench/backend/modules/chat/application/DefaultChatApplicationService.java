@@ -3,58 +3,31 @@ package com.bolt.workbench.backend.modules.chat.application;
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
-import com.bolt.workbench.backend.modules.chat.application.command.ChatExecutionCommand;
+import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
+import com.bolt.workbench.backend.modules.chat.application.invocation.ChatLlmInvocationPreparer;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
-import com.bolt.workbench.backend.modules.chat.application.prompt.ChatMainPromptAdapter;
-import com.bolt.workbench.backend.modules.chat.application.react.orchestration.ChatReactExecutionContext;
-import com.bolt.workbench.backend.modules.chat.application.react.orchestration.ChatReactOrchestrator;
-import com.bolt.workbench.backend.modules.chat.application.react.prompt.LlmToolHistoryCompactor;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSessionRegistry;
+import com.bolt.workbench.backend.modules.chat.application.react.agent.ReActAgent;
+import com.bolt.workbench.backend.modules.chat.application.react.agent.ReActAgentRequest;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultAcceptResult;
-import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultIngestService;
 import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultSubmitCommand;
-import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolGate;
-import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolSelection;
-import com.bolt.workbench.backend.modules.chat.application.tool.ProjectActionNativeModeResolver;
-import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult;
-import com.bolt.workbench.backend.modules.chat.application.tool.descriptor.ProjectActionToolSpecificationMapper;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionV2Emitter;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumulator;
 import com.bolt.workbench.backend.modules.chat.domain.finishreason.ChatFinishReason;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
-import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
-import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
-import com.bolt.workbench.backend.modules.chat.domain.conversation.ChatConversationId;
-import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessageId;
 import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
 import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;
 import com.bolt.workbench.backend.modules.llm.application.LlmCallApplicationService;
-import com.bolt.workbench.backend.modules.llm.application.LlmExecutionCommand;
-import com.bolt.workbench.backend.modules.llm.domain.LlmExecutionOptions;
-import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
-import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
-import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
-import com.bolt.workbench.backend.modules.llm.domain.LlmToolCall;
-import com.bolt.workbench.backend.modules.llm.domain.LlmToolResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmTextResult;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
-import com.bolt.workbench.backend.modules.llm.domain.stream.LlmStreamEvent;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamV2Mapper;
-import com.bolt.workbench.backend.modules.model.application.runtime.ProviderRuntimeUseCase;
-import com.bolt.workbench.backend.modules.model.domain.capability.ModelCapabilityProfile;
 import com.bolt.workbench.backend.modules.model.domain.credential.CredentialSource;
-import com.bolt.workbench.backend.modules.model.domain.provider.ProviderResolutionTrace;
-import com.bolt.workbench.backend.modules.model.domain.provider.ProviderRuntimeProfile;
-import dev.langchain4j.agent.tool.ToolSpecification;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -62,7 +35,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -83,8 +55,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private static final String RESPONSE_IN_PROGRESS = "Generating Response";
     private static final String RESPONSE_COMPLETE = "Response Generated";
     private static final String FINISH_REASON_PLACEHOLDER = "unknown";
-    static final int DEFAULT_REACT_MAX_LLM_STEPS = 50;
-
     private final FakeChatStreamFactory fakeChatStreamFactory;
     private final LlmCallApplicationService llmCallApplicationService;
     private final ChatStreamEventMapper chatStreamEventMapper;
@@ -96,61 +66,10 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ChatRunStateGateway chatRunStateGateway;
     private final ChatUsageAccumulator chatUsageAccumulator;
     private final ChatExceptionMapper chatExceptionMapper;
-    private final ChatMainPromptAdapter chatMainPromptAdapter;
-    private ChatReactOrchestrator chatReactOrchestrator;
-    private AgentRunSessionRegistry agentRunSessionRegistry;
-    private AgentToolResultIngestService agentToolResultIngestService;
-    private LlmToolHistoryCompactor llmToolHistoryCompactor;
+    private final ReActAgent reActAgent;
+    private final ChatLlmInvocationPreparer chatLlmInvocationPreparer;
     private final boolean fakeStreamEnabled;
     private final Duration cancellationPollInterval;
-    /** typed SSE v2 ProjectAction 增量发射器；未注入时只保留 tool.call 状态事件。 */
-    private ProjectActionV2Emitter projectActionV2Emitter;
-    /**
-     * T07 第二阶段：native tool calling 灰度闸门。
-     * setter 注入，未注入或 flag 关闭时仅关闭 native tools，不再自动回退文本项目动作协议。
-     */
-    private ChatNativeToolGate chatNativeToolGate;
-    /** native-only 模式解析器：按 feature/capability 决定是否下发项目工具。 */
-    private ProjectActionNativeModeResolver projectActionNativeModeResolver;
-
-    /**
-     * T07 第三阶段子阶段 B：将 native tool 描述符映射为 LangChain4j ToolSpecification 的适配器。
-     * setter 注入，未注入时主链路降级为仅保留判决日志，不写回 toolSpecifications。
-     */
-    private ProjectActionToolSpecificationMapper projectActionToolSpecificationMapper;
-
-    /**
-     * 保留精简重载供现有测试入口使用。
-     */
-    public DefaultChatApplicationService(
-            FakeChatStreamFactory fakeChatStreamFactory,
-            LlmCallApplicationService llmCallApplicationService,
-            ChatStreamEventMapper chatStreamEventMapper,
-            ChatProgressCoordinator chatProgressCoordinator,
-            ChatContinuationOrchestrator chatContinuationOrchestrator,
-            ChatPersistenceOrchestrator chatPersistenceOrchestrator,
-            ChatRunRecorder chatRunRecorder,
-            ChatRunStateGateway chatRunStateGateway,
-            ChatUsageAccumulator chatUsageAccumulator,
-            ChatExceptionMapper chatExceptionMapper,
-            @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled,
-            @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval) {
-        this(
-                fakeChatStreamFactory,
-                llmCallApplicationService,
-                chatStreamEventMapper,
-                chatProgressCoordinator,
-                chatContinuationOrchestrator,
-                chatPersistenceOrchestrator,
-                chatRunRecorder,
-                chatRunStateGateway,
-                chatUsageAccumulator,
-                chatExceptionMapper,
-                fakeStreamEnabled,
-                cancellationPollInterval,
-                (ObjectProvider<ChatMainPromptAdapter>) null);
-    }
-
 
     @Autowired
     public DefaultChatApplicationService(
@@ -163,10 +82,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             ChatRunRecorder chatRunRecorder,
             ChatRunStateGateway chatRunStateGateway,
             ChatUsageAccumulator chatUsageAccumulator,
+            ReActAgent reActAgent,
+            ChatLlmInvocationPreparer chatLlmInvocationPreparer,
             ChatExceptionMapper chatExceptionMapper,
             @Value("${bolt.chat.fake-stream.enabled:false}") boolean fakeStreamEnabled,
-            @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval,
-            ObjectProvider<ChatMainPromptAdapter> chatMainPromptAdapterProvider) {
+            @Value("${bolt.chat.run-state.cancellation-poll-interval:300ms}") Duration cancellationPollInterval) {
         this.fakeChatStreamFactory = fakeChatStreamFactory;
         this.llmCallApplicationService = llmCallApplicationService;
         this.chatStreamEventMapper = chatStreamEventMapper;
@@ -176,73 +96,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         this.chatRunRecorder = chatRunRecorder;
         this.chatRunStateGateway = chatRunStateGateway;
         this.chatUsageAccumulator = chatUsageAccumulator;
+        this.reActAgent = reActAgent;
+        this.chatLlmInvocationPreparer = chatLlmInvocationPreparer;
         this.chatExceptionMapper = chatExceptionMapper;
-        this.chatMainPromptAdapter = chatMainPromptAdapterProvider == null ? null : chatMainPromptAdapterProvider.getIfAvailable();
         this.fakeStreamEnabled = fakeStreamEnabled;
         this.cancellationPollInterval = cancellationPollInterval;
-    }
-
-    /**
-     * 注入 ReAct 主编排器；未注入时 v2 主链路保守回退到现有单段流逻辑，避免测试装配直接崩溃。
-     */
-    @Autowired(required = false)
-    public void setChatReactOrchestrator(ChatReactOrchestrator chatReactOrchestrator) {
-        this.chatReactOrchestrator = chatReactOrchestrator;
-    }
-
-    /**
-     * 注入 run session registry，供 observation 回传与 step 等待点在同一进程内对接。
-     */
-    @Autowired(required = false)
-    public void setAgentRunSessionRegistry(AgentRunSessionRegistry agentRunSessionRegistry) {
-        this.agentRunSessionRegistry = agentRunSessionRegistry;
-    }
-
-    /**
-     * 注入 tool result ingest service；控制器 submitToolResults 会通过它进入 ReAct 子层。
-     */
-    @Autowired(required = false)
-    public void setAgentToolResultIngestService(AgentToolResultIngestService agentToolResultIngestService) {
-        this.agentToolResultIngestService = agentToolResultIngestService;
-    }
-
-    @Autowired(required = false)
-    public void setLlmToolHistoryCompactor(LlmToolHistoryCompactor llmToolHistoryCompactor) {
-        this.llmToolHistoryCompactor = llmToolHistoryCompactor;
-    }
-
-    /**
-     * T07 第二阶段：setter 注入 native tool calling 灰度闸门，避免改动现有 3 个构造器签名。
-     * 未注入时 selectNativeTools 强制返回 disabled，只保留普通 token/usage 兼容路径。
-     */
-    @Autowired(required = false)
-    public void setChatNativeToolGate(ChatNativeToolGate chatNativeToolGate) {
-        this.chatNativeToolGate = chatNativeToolGate;
-    }
-
-    /**
-     * 注入 native mode resolver；存在时优先使用它，统一由能力与开关决定项目工具可用性。
-     */
-    @Autowired(required = false)
-    public void setProjectActionNativeModeResolver(ProjectActionNativeModeResolver projectActionNativeModeResolver) {
-        this.projectActionNativeModeResolver = projectActionNativeModeResolver;
-    }
-
-    /**
-     * T07 第三阶段子阶段 B：setter 注入 ToolSpecification 适配器，保持构造器签名稳定。
-     * 未注入时主链路仅记录灰度闸门决策，不向 LlmExecutionOptions 写回 toolSpecifications。
-     */
-    @Autowired(required = false)
-    public void setProjectActionToolSpecificationMapper(ProjectActionToolSpecificationMapper projectActionToolSpecificationMapper) {
-        this.projectActionToolSpecificationMapper = projectActionToolSpecificationMapper;
-    }
-
-    /**
-     * 注入 ProjectAction v2 增量发射器，供 streamV2 从 tool arguments delta 生成 project.action.*。
-     */
-    @Autowired(required = false)
-    public void setProjectActionV2Emitter(ProjectActionV2Emitter projectActionV2Emitter) {
-        this.projectActionV2Emitter = projectActionV2Emitter;
     }
 
     /**
@@ -277,10 +135,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
      */
     @Override
     public AgentToolResultAcceptResult submitToolResults(AgentToolResultSubmitCommand command) {
-        if (agentToolResultIngestService == null) {
-            throw new BizException(ErrorCodes.INVALID_REQUEST, "ReAct tool result ingest service is not configured");
-        }
-        return agentToolResultIngestService.ingest(command);
+        return reActAgent.submitToolResults(command);
     }
 
     /**
@@ -299,9 +154,9 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                     executionState.getFinishReason(),
                     chatUsageAccumulator.accumulate(executionState.getUsage(), contextOutput.accumulatedUsage()));
             markContextPreparedIfNeeded(command, executionState, traceId);
-            LlmCallApplicationService.PreparedExecution preparedExecution = prepareStreamingExecution(
+            LlmCallApplicationService.PreparedExecution preparedExecution = chatLlmInvocationPreparer.prepareStreamingExecution(
                     command,
-                    contextOutput,
+                    contextOutput.contextBuffer(),
                     executionState,
                     contextOutput.messages());
             Flux<ChatStreamEvent> stream = Flux.concat(
@@ -310,7 +165,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                                     traceId,
                                     command,
                                     contextOutput,
-                                    persistenceSession,
                                     executionState,
                                     contextOutput.messages(),
                                     preparedExecution),
@@ -329,33 +183,20 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             String traceId,
             ChatExecutionCommand command,
             ContextOutput contextOutput,
-            ChatPersistenceSession persistenceSession,
             ChatExecutionState executionState,
             List<ChatMessage> messages,
             LlmCallApplicationService.PreparedExecution preparedExecution) {
-        if (chatReactOrchestrator == null || agentRunSessionRegistry == null) {
-            return streamResponseSegmentsV2(
-                    traceId,
-                    command,
-                    contextOutput,
-                    executionState,
-                    messages,
-                    preparedExecution);
-        }
-        String runId = resolveRunId(executionState);
-        int maxSteps = resolveReactMaxSteps(command);
-        AgentRunSession session = agentRunSessionRegistry.create(runId == null ? traceId : runId, maxSteps);
-        ProjectActionV2Emitter.Session projectActionSession = projectActionV2Emitter == null
-                ? null
-                : projectActionV2Emitter.openSession(traceId, resolveRunId(executionState));
-        ChatReactExecutionContext reactExecutionContext = ChatReactExecutionContext.builder()
+        ReActAgentRequest request = ReActAgentRequest.builder()
                 .traceId(traceId)
                 .command(command)
                 .executionState(executionState)
-                .runSession(session)
                 .initialMessages(messages)
-                .observationTimeout(Duration.ofMinutes(5))
-                .preparedExecutionFactory(nextMessages -> prepareStreamingExecution(command, contextOutput, executionState, nextMessages))
+                .initialPreparedExecution(preparedExecution)
+                .preparedExecutionFactory(nextMessages -> chatLlmInvocationPreparer.prepareStreamingExecution(
+                        command,
+                        contextOutput.contextBuffer(),
+                        executionState,
+                        nextMessages))
                 .llmStreamFactory(llmCallApplicationService::streamPreparedEvents)
                 .continuationPlanner(nextMessages -> chatContinuationOrchestrator.planNextSegment(
                         command,
@@ -363,112 +204,9 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         command == null ? null : command.getContinuationPolicy(),
                         nextMessages,
                         executionState.getAssistantContent()))
-                .supplementalEventMapper(event -> mapReactSupplementalEventsV2(projectActionSession, executionState, event))
-                .autoObservationFailureExtractor(event -> extractReactAutoObservationFailure(projectActionSession, event))
-                .stopReasonRecorder(executionState::setReactStopReason)
                 .cancellationSignalSupplier(() -> createCancellationPollingSignal(executionState))
                 .build();
-        return chatReactOrchestrator.orchestrate(reactExecutionContext)
-                .doFinally(signalType -> agentRunSessionRegistry.remove(runId == null ? traceId : runId));
-    }
-
-    static int resolveReactMaxSteps(ChatExecutionCommand command) {
-        if (command != null && command.getMaxLlmSteps() != null && command.getMaxLlmSteps() > 0) {
-            return command.getMaxLlmSteps();
-        }
-        return DEFAULT_REACT_MAX_LLM_STEPS;
-    }
-
-    /**
-     * react 主循环内仍复用既有 project.action 安全边界，避免新子层复制工具协议逻辑。
-     */
-    private List<ChatStreamEvent> mapReactSupplementalEventsV2(
-            ProjectActionV2Emitter.Session projectActionSession,
-            ChatExecutionState executionState,
-            LlmStreamEvent event) {
-        if (event == null || event.getType() == null) {
-            return List.of();
-        }
-        if (event.getType() == LlmStreamEvent.Type.TOOL_CALL_ARGUMENTS_DELTA) {
-            List<ChatStreamEvent> projectActionEvents = emitProjectActionDeltaEventsV2(projectActionSession, event);
-            recordNativeProjectActionSummary(executionState, projectActionEvents);
-            return projectActionEvents;
-        }
-        if (event.getType() == LlmStreamEvent.Type.TOOL_CALL_COMPLETED) {
-            List<ChatStreamEvent> projectActionEvents = emitProjectActionCompletedV2(projectActionSession, event);
-            recordNativeProjectActionSummary(executionState, projectActionEvents);
-            return projectActionEvents;
-        }
-        return List.of();
-    }
-
-    /**
-     * 仅在 tool call 完成后读取一次最近失败，避免 arguments delta 阶段的局部不完整 JSON被误判成最终失败。
-     */
-    private ToolCallFailureResult extractReactAutoObservationFailure(
-            ProjectActionV2Emitter.Session projectActionSession,
-            LlmStreamEvent event) {
-        if (projectActionSession == null
-                || event == null
-                || event.getType() != LlmStreamEvent.Type.TOOL_CALL_COMPLETED) {
-            return null;
-        }
-        return projectActionSession.takeLastFailure().orElse(null);
-    }
-
-    /**
-     * 将内部 LlmStreamEvent 转成前端可见 typed SSE，默认丢弃 reasoning delta。
-     */
-    private Flux<ChatStreamEvent> streamResponseSegmentsV2(
-            String traceId,
-            ChatExecutionCommand command,
-            ContextOutput contextOutput,
-            ChatExecutionState executionState,
-            List<ChatMessage> messages,
-            LlmCallApplicationService.PreparedExecution preparedExecution) {
-        ProjectActionV2Emitter.Session projectActionSession = projectActionV2Emitter == null
-                ? null
-                : projectActionV2Emitter.openSession(traceId, resolveRunId(executionState));
-        return streamResponseSegmentsV2(
-                traceId,
-                command,
-                contextOutput,
-                executionState,
-                messages,
-                preparedExecution,
-                projectActionSession);
-    }
-
-    /**
-     * repair/continuation 递归段复用同一 project.action session，保证 sequence 与 artifact 状态不重置。
-     */
-    private Flux<ChatStreamEvent> streamResponseSegmentsV2(
-            String traceId,
-            ChatExecutionCommand command,
-            ContextOutput contextOutput,
-            ChatExecutionState executionState,
-            List<ChatMessage> messages,
-            LlmCallApplicationService.PreparedExecution preparedExecution,
-            ProjectActionV2Emitter.Session projectActionSession) {
-        Flux<Long> cancellationSignal = createCancellationPollingSignal(executionState);
-        String messageId = resolveAssistantMessageId(executionState, traceId);
-        StringBuilder assistantResponse = new StringBuilder();
-        return llmCallApplicationService.streamPreparedEvents(preparedExecution)
-                .concatMap(event -> mapLlmStreamEventV2(
-                        messageId,
-                        executionState,
-                        assistantResponse,
-                        projectActionSession,
-                        event))
-                .takeUntilOther(cancellationSignal)
-                .concatWith(Flux.defer(() -> continueIfNecessaryV2(
-                        traceId,
-                        command,
-                        contextOutput,
-                        executionState,
-                        messages,
-                        assistantResponse.toString(),
-                        projectActionSession)));
+        return reActAgent.run(request);
     }
 
     /**
@@ -489,51 +227,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * v2 中只把 TEXT_DELTA 映射为 message.delta，reasoning 默认丢弃，tool arguments delta 只进入后端处理。
-     */
-    private Flux<ChatStreamEvent> mapLlmStreamEventV2(
-            String messageId,
-            ChatExecutionState executionState,
-            StringBuilder assistantResponse,
-            ProjectActionV2Emitter.Session projectActionSession,
-            LlmStreamEvent event) {
-        if (event == null || event.getType() == null) {
-            return Flux.empty();
-        }
-        return switch (event.getType()) {
-            case TEXT_DELTA -> Flux.just(mapTextDeltaV2(messageId, executionState, assistantResponse, event.getDelta()));
-            case REASONING_DELTA -> Flux.empty();
-            case USAGE -> {
-                accumulateUsage(executionState, event.getUsage());
-                yield Flux.empty();
-            }
-            case TOOL_CALL_STARTED -> Flux.just(chatStreamV2Mapper.toolCallStarted(event.getToolCallId(), event.getToolName()));
-            case TOOL_CALL_ARGUMENTS_DELTA -> {
-                // arguments delta 高频且无前端展示价值，只保留 project.action 后端主链路。
-                List<ChatStreamEvent> projectActionEvents = emitProjectActionDeltaEventsV2(projectActionSession, event);
-                recordNativeProjectActionSummary(executionState, projectActionEvents);
-                yield Flux.fromIterable(projectActionEvents);
-            }
-            case TOOL_CALL_COMPLETED -> {
-                executionState.recordNativeToolCalls(1);
-                List<ChatStreamEvent> projectActionEvents = emitProjectActionCompletedV2(projectActionSession, event);
-                recordNativeProjectActionSummary(executionState, projectActionEvents);
-                yield Flux.concat(
-                        Flux.fromIterable(projectActionEvents),
-                        Flux.just(chatStreamV2Mapper.toolCallCompleted(event.getToolCallId(), event.getToolName())));
-            }
-            case FINISH -> {
-                executionState.recordResponseSegment();
-                executionState.recordCompletion(new ChatFinishReason(normalizeFinishReason(event.getFinishReason())), executionState.getUsage());
-                yield Flux.empty();
-            }
-            case ERROR -> Flux.error(new BizException(
-                    firstNonBlank(event.getErrorCode(), ErrorCodes.INTERNAL_ERROR),
-                    firstNonBlank(event.getErrorMessage(), "Provider stream failed")));
-        };
-    }
-
-    /**
      * usage 可能来自 context、raw SSE usage chunk 或 LangChain4j completion，统一在 run state 中累加。
      */
     private void accumulateUsage(ChatExecutionState executionState, LlmUsage nextUsage) {
@@ -541,115 +234,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             return;
         }
         executionState.setUsage(chatUsageAccumulator.accumulate(executionState.getUsage(), nextUsage));
-    }
-
-    /**
-     * 将 arguments delta 交给 ProjectAction v2 session；未配置时不向 v2 前端输出高频 tool.call.delta。
-     */
-    /**
-     * 以 List 形式返回 delta 触发的 project.action 事件，便于同一分支同步回填运行态摘要。
-     */
-    private List<ChatStreamEvent> emitProjectActionDeltaEventsV2(
-            ProjectActionV2Emitter.Session projectActionSession,
-            LlmStreamEvent event) {
-        if (projectActionSession == null) {
-            return List.of();
-        }
-        return projectActionSession.onArgumentsDelta(event);
-    }
-
-    /**
-     * tool call 完成时补齐 file.closed / command.requested，确保最终 byteLength 与 sha256 来自完整内容。
-     */
-    private List<ChatStreamEvent> emitProjectActionCompletedV2(
-            ProjectActionV2Emitter.Session projectActionSession,
-            LlmStreamEvent event) {
-        if (projectActionSession == null) {
-            return List.of();
-        }
-        return projectActionSession.onToolCallCompleted(event);
-    }
-
-    private ChatStreamEvent mapTextDeltaV2(
-            String messageId,
-            ChatExecutionState executionState,
-            StringBuilder assistantResponse,
-            String delta) {
-        if (delta != null) {
-            executionState.appendAssistantContent(delta);
-            assistantResponse.append(delta);
-        }
-        executionState.recordSegment();
-        return chatStreamV2Mapper.messageDelta(messageId, delta);
-    }
-
-    /**
-     * tool_calls 收束后直接切回 observation / continuation 主语义，不再经过旧完成门禁。
-     */
-    private Flux<ChatStreamEvent> continueIfNecessaryV2(
-            String traceId,
-            ChatExecutionCommand command,
-            ContextOutput contextOutput,
-            ChatExecutionState executionState,
-            List<ChatMessage> messages,
-            String assistantResponse,
-            ProjectActionV2Emitter.Session projectActionSession) {
-        ChatContinuationOrchestrator.ContinuationPlan continuationPlan = chatContinuationOrchestrator.planNextSegment(
-                command,
-                executionState,
-                command == null ? null : command.getContinuationPolicy(),
-                messages,
-                assistantResponse);
-        if (continuationPlan.maxSegmentsReached()) {
-            return Flux.error(new BizException(
-                    ErrorCodes.INVALID_REQUEST,
-                    "Cannot continue message: Maximum segments reached"));
-        }
-        if (!continuationPlan.shouldContinue()) {
-            return Flux.empty();
-        }
-        LlmCallApplicationService.PreparedExecution continuationExecution = prepareStreamingExecution(
-                command,
-                contextOutput,
-                executionState,
-                continuationPlan.nextMessages());
-        return streamResponseSegmentsV2(
-                traceId,
-                command,
-                contextOutput,
-                executionState,
-                continuationPlan.nextMessages(),
-                continuationExecution,
-                projectActionSession);
-    }
-
-    /**
-     * v2 project.action 事件只回填安全摘要，供运行态统计与调试元数据复用。
-     */
-    private void recordNativeProjectActionSummary(
-            ChatExecutionState executionState,
-            List<ChatStreamEvent> projectActionEvents) {
-        if (executionState == null || projectActionEvents == null || projectActionEvents.isEmpty()) {
-            return;
-        }
-        for (ChatStreamEvent projectActionEvent : projectActionEvents) {
-            if (projectActionEvent == null || projectActionEvent.getType() == null || projectActionEvent.getData() == null) {
-                continue;
-            }
-            switch (projectActionEvent.getType()) {
-                case PROJECT_ACTION_FILE_CLOSED -> {
-                    Object path = projectActionEvent.getData().get("path");
-                    executionState.recordNativeWrittenFile(path == null ? null : String.valueOf(path));
-                }
-                case PROJECT_ACTION_COMMAND_REQUESTED -> {
-                    Object command = projectActionEvent.getData().get("command");
-                    executionState.recordNativeCommandAction(command == null ? null : String.valueOf(command));
-                }
-                default -> {
-                    // 其他 project.action 事件当前不影响运行态摘要统计。
-                }
-            }
-        }
     }
 
     /**
@@ -765,7 +349,11 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         markContextPreparedIfNeeded(command, executionState, traceId);
         LlmCallApplicationService.PreparedExecution preparedExecution;
         try {
-            preparedExecution = prepareStreamingExecution(command, contextOutput, executionState, contextOutput.messages());
+            preparedExecution = chatLlmInvocationPreparer.prepareStreamingExecution(
+                    command,
+                    contextOutput.contextBuffer(),
+                    executionState,
+                    contextOutput.messages());
         } catch (Exception ex) {
             return emitPreflightError(traceId, command, executionState, ex);
         }
@@ -875,137 +463,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         return String.valueOf(executionState.getRunId().asLong());
     }
 
-    /**
-     * 真实流命令始终沿用原 provider/model/options，仅替换当前段要发送给模型的消息列表。
-     */
-    private LlmExecutionCommand toLlmExecutionCommand(
-            ChatExecutionCommand command,
-            List<ChatMessage> messages,
-            String contextBuffer,
-            ChatExecutionState executionState) {
-        return LlmExecutionCommand.builder()
-                .requestContext(command == null ? null : command.getRequestContext())
-                .modelSelection(command == null ? null : command.getModelSelection())
-                .providerName(command == null ? null : command.getProviderName())
-                .prompt(toPrompt(command, messages, contextBuffer, executionState))
-                .options(LlmExecutionOptions.builder()
-                        .streamOutput(true)
-                        .build())
-                .providerConfig(command == null ? null : command.getProviderConfig())
-                .build();
-    }
-
-    /**
-     * Chat 主链路统一以 CHAT_STREAM use case 先做 preflight，确保首个事件前已冻结 runtime profile。
-     * T07 第二阶段：preflight 完成后立即裁决 native tool calling 灰度闸门，结果仅用于日志/未来 wiring，不影响本阶段执行路径。
-     */
-    private LlmCallApplicationService.PreparedExecution prepareStreamingExecution(
-            ChatExecutionCommand command,
-            ContextOutput contextOutput,
-            ChatExecutionState executionState,
-            List<ChatMessage> messages) {
-        LlmCallApplicationService.PreparedExecution preparedExecution = llmCallApplicationService.prepareExecution(
-                toLlmExecutionCommand(command, messages, contextOutput.contextBuffer(), executionState),
-                ProviderRuntimeUseCase.CHAT_STREAM);
-        applyRuntimeMetadata(executionState, preparedExecution);
-        // T07：在主链路准备点选路 native vs legacy normalize，并在闸门开启时把 ToolSpecification 写回 LlmExecutionOptions。
-        ChatNativeToolSelection nativeToolSelection = selectNativeToolSelection(command, preparedExecution);
-        applyNativeToolWiring(preparedExecution, nativeToolSelection);
-        // T07 Block 7：将 LlmExecutionOptions.nativeToolMode 同步到 ChatExecutionState，供后续 segment 直接判定。
-        syncNativeToolModeToState(executionState, preparedExecution.getOptions());
-        return preparedExecution;
-    }
-
-    /**
-     * T07 第三阶段子阶段 B：闸门开启时将描述符映射为 ToolSpecification 写回 LlmExecutionOptions，
-     * 并把 nativeToolMode 置为 true 供下游 LangChain4jMessageMapper 透传给 LLM。
-     * mapper 未注入、options 为空或 specs 为空时都降级为不写回，不重新接回文本项目动作协议。
-     */
-    private void applyNativeToolWiring(
-            LlmCallApplicationService.PreparedExecution preparedExecution,
-            ChatNativeToolSelection selection) {
-        if (preparedExecution == null || selection == null || !selection.isNativeEnabled()) {
-            return;
-        }
-        if (projectActionToolSpecificationMapper == null) {
-            log.warn("[T07] ProjectActionToolSpecificationMapper not injected, skipping native tool wiring");
-            return;
-        }
-        LlmExecutionOptions options = preparedExecution.getOptions();
-        if (options == null) {
-            return;
-        }
-        List<ToolSpecification> specs = projectActionToolSpecificationMapper.toSpecifications(selection.getToolDescriptors());
-        if (specs == null || specs.isEmpty()) {
-            return;
-        }
-        options.setToolSpecifications(specs);
-        options.setNativeToolMode(true);
-        options.setNativeToolSchemaHash(selection.getToolSchemaHash());
-        options.setNativeToolStrictStatus(selection.isStrictMode() ? "strict_supported" : strictStatus(selection));
-        if (preparedExecution.getNativeToolMode() == null || !preparedExecution.getNativeToolMode()) {
-            log.debug("PreparedExecution nativeToolMode remains immutable; options carry effective native mode");
-        }
-    }
-
-    /**
-     * strictToolCalling 只用于观测，UNKNOWN/UNSUPPORTED 均按普通 schema 下发并继续依赖 validator。
-     */
-    private String strictStatus(ChatNativeToolSelection selection) {
-        String strict = selection == null || selection.getCapabilitySummary() == null
-                ? null
-                : selection.getCapabilitySummary().get("strictToolCalling");
-        if (strict == null || strict.isBlank()) {
-            return "strict_unknown";
-        }
-        return "SUPPORTED".equalsIgnoreCase(strict) ? "strict_supported" : "strict_" + strict.toLowerCase(java.util.Locale.ROOT);
-    }
-
-    /**
-     * T07 Block 7：将 native tool calling 启用状态从 options 同步到 ChatExecutionState，
-     * 仅在 enabled=true 时置位，避免覆盖已启用的状态；null / disabled 路径保持不变。
-     * 提升为包可见静态以便单测独立验证，不拼拼依赖主服务实例。
-     */
-    static boolean syncNativeToolModeToState(ChatExecutionState executionState, LlmExecutionOptions options) {
-        if (executionState == null) {
-            return false;
-        }
-        boolean enabled = options != null && options.nativeToolModeEnabled();
-        if (enabled) {
-            executionState.setNativeToolModeEnabled(true);
-            executionState.recordNativeToolSchema(options.getNativeToolSchemaHash());
-        }
-        return enabled;
-    }
-
-    /**
-     * 从 PreparedExecution 中取出 capability profile，交由 ChatNativeToolGate 裁决；
-     * 未注入 gate 或命中 disabled 条件时统一关闭 native tools，不再消费 legacy 文本项目动作 emitter。
-     */
-    private ChatNativeToolSelection selectNativeToolSelection(
-            ChatExecutionCommand command,
-            LlmCallApplicationService.PreparedExecution preparedExecution) {
-        ModelCapabilityProfile capability = preparedExecution == null
-                || preparedExecution.getBridge() == null
-                || preparedExecution.getBridge().getRuntimeProfile() == null
-                ? null
-                : preparedExecution.getBridge().getRuntimeProfile().getCapability();
-        ChatNativeToolSelection selection;
-        if (projectActionNativeModeResolver != null) {
-            selection = projectActionNativeModeResolver.resolve(capability);
-        } else if (chatNativeToolGate != null) {
-            selection = chatNativeToolGate.select(capability);
-        } else {
-            selection = ChatNativeToolSelection.disabled();
-        }
-        if (selection.isNativeEnabled()) {
-            log.info("ProjectAction native tool calling gate=open, descriptors={}", selection.getToolDescriptors().size());
-        } else if (log.isDebugEnabled()) {
-            log.debug("ProjectAction native tool calling gate=closed, reason={}", selection.getReasonCode());
-        }
-        return selection;
-    }
-
     private void recordSegmentCompletion(ChatExecutionState executionState, LlmTextResult result) {
         executionState.recordResponseSegment();
         executionState.recordCompletion(
@@ -1015,200 +472,10 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         result == null ? null : result.getUsage()));
     }
 
-    /**
-     * contextBuffer 会先注入到系统提示，再把消息压缩为文本 prompt，保持上下文先于正文进入模型。
-     */
-    private LlmPrompt toPrompt(
-            ChatExecutionCommand command,
-            List<ChatMessage> messages,
-            String contextBuffer,
-            ChatExecutionState executionState) {
-        StringBuilder systemBuilder = new StringBuilder();
-        appendLine(systemBuilder, contextBuffer);
-        List<LlmPromptMessage> promptMessages = new ArrayList<>();
-        if (messages != null) {
-            for (ChatMessage message : messages) {
-                appendPromptMessage(systemBuilder, promptMessages, message);
-            }
-        }
-        String legacySystemPrompt = blankToNull(systemBuilder.toString());
-        String systemPrompt = chatMainPromptAdapter == null
-                ? legacySystemPrompt
-                : chatMainPromptAdapter.renderSystemPrompt(command, executionState, legacySystemPrompt, contextBuffer);
-        LlmPrompt rawPrompt = new LlmPrompt(blankToNull(systemPrompt), promptMessages);
-        return llmToolHistoryCompactor == null ? rawPrompt : llmToolHistoryCompactor.compact(rawPrompt);
-    }
-
-    /**
-     * system 消息合并到顶层 system，其余可识别角色按原顺序保留给 llm 模块继续处理。
-     */
-    private void appendPromptMessage(StringBuilder systemBuilder, List<LlmPromptMessage> promptMessages, ChatMessage message) {
-        if (message == null) {
-            return;
-        }
-        String content = extractMessageText(message);
-        List<LlmToolCall> toolCalls = extractAssistantToolCalls(message);
-        LlmToolResult toolResult = extractToolResult(message);
-        if (content == null || content.isBlank()) {
-            if ((toolCalls == null || toolCalls.isEmpty()) && toolResult == null) {
-                return;
-            }
-        }
-        if (message.getRole() == ChatMessageRole.SYSTEM) {
-            appendLine(systemBuilder, content);
-            return;
-        }
-        if (message.getRole() == ChatMessageRole.ASSISTANT && toolCalls != null && !toolCalls.isEmpty()) {
-            promptMessages.add(LlmPromptMessage.assistantToolCalls(content, toolCalls));
-            return;
-        }
-        if (message.getRole() == ChatMessageRole.TOOL && toolResult != null) {
-            promptMessages.add(LlmPromptMessage.toolResult(toolResult));
-            return;
-        }
-        LlmPromptRole promptRole = toPromptRole(message.getRole());
-        if (promptRole != null && content != null && !content.isBlank()) {
-            promptMessages.add(LlmPromptMessage.text(promptRole, content));
-        }
-    }
-
-    /**
-     * 优先读取标准 text part，其次兼容旧 content 的字符串/数组结构，保证真实流先跑通文本链路。
-     */
-    private String extractMessageText(ChatMessage message) {
-        String partText = joinPartTexts(message == null ? null : message.getParts());
-        if (partText != null) {
-            return partText;
-        }
-        return extractTextValue(message == null ? null : message.getContent());
-    }
-
-    private String joinPartTexts(List<ChatMessagePart> parts) {
-        if (parts == null || parts.isEmpty()) {
-            return null;
-        }
-        StringBuilder builder = new StringBuilder();
-        for (ChatMessagePart part : parts) {
-            if (part != null && part.getText() != null && !part.getText().isBlank()) {
-                appendLine(builder, part.getText());
-            }
-        }
-        return blankToNull(builder.toString());
-    }
-
-    /**
-     * 递归抽取 content 内的 text 字段，为后续富内容扩展保留单点演进位置。
-     */
-    private String extractTextValue(Object value) {
-        if (value instanceof String text) {
-            return blankToNull(text);
-        }
-        if (value instanceof List<?> list) {
-            StringBuilder builder = new StringBuilder();
-            for (Object item : list) {
-                appendLine(builder, extractTextValue(item));
-            }
-            return blankToNull(builder.toString());
-        }
-        if (value instanceof Map<?, ?> map) {
-            if (map.get("text") != null) {
-                return extractTextValue(map.get("text"));
-            }
-            if (map.get("content") != null) {
-                return extractTextValue(map.get("content"));
-            }
-        }
-        return null;
-    }
-
-    private LlmPromptRole toPromptRole(ChatMessageRole role) {
-        if (role == null) {
-            return null;
-        }
-        return switch (role) {
-            case USER -> LlmPromptRole.USER;
-            case ASSISTANT -> LlmPromptRole.ASSISTANT;
-            case TOOL -> LlmPromptRole.TOOL;
-            default -> null;
-        };
-    }
-
-    @SuppressWarnings("unchecked")
-    private List<LlmToolCall> extractAssistantToolCalls(ChatMessage message) {
-        Object value = message == null || message.getExtra() == null ? null : message.getExtra().get("toolCalls");
-        if (!(value instanceof List<?> rawList) || rawList.isEmpty()) {
-            return List.of();
-        }
-        List<LlmToolCall> toolCalls = new ArrayList<>();
-        for (Object item : rawList) {
-            if (item instanceof LlmToolCall toolCall) {
-                toolCalls.add(toolCall);
-                continue;
-            }
-            if (item instanceof Map<?, ?> map) {
-                toolCalls.add(LlmToolCall.builder()
-                        .toolCallId(stringValue(map.get("toolCallId")))
-                        .toolCallIndex(intValue(map.get("toolCallIndex")))
-                        .toolName(stringValue(map.get("toolName")))
-                        .argumentsJson(stringValue(map.get("argumentsJson")))
-                        .build());
-            }
-        }
-        return toolCalls;
-    }
-
-    private LlmToolResult extractToolResult(ChatMessage message) {
-        Object value = message == null || message.getExtra() == null ? null : message.getExtra().get("toolResult");
-        if (value instanceof LlmToolResult toolResult) {
-            return toolResult;
-        }
-        if (value instanceof Map<?, ?> map) {
-            return LlmToolResult.builder()
-                    .toolCallId(stringValue(map.get("toolCallId")))
-                    .toolName(stringValue(map.get("toolName")))
-                    .text(stringValue(map.get("text")))
-                    .error(booleanValue(map.get("error")))
-                    .build();
-        }
-        return null;
-    }
-
-    private String stringValue(Object value) {
-        return value == null ? null : String.valueOf(value);
-    }
-
-    private Integer intValue(Object value) {
-        if (value instanceof Number number) {
-            return number.intValue();
-        }
-        return null;
-    }
-
-    private Boolean booleanValue(Object value) {
-        if (value instanceof Boolean bool) {
-            return bool;
-        }
-        return null;
-    }
-
     private String resolveTraceId(ChatExecutionCommand command) {
         return command == null || command.getRequestContext() == null
                 ? null
                 : command.getRequestContext().getTraceId();
-    }
-
-    private void appendLine(StringBuilder builder, String value) {
-        if (value == null || value.isBlank()) {
-            return;
-        }
-        if (!builder.isEmpty()) {
-            builder.append('\n');
-        }
-        builder.append(value);
-    }
-
-    private String blankToNull(String value) {
-        return value == null || value.isBlank() ? null : value;
     }
 
     /**
@@ -1348,9 +615,9 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             }
             return Flux.empty();
         }
-        LlmCallApplicationService.PreparedExecution continuationExecution = prepareStreamingExecution(
+        LlmCallApplicationService.PreparedExecution continuationExecution = chatLlmInvocationPreparer.prepareStreamingExecution(
                 command,
-                contextOutput,
+                contextOutput.contextBuffer(),
                 executionState,
                 continuationPlan.nextMessages());
         return streamResponseSegments(
@@ -1590,23 +857,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         putIfPresent(metadata, "rejectedActionCount", executionState.getNativeRejectedActionCount());
         putIfPresent(metadata, "toolSchemaHash", executionState.getNativeToolSchemaHash());
         putIfPresent(metadata, "nativeFailureCode", executionState.getNativeFailureCode());
-    }
-
-    /**
-     * 从 PreparedExecution 提取可公开的 runtime 摘要，确保 chat 不接触明文 credential。
-     */
-    private void applyRuntimeMetadata(
-            ChatExecutionState executionState,
-            LlmCallApplicationService.PreparedExecution preparedExecution) {
-        if (executionState == null || preparedExecution == null || preparedExecution.getBridge() == null) {
-            return;
-        }
-        ProviderRuntimeProfile runtimeProfile = preparedExecution.getBridge().getRuntimeProfile();
-        ProviderResolutionTrace resolutionTrace = runtimeProfile == null ? null : runtimeProfile.getResolutionTrace();
-        executionState.recordRuntimeResolution(
-                runtimeProfile == null ? null : runtimeProfile.getProvider(),
-                runtimeProfile == null ? null : runtimeProfile.getModel(),
-                resolutionTrace == null ? null : resolutionTrace.getCredentialSource());
     }
 
     private boolean isTimeout(Throwable error) {

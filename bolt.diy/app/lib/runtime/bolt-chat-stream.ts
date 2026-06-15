@@ -58,7 +58,7 @@ export interface BoltChatProjectActionData extends BoltChatBaseData {
   actionId: string;
   sequence: number;
   title?: string;
-  path?: string;
+  normalizedFilePath?: string;
   delta?: string;
   byteLength?: number;
   sha256?: string;
