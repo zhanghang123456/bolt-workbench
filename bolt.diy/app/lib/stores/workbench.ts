@@ -17,7 +17,8 @@ import { description } from '~/lib/persistence';
 import Cookies from 'js-cookie';
 import { createSampler } from '~/utils/sampler';
 import type { ActionAlert, DeployAlert, SupabaseAlert } from '~/types/actions';
-import { truncateCommandOutput, type ReactToolResultExecutionEvent } from '~/lib/runtime/react-tool-result-coordinator';
+import { createCommandOutputTail } from '~/lib/runtime/tool-rpc/command-output';
+import type { ToolRpcExecutionEvent } from '~/lib/runtime/tool-rpc/runtime-events';
 
 const { saveAs } = fileSaver;
 
@@ -36,7 +37,7 @@ type Artifacts = MapStore<Record<string, ArtifactState>>;
 
 export type WorkbenchViewType = 'code' | 'diff' | 'preview';
 
-export type WorkbenchExecutionListener = (event: ReactToolResultExecutionEvent) => void;
+export type WorkbenchExecutionListener = (event: ToolRpcExecutionEvent) => void;
 
 export class WorkbenchStore {
   #previewsStore = new PreviewsStore(webcontainer);
@@ -227,6 +228,10 @@ export class WorkbenchStore {
     this.#editorStore.setSelectedFile(filePath);
   }
 
+  getDocumentValue(filePath: string): string | undefined {
+    return this.#editorStore.documents.get()[filePath]?.value;
+  }
+
   async saveFile(filePath: string) {
     const documents = this.#editorStore.documents.get();
     const document = documents[filePath];
@@ -280,6 +285,28 @@ export class WorkbenchStore {
     for (const filePath of this.unsavedFiles.get()) {
       await this.saveFile(filePath);
     }
+  }
+
+  async writeFileFromTool(filePath: string, content: string) {
+    const wc = await webcontainer;
+    const { fullPath } = resolveFileActionPath(wc.workdir, filePath);
+    const existingFile = this.#filesStore.getFile(fullPath);
+
+    if (existingFile) {
+      await this.#filesStore.saveFile(fullPath, content);
+    } else {
+      await this.#filesStore.createFile(fullPath, content);
+    }
+
+    this.#editorStore.setDocuments(this.files.get());
+    this.#editorStore.updateFile(fullPath, content);
+
+    const nextUnsavedFiles = new Set(this.unsavedFiles.get());
+    nextUnsavedFiles.delete(fullPath);
+    this.unsavedFiles.set(nextUnsavedFiles);
+    this.resetAllFileModifications();
+
+    return fullPath;
   }
 
   getFileModifcations() {
@@ -708,11 +735,12 @@ export class WorkbenchStore {
       return;
     }
 
-    const baseEvent: ReactToolResultExecutionEvent = {
+    const baseEvent: ToolRpcExecutionEvent = {
       runId: artifact.messageId,
-      artifactId: artifact.id,
-      actionId: data.actionId,
-      actionType: actionState.type === 'shell' || actionState.type === 'start' ? actionState.type : 'file',
+      stepIndex: -1,
+      commandId: data.actionId,
+      toolCallId: data.actionId,
+      toolName: actionState.type === 'file' ? 'project_write_file' : 'project_run_command',
       status,
       error: 'error' in actionState ? actionState.error : undefined,
     };
@@ -720,7 +748,7 @@ export class WorkbenchStore {
     if (actionState.type === 'file') {
       const content = typeof actionState.content === 'string' ? actionState.content : '';
       const sha256 = data.action && 'sha256' in data.action ? (data.action as { sha256?: string }).sha256 : undefined;
-      const event: ReactToolResultExecutionEvent = {
+      const event: ToolRpcExecutionEvent = {
         ...baseEvent,
         filePath: actionState.filePath,
         byteLength: new TextEncoder().encode(content).length,
@@ -730,12 +758,13 @@ export class WorkbenchStore {
       return;
     }
 
-    const preview = truncateCommandOutput(executionResult?.output);
-    const event: ReactToolResultExecutionEvent = {
+    const preview = createCommandOutputTail(executionResult?.output);
+    const event: ToolRpcExecutionEvent = {
       ...baseEvent,
       command: actionState.content,
       commandPreview: {
-        ...preview,
+        stdoutTail: preview.text,
+        truncated: preview.truncated,
         exitCode: executionResult?.exitCode,
       },
     };

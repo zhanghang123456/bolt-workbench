@@ -13,12 +13,8 @@ import com.bolt.workbench.backend.infrastructure.web.RequestContextExtractor;
 import com.bolt.workbench.backend.infrastructure.web.TypedSseResponseWriter;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
-import com.bolt.workbench.backend.modules.chat.api.mapper.toolresult.ChatToolResultApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
 import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStepStatus;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultAcceptResult;
-import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultSubmitCommand;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEventType;
@@ -209,52 +205,32 @@ class ChatControllerTest {
     }
 
     @Test
-    void shouldSubmitToolResults() {
+    void shouldDisableLegacyToolResultsRoute() {
         ChatApplicationService service = Mockito.mock(ChatApplicationService.class);
         FeatureFlagService featureFlagService = Mockito.mock(FeatureFlagService.class);
         RequestContextExtractor extractor = Mockito.mock(RequestContextExtractor.class);
         ChatApiMapper mapper = Mockito.mock(ChatApiMapper.class);
-        ChatToolResultApiMapper toolResultMapper = new ChatToolResultApiMapper();
 
         Mockito.when(featureFlagService.useSpringForChat()).thenReturn(true);
-        Mockito.when(service.submitToolResults(any())).thenReturn(AgentToolResultAcceptResult.builder()
-                .runId("42")
-                .stepIndex(1)
-                .submissionId("run-42-step-1-tools-tool-1")
-                .duplicate(false)
-                .stepStatus(AgentStepStatus.COMPLETED)
-                .build());
 
-        WebTestClient client = client(service, featureFlagService, extractor, mapper, Mockito.mock(ChatRunStateGateway.class), toolResultMapper);
+        WebTestClient client = client(service, featureFlagService, extractor, mapper, Mockito.mock(ChatRunStateGateway.class));
 
         client.post()
                 .uri("/api/chat/runs/42/tool-results")
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue("""
                         {
-                          "stepIndex": 1,
-                          "submissionId": "run-42-step-1-tools-tool-1",
-                          "toolResults": [
-                            {
-                              "toolCallId": "tool-1",
-                              "toolName": "project_write_file",
-                              "status": "success",
-                              "summary": "Wrote src/App.tsx"
-                            }
-                          ]
+                          "stepIndex": 1
                         }
                         """)
                 .exchange()
-                .expectStatus().isOk()
+                .expectStatus().isBadRequest()
                 .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
                 .expectBody()
-                .jsonPath("$.runId").isEqualTo("42")
-                .jsonPath("$.stepIndex").isEqualTo(1)
-                .jsonPath("$.submissionId").isEqualTo("run-42-step-1-tools-tool-1")
-                .jsonPath("$.duplicate").isEqualTo(false)
-                .jsonPath("$.stepStatus").isEqualTo("COMPLETED");
+                .jsonPath("$.code").isEqualTo(ErrorCodes.ROUTE_NOT_ENABLED)
+                .jsonPath("$.message").isEqualTo("Legacy tool-results route is disabled. Tool RPC is the only supported tool return channel.");
 
-        Mockito.verify(service).submitToolResults(any(AgentToolResultSubmitCommand.class));
+        Mockito.verifyNoInteractions(service, extractor, mapper);
     }
 
     private WebTestClient client(
@@ -262,7 +238,7 @@ class ChatControllerTest {
             FeatureFlagService featureFlagService,
             RequestContextExtractor extractor,
             ChatApiMapper mapper) {
-        return client(service, featureFlagService, extractor, mapper, Mockito.mock(ChatRunStateGateway.class), new ChatToolResultApiMapper());
+        return client(service, featureFlagService, extractor, mapper, Mockito.mock(ChatRunStateGateway.class));
     }
 
     private WebTestClient client(
@@ -271,22 +247,11 @@ class ChatControllerTest {
             RequestContextExtractor extractor,
             ChatApiMapper mapper,
             ChatRunStateGateway stateGateway) {
-        return client(service, featureFlagService, extractor, mapper, stateGateway, new ChatToolResultApiMapper());
-    }
-
-    private WebTestClient client(
-            ChatApplicationService service,
-            FeatureFlagService featureFlagService,
-            RequestContextExtractor extractor,
-            ChatApiMapper mapper,
-            ChatRunStateGateway stateGateway,
-            ChatToolResultApiMapper toolResultApiMapper) {
         return WebTestClient.bindToController(new ChatController(
                         service,
                         featureFlagService,
                         extractor,
                         mapper,
-                        toolResultApiMapper,
                         new TypedSseResponseWriter(new ObjectMapper()),
                         stateGateway))
                 .controllerAdvice(new GlobalExceptionHandler())

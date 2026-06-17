@@ -2,6 +2,7 @@ package com.bolt.workbench.backend.modules.chat.application.react.loop;
 
 import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
+import com.bolt.workbench.backend.common.exception.InvalidRequestException;
 import com.bolt.workbench.backend.modules.chat.application.react.AgentToolResultMessageAssembler;
 import com.bolt.workbench.backend.modules.chat.application.react.AgentStepStopPolicy;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
@@ -10,6 +11,11 @@ import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStop
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolCallSnapshot;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultBatch;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultItem;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.PendingToolCommandRegistry;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolCommandDispatchResult;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolResultIngestResult;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolResultIngestStatus;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolRpcDisconnectSubscription;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult;
 import com.bolt.workbench.backend.modules.chat.application.usage.ChatUsageAccumulator;
@@ -29,12 +35,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class DefaultReActLoopRunner implements ReActLoopRunner {
 
     private final ChatStreamV2Mapper chatStreamV2Mapper;
@@ -53,7 +61,7 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
             int stepIndex) {
         AgentRunSession runSession = context.getRunSession();
         StepAccumulator accumulator = new StepAccumulator();
-        runSession.createStep(stepIndex, null, List.of(), Set.of(), null);
+        runSession.createStep(stepIndex, null, List.of(), Set.of(), List.of(), null);
         Flux<ChatStreamEvent> createdEvent = Flux.just(chatStreamV2Mapper.agentStepCreated(
                 runSession.getRunState().getRunId(),
                 stepIndex));
@@ -131,9 +139,7 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
                 executionState.recordNativeToolCalls(1);
                 List<ChatStreamEvent> supplementalEvents = mapSupplementalEvents(context, event);
                 ToolCallFailureResult toolFailure = resolveAutoToolResultFailure(context, event);
-                if (toolFailure != null && toolFailure.shouldAutoToolResult()) {
-                    accumulator.recordSyntheticToolResultBatch(toToolResultBatch(context, toolFailure));
-                }
+                accumulator.recordSyntheticFailure(toolFailure);
                 yield Flux.concat(
                         Flux.fromIterable(supplementalEvents),
                         Flux.just(chatStreamV2Mapper.toolCallCompleted(event.getToolCallId(), event.getToolName())));
@@ -200,30 +206,54 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
         ChatMessage assistantToolCallMessage = agentToolResultMessageAssembler.toAssistantToolCallMessage(
                 accumulator.getAssistantText(),
                 accumulator.getStructuredToolCalls());
-        String submissionId = buildSubmissionId(
-                runSession.getRunState().getRunId(),
+        PendingToolCommandRegistry pendingRegistry = new PendingToolCommandRegistry(runSession.getRunState().getRunId());
+        Mono<AgentToolResultBatch> waitingMono = runSession.waitForToolResults(stepIndex);
+        ToolCommandDispatchResult dispatchResult = context.getToolCommandDispatcher().dispatch(
+                context,
                 stepIndex,
-                accumulator.getExpectedToolCallIds());
+                accumulator.getStructuredToolCalls(),
+                accumulator.getSyntheticFailuresByToolCallId());
+        pendingRegistry.registerStep(stepIndex, dispatchResult.getAllCommands());
         runSession.updateStepPlan(
                 stepIndex,
                 assistantToolCallMessage,
-                accumulator.getToolSnapshots(),
+                accumulator.getToolSnapshots(dispatchResult),
                 accumulator.getExpectedToolCallIds(),
-                submissionId);
+                dispatchResult.getAllCommands().stream().map(command -> command.getCommandId()).toList(),
+                pendingRegistry);
 
-        if (accumulator.getSyntheticToolResultBatch() != null) {
-            return Mono.just(resumeAfterToolResults(context, messages, accumulator.getSyntheticToolResultBatch(), stepIndex));
+        for (var immediateFinalCommand : dispatchResult.getImmediateFinalCommands()) {
+            ToolResultIngestResult ingestResult = context.getToolResultIngestor().ingestSynthetic(immediateFinalCommand);
+            if (ingestResult.getStatus() == ToolResultIngestStatus.REJECTED) {
+                return Mono.error(new InvalidRequestException(firstNonBlank(
+                        ingestResult.getReason(),
+                        "Synthetic Tool RPC result was rejected")));
+            }
         }
-        return waitForToolResults(context, messages, accumulator, stepIndex);
+        if (!dispatchResult.hasWebSocketCommands()) {
+            AgentToolResultBatch batch = runSession.getStep(stepIndex).getToolResultBatch();
+            if (batch == null) {
+                return Mono.error(new InvalidRequestException("Tool RPC batch did not complete"));
+            }
+            return Mono.just(resumeAfterToolResults(context, messages, batch, stepIndex));
+        }
+        return waitForToolResults(
+                context,
+                messages,
+                dispatchResult.getDisconnectSubscription(),
+                stepIndex,
+                waitingMono);
     }
 
     private Mono<Flux<ChatStreamEvent>> waitForToolResults(
             ReActExecutionContext context,
             List<ChatMessage> messages,
-            StepAccumulator accumulator,
-            int stepIndex) {
+            ToolRpcDisconnectSubscription disconnectSubscription,
+            int stepIndex,
+            Mono<AgentToolResultBatch> waitingMono) {
         AgentRunSession runSession = context.getRunSession();
-        Mono<AgentToolResultBatch> waitingMono = runSession.waitForToolResults(stepIndex)
+        Mono<AgentToolResultBatch> guardedWaitingMono = waitingMono
+                .doFinally(signalType -> disconnectSubscription.close())
                 .timeout(context.getObservationTimeout() == null ? Duration.ofMinutes(5) : context.getObservationTimeout())
                 .onErrorMap(java.util.concurrent.TimeoutException.class, error -> {
                     runSession.failRun(stepIndex, AgentStopReason.OBSERVATION_TIMEOUT, "tool_result_timeout", "Tool result timeout");
@@ -233,10 +263,10 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
         Flux<ChatStreamEvent> waitingEvent = Flux.just(chatStreamV2Mapper.agentStepWaitingForObservation(
                 runSession.getRunState().getRunId(),
                 stepIndex,
-                accumulator.getToolSnapshots().size()));
+                runSession.getStep(stepIndex).getToolCalls().size()));
         return Mono.just(Flux.concat(
                 waitingEvent,
-                waitingMono.flatMapMany(toolResultBatch -> resumeAfterToolResults(context, messages, toolResultBatch, stepIndex))));
+                guardedWaitingMono.flatMapMany(toolResultBatch -> resumeAfterToolResults(context, messages, toolResultBatch, stepIndex))));
     }
 
     private Flux<ChatStreamEvent> resumeAfterToolResults(
@@ -259,6 +289,11 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
             recordStopReason(context, nextStopReason.getCode());
             return completedEvent;
         }
+        log.info(
+                "tool.step.resume runId={} stepIndex={} commandIds={}",
+                runSession.getRunState().getRunId(),
+                stepIndex,
+                toolResultBatch == null ? List.of() : toolResultBatch.getFinalCommandIds());
         List<ChatMessage> nextMessages = agentToolResultMessageAssembler.appendToolResults(
                 messages,
                 stepState.getAssistantToolCallMessage(),
@@ -292,30 +327,6 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
         return context.getAutoObservationFailureExtractor() == null
                 ? null
                 : context.getAutoObservationFailureExtractor().apply(event);
-    }
-
-    private AgentToolResultBatch toToolResultBatch(
-            ReActExecutionContext context,
-            ToolCallFailureResult failure) {
-        String toolCallId = firstNonBlank(failure.getToolCallId(), failure.getActionId());
-        Set<String> toolCallIds = toolCallId == null ? Set.of() : Set.of(toolCallId);
-        return AgentToolResultBatch.builder()
-                .stepIndex(context.getRunSession().getRunState().getCurrentStepIndex())
-                .submissionId(buildSubmissionId(
-                        context.getRunSession().getRunState().getRunId(),
-                        context.getRunSession().getRunState().getCurrentStepIndex(),
-                        toolCallIds))
-                .toolResults(List.of(AgentToolResultItem.builder()
-                        .toolCallId(toolCallId)
-                        .status("error")
-                        .summary(firstNonBlank(failure.getMessage(), "Tool call validation failed"))
-                        .toolName(failure.getToolName())
-                        .errorCode(failure.getErrorCode())
-                        .errorMessage(failure.getMessage())
-                        .build()))
-                .workspaceSnapshot(failure.getSafeArgumentsSummary())
-                .previewState(Map.of())
-                .build();
     }
 
     private void recordStopReason(ReActExecutionContext context, String stopReason) {
@@ -357,18 +368,11 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
                 : context.getCancellationSignalSupplier().get();
     }
 
-    private String buildSubmissionId(String runId, int stepIndex, Set<String> toolCallIds) {
-        String suffix = (toolCallIds == null || toolCallIds.isEmpty())
-                ? "none"
-                : String.join("_", toolCallIds);
-        return (runId == null ? "run" : runId) + "-step-" + stepIndex + "-tools-" + suffix;
-    }
-
     @lombok.Getter
     private static class StepAccumulator {
         private final StringBuilder assistantTextBuilder = new StringBuilder();
         private final Map<String, LlmToolCall> toolCallsById = new LinkedHashMap<>();
-        private AgentToolResultBatch syntheticToolResultBatch;
+        private final Map<String, ToolCallFailureResult> syntheticFailuresByToolCallId = new LinkedHashMap<>();
 
         private void appendAssistantText(String delta) {
             if (delta != null) {
@@ -404,11 +408,16 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
             return !toolCallsById.isEmpty();
         }
 
-        private List<AgentToolCallSnapshot> getToolSnapshots() {
+        private List<AgentToolCallSnapshot> getToolSnapshots(ToolCommandDispatchResult dispatchResult) {
+            Map<String, String> commandIdsByToolCallId = new LinkedHashMap<>();
+            if (dispatchResult != null && dispatchResult.getAllCommands() != null) {
+                dispatchResult.getAllCommands().forEach(command -> commandIdsByToolCallId.put(command.getToolCallId(), command.getCommandId()));
+            }
             return toolCallsById.values().stream()
                     .map(toolCall -> AgentToolCallSnapshot.builder()
                             .toolCallId(toolCall.getToolCallId())
                             .toolName(toolCall.getToolName())
+                            .commandId(commandIdsByToolCallId.get(toolCall.getToolCallId()))
                             .build())
                     .toList();
         }
@@ -432,8 +441,12 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
             return assistantTextBuilder.toString();
         }
 
-        private void recordSyntheticToolResultBatch(AgentToolResultBatch toolResultBatch) {
-            this.syntheticToolResultBatch = toolResultBatch;
+        private void recordSyntheticFailure(ToolCallFailureResult failure) {
+            if (failure == null) {
+                return;
+            }
+            String toolCallId = resolveToolCallId(failure.getToolCallId(), null);
+            syntheticFailuresByToolCallId.put(toolCallId, failure);
         }
 
         private String resolveToolCallId(String toolCallId, Integer toolCallIndex) {

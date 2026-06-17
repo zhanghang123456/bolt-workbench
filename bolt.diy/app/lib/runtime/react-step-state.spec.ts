@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   applyExecutionEventToAgentRunViewState,
+  applyToolErrorToAgentRunViewState,
+  applyToolProgressToAgentRunViewState,
+  applyToolResultToAgentRunViewState,
   createInitialAgentRunViewState,
   reduceAgentRunViewState,
 } from '~/lib/runtime/react-step-state';
@@ -20,31 +23,103 @@ describe('react-step-state', () => {
     expect(completed.steps[0].stepStatus).toBe('COMPLETED');
   });
 
-  it('maps execution events into active step tool lines', () => {
+  it('maps tool execution events into active step tool lines', () => {
     const base = reduceAgentRunViewState(
       createInitialAgentRunViewState(),
       stepEvent('agent.step.started', 'run-2', 1, 'CREATED'),
     );
     const next = applyExecutionEventToAgentRunViewState(base, {
       runId: 'run-2',
-      artifactId: 'artifact-2',
-      actionId: 'action-2',
-      actionType: 'shell',
+      stepIndex: 1,
+      commandId: 'command-2',
+      toolCallId: 'tool-call-2',
+      toolName: 'project_run_command',
       status: 'failed',
       command: 'npm run build',
       error: 'boom',
       commandPreview: {
         exitCode: 1,
-        stderrPreview: 'boom',
+        stderrTail: 'boom',
         truncated: false,
       },
     });
 
     expect(next.steps[0].tools[0]).toMatchObject({
-      actionId: 'action-2',
-      status: 'failed',
+      commandId: 'command-2',
+      toolCallId: 'tool-call-2',
       toolName: 'project_run_command',
+      status: 'failed',
       error: 'boom',
+    });
+  });
+
+  it('applies tool progress, result, and error using commandId', () => {
+    const base = reduceAgentRunViewState(
+      createInitialAgentRunViewState(),
+      stepEvent('agent.step.waiting_observation', 'run-3', 2, 'WAITING_FOR_OBSERVATION'),
+    );
+
+    const withProgress = applyToolProgressToAgentRunViewState(base, {
+      jsonrpc: '2.0',
+      method: 'tool/progress',
+      params: {
+        commandId: 'command-3',
+        runId: 'run-3',
+        stepIndex: 2,
+        toolCallId: 'tool-call-3',
+        toolName: 'project_run_command',
+        stream: 'stdout',
+        sequence: 1,
+        delta: 'vite building...\n',
+      },
+    });
+
+    const withResult = applyToolResultToAgentRunViewState(withProgress, {
+      jsonrpc: '2.0',
+      id: 'command-3',
+      result: {
+        commandId: 'command-3',
+        runId: 'run-3',
+        stepIndex: 2,
+        toolCallId: 'tool-call-3',
+        toolName: 'project_run_command',
+        status: 'success',
+        summary: 'Command exited with code 0',
+      },
+    });
+
+    const withError = applyToolErrorToAgentRunViewState(withResult, {
+      jsonrpc: '2.0',
+      id: 'command-4',
+      error: {
+        code: -32010,
+        message: 'Command exited with non-zero code',
+        data: {
+          commandId: 'command-4',
+          runId: 'run-3',
+          stepIndex: 2,
+          toolCallId: 'tool-call-4',
+          toolName: 'project_run_command',
+          errorCode: 'COMMAND_EXIT_NONZERO',
+          summary: 'Build failed',
+        },
+      },
+    });
+
+    expect(withProgress.steps[0].tools[0]).toMatchObject({
+      commandId: 'command-3',
+      status: 'running',
+      progress: 'vite building...\n',
+    });
+    expect(withResult.steps[0].tools[0]).toMatchObject({
+      commandId: 'command-3',
+      status: 'complete',
+      summary: 'Command exited with code 0',
+    });
+    expect(withError.steps[0].tools[1]).toMatchObject({
+      commandId: 'command-4',
+      status: 'failed',
+      error: 'COMMAND_EXIT_NONZERO',
     });
   });
 });

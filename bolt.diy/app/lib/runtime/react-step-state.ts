@@ -1,12 +1,15 @@
 import type { BoltChatAgentStepData, BoltChatAgentStepEvent, BoltChatStreamEvent } from '~/lib/runtime/bolt-chat-stream';
-import type { ReactToolResultExecutionEvent } from '~/lib/runtime/react-tool-result-coordinator';
+import type { ToolRpcErrorEnvelope, ToolRpcProgressNotification, ToolRpcResultEnvelope } from '~/lib/runtime/tool-rpc/protocol';
+import type { ToolRpcExecutionEvent } from '~/lib/runtime/tool-rpc/runtime-events';
 
 export interface AgentToolExecutionLine {
-  actionId: string;
-  toolName?: string;
+  commandId: string;
+  toolCallId: string;
+  toolName: string;
   status: 'pending' | 'running' | 'complete' | 'failed' | 'aborted';
   summary?: string;
   error?: string;
+  progress?: string;
 }
 
 export interface AgentStepViewState {
@@ -24,9 +27,6 @@ export interface AgentRunViewState {
   steps: AgentStepViewState[];
 }
 
-/**
- * 聊天区过程展示状态只消费 step/tool 安全摘要，不复刻 workbench 执行状态机。
- */
 export function reduceAgentRunViewState(
   current: AgentRunViewState,
   event: BoltChatStreamEvent,
@@ -40,15 +40,14 @@ export function reduceAgentRunViewState(
 
     return {
       runId: data.runId ?? current.runId,
-      statusLabel: event.event === 'agent.step.completed' && data.stepStatus !== 'CREATED' ? current.statusLabel : '执行中',
+      statusLabel: '执行中',
       autoExpanded: true,
       steps,
     };
   }
 
   if (event.event === 'message.delta') {
-    const steps = [...current.steps];
-    const activeStep = [...steps].reverse().find((step) => step.stepStatus !== 'COMPLETED' && step.stepStatus !== 'FAILED');
+    const activeStep = [...current.steps].reverse().find((step) => step.stepStatus !== 'COMPLETED' && step.stepStatus !== 'FAILED');
 
     if (!activeStep) {
       return current;
@@ -56,7 +55,7 @@ export function reduceAgentRunViewState(
 
     return {
       ...current,
-      steps: steps.map((step) =>
+      steps: current.steps.map((step) =>
         step.stepIndex === activeStep.stepIndex
           ? { ...step, assistantDecision: `${step.assistantDecision}${event.data.delta ?? ''}` }
           : step,
@@ -64,10 +63,8 @@ export function reduceAgentRunViewState(
     };
   }
 
-  if (event.event === 'tool.call.started' || event.event === 'tool.call.completed') {
-    const toolEvent = event as Extract<BoltChatStreamEvent, { event: 'tool.call.started' | 'tool.call.completed' }>;
-    const steps = [...current.steps];
-    const activeStep = [...steps].reverse().find((step) => step.stepStatus !== 'COMPLETED' && step.stepStatus !== 'FAILED');
+  if (event.event === 'tool.call.started') {
+    const activeStep = [...current.steps].reverse().find((step) => step.stepStatus !== 'COMPLETED' && step.stepStatus !== 'FAILED');
 
     if (!activeStep) {
       return current;
@@ -75,14 +72,15 @@ export function reduceAgentRunViewState(
 
     return {
       ...current,
-      steps: steps.map((step) =>
+      steps: current.steps.map((step) =>
         step.stepIndex === activeStep.stepIndex
           ? {
               ...step,
               tools: upsertTool(step.tools, {
-                actionId: toolEvent.data.toolCallId,
-                toolName: toolEvent.data.toolName,
-                status: toolEvent.event === 'tool.call.started' ? 'running' : 'complete',
+                commandId: String(event.data.toolCallId),
+                toolCallId: String(event.data.toolCallId),
+                toolName: String(event.data.toolName),
+                status: 'pending',
               }),
             }
           : step,
@@ -90,11 +88,7 @@ export function reduceAgentRunViewState(
     };
   }
 
-  if (event.event === 'run.completed') {
-    return { ...current, statusLabel: '执行完毕' };
-  }
-
-  if (event.event === 'run.failed') {
+  if (event.event === 'run.completed' || event.event === 'run.failed') {
     return { ...current, statusLabel: '执行完毕' };
   }
 
@@ -106,6 +100,117 @@ export function createInitialAgentRunViewState(): AgentRunViewState {
     statusLabel: '执行中',
     autoExpanded: false,
     steps: [],
+  };
+}
+
+export function applyExecutionEventToAgentRunViewState(
+  current: AgentRunViewState,
+  event: ToolRpcExecutionEvent,
+): AgentRunViewState {
+  const activeStep = [...current.steps]
+    .reverse()
+    .find((step) => step.stepStatus === 'CREATED' || step.stepStatus === 'WAITING_FOR_OBSERVATION');
+
+  if (!activeStep) {
+    return current;
+  }
+
+  return {
+    ...current,
+    steps: current.steps.map((step) =>
+      step.stepIndex === activeStep.stepIndex
+        ? {
+            ...step,
+            tools: upsertTool(step.tools, {
+              commandId: event.commandId,
+              toolCallId: event.toolCallId,
+              toolName: event.toolName,
+              status: mapExecutionStatus(event.status),
+              summary: buildExecutionSummary(event),
+              error: event.error,
+            }),
+          }
+        : step,
+    ),
+  };
+}
+
+export function applyToolProgressToAgentRunViewState(
+  current: AgentRunViewState,
+  progress: ToolRpcProgressNotification,
+): AgentRunViewState {
+  return {
+    ...current,
+    steps: current.steps.map((step) =>
+      step.stepIndex === progress.params.stepIndex
+        ? {
+            ...step,
+            tools: upsertTool(step.tools, {
+              commandId: progress.params.commandId,
+              toolCallId: progress.params.toolCallId,
+              toolName: progress.params.toolName,
+              status: 'running',
+              progress: appendProgress(
+                step.tools.find((item) => item.commandId === progress.params.commandId)?.progress,
+                progress.params.delta,
+              ),
+            }),
+          }
+        : step,
+    ),
+  };
+}
+
+export function applyToolResultToAgentRunViewState(
+  current: AgentRunViewState,
+  envelope: ToolRpcResultEnvelope,
+): AgentRunViewState {
+  return {
+    ...current,
+    steps: current.steps.map((step) =>
+      step.stepIndex === envelope.result.stepIndex
+        ? {
+            ...step,
+            tools: upsertTool(step.tools, {
+              commandId: envelope.result.commandId,
+              toolCallId: envelope.result.toolCallId,
+              toolName: envelope.result.toolName,
+              status: 'complete',
+              summary: envelope.result.summary,
+            }),
+          }
+        : step,
+    ),
+  };
+}
+
+export function applyToolErrorToAgentRunViewState(
+  current: AgentRunViewState,
+  envelope: ToolRpcErrorEnvelope,
+): AgentRunViewState {
+  const data = envelope.error.data;
+
+  if (!data || typeof data.stepIndex !== 'number' || !data.commandId || !data.toolCallId || !data.toolName) {
+    return current;
+  }
+
+  return {
+    ...current,
+    steps: current.steps.map((step) =>
+      step.stepIndex === data.stepIndex
+        ? {
+            ...step,
+            tools: upsertTool(step.tools, {
+              commandId: String(data.commandId),
+              toolCallId: String(data.toolCallId),
+              toolName: String(data.toolName),
+              status: 'failed',
+              summary: data.summary ?? envelope.error.message,
+              error: data.errorCode ?? envelope.error.message,
+            }),
+          }
+        : step,
+    ),
   };
 }
 
@@ -127,53 +232,17 @@ function updateStep(step: AgentStepViewState, data: BoltChatAgentStepData): Agen
   };
 }
 
-/**
- * 把 runtime 执行结果映射到当前活跃 step 的工具行，聊天区只展示安全摘要，不复刻 workbench 细节。
- */
-export function applyExecutionEventToAgentRunViewState(
-  current: AgentRunViewState,
-  event: ReactToolResultExecutionEvent,
-): AgentRunViewState {
-  const activeStep = [...current.steps]
-    .reverse()
-    .find((step) => step.stepStatus === 'CREATED' || step.stepStatus === 'WAITING_FOR_OBSERVATION');
-
-  if (!activeStep) {
-    return current;
-  }
-
-  return {
-    ...current,
-    steps: current.steps.map((step) =>
-      step.stepIndex === activeStep.stepIndex
-        ? {
-            ...step,
-            tools: upsertTool(step.tools, {
-              actionId: event.actionId,
-              toolName: event.actionType === 'file' ? 'project_write_file' : 'project_run_command',
-              status: mapExecutionStatus(event.status),
-              summary: buildExecutionSummary(event),
-              error: event.error,
-            }),
-          }
-        : step,
-    ),
-  };
-}
-
 function upsertTool(tools: AgentToolExecutionLine[], tool: AgentToolExecutionLine): AgentToolExecutionLine[] {
-  const existing = tools.find((item) => item.actionId === tool.actionId);
+  const existing = tools.find((item) => item.commandId === tool.commandId);
 
   if (!existing) {
     return [...tools, tool];
   }
 
-  return tools.map((item) => (item.actionId === tool.actionId ? { ...item, ...tool } : item));
+  return tools.map((item) => (item.commandId === tool.commandId ? { ...item, ...tool } : item));
 }
 
-function mapExecutionStatus(
-  status: ReactToolResultExecutionEvent['status'],
-): AgentToolExecutionLine['status'] {
+function mapExecutionStatus(status: ToolRpcExecutionEvent['status']): AgentToolExecutionLine['status'] {
   switch (status) {
     case 'complete':
       return 'complete';
@@ -189,8 +258,8 @@ function mapExecutionStatus(
   }
 }
 
-function buildExecutionSummary(event: ReactToolResultExecutionEvent): string | undefined {
-  if (event.actionType === 'file') {
+function buildExecutionSummary(event: ToolRpcExecutionEvent): string | undefined {
+  if (event.toolName === 'project_write_file') {
     return event.filePath
       ? `写入 ${event.filePath}${typeof event.byteLength === 'number' ? ` (${event.byteLength} bytes)` : ''}`
       : undefined;
@@ -205,6 +274,15 @@ function buildExecutionSummary(event: ReactToolResultExecutionEvent): string | u
   }
 
   return String(event.command);
+}
+
+function appendProgress(previous: string | undefined, delta: string | undefined): string | undefined {
+  if (!delta) {
+    return previous;
+  }
+
+  const next = `${previous ?? ''}${delta}`;
+  return next.length > 4096 ? next.slice(-4096) : next;
 }
 
 function isAgentStepEvent(event: BoltChatStreamEvent): event is BoltChatAgentStepEvent {

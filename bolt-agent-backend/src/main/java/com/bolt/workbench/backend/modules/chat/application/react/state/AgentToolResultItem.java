@@ -15,13 +15,25 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AgentToolResultItem {
 
+    private String commandId;
+    private String runId;
+    private Integer stepIndex;
     private String toolCallId;
     private String status;
     private String summary;
     private String toolName;
+    private String command;
+    private String filePath;
     private Integer exitCode;
+    private Long durationMs;
+    private String stdoutTail;
+    private String stderrTail;
     private String stdoutPreview;
     private String stderrPreview;
+    private String effectiveCwd;
+    private Integer bytes;
+    private Integer lines;
+    private String sha256;
     private List<String> writtenFiles;
     private Boolean truncated;
     private String errorCode;

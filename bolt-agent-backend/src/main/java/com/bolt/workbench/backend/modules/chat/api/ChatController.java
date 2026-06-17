@@ -8,10 +8,7 @@ import com.bolt.workbench.backend.infrastructure.web.RequestContextExtractor;
 import com.bolt.workbench.backend.infrastructure.web.TypedSseResponseWriter;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRunCancelResponseDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
-import com.bolt.workbench.backend.modules.chat.api.dto.toolresult.ChatToolResultRequestDto;
-import com.bolt.workbench.backend.modules.chat.api.dto.toolresult.ChatToolResultResponseDto;
 import com.bolt.workbench.backend.modules.chat.api.mapper.ChatApiMapper;
-import com.bolt.workbench.backend.modules.chat.api.mapper.toolresult.ChatToolResultApiMapper;
 import com.bolt.workbench.backend.modules.chat.application.ChatApplicationService;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
 import lombok.RequiredArgsConstructor;
@@ -38,12 +35,13 @@ import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
 public class ChatController {
 
     private static final String CHAT_ROUTE_DISABLED_MESSAGE = "Spring chat route is disabled when bolt.backend.route-policy.chat=legacy";
+    private static final String LEGACY_TOOL_RESULTS_DISABLED_MESSAGE =
+            "Legacy tool-results route is disabled. Tool RPC is the only supported tool return channel.";
 
     private final ChatApplicationService chatApplicationService;
     private final FeatureFlagService featureFlagService;
     private final RequestContextExtractor requestContextExtractor;
     private final ChatApiMapper chatApiMapper;
-    private final ChatToolResultApiMapper chatToolResultApiMapper;
     private final TypedSseResponseWriter typedSseResponseWriter;
     private final ChatRunStateGateway chatRunStateGateway;
 
@@ -76,21 +74,12 @@ public class ChatController {
                 .thenReturn(new ChatRunCancelResponseDto(normalizedRunId, true));
     }
 
-    /**
-     * tool-results 回传只做 DTO 映射与应用层调用，幂等与步进校验统一交给 react 子层。
-     */
     @PostMapping(path = "/runs/{runId}/tool-results", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    public Mono<ChatToolResultResponseDto> submitToolResults(
-            @PathVariable String runId,
-            @RequestBody Mono<ChatToolResultRequestDto> requestBody) {
+    public Mono<Void> submitToolResults(@PathVariable String runId) {
         if (!featureFlagService.useSpringForChat()) {
             return Mono.error(new BizException(ErrorCodes.ROUTE_NOT_ENABLED, CHAT_ROUTE_DISABLED_MESSAGE));
         }
-        return requestBody
-                .switchIfEmpty(Mono.error(new BizException(ErrorCodes.INVALID_REQUEST, "Request body is required")))
-                .map(request -> chatToolResultApiMapper.toSubmitCommand(runId, request))
-                .map(chatApplicationService::submitToolResults)
-                .map(chatToolResultApiMapper::toResponse);
+        return Mono.error(new BizException(ErrorCodes.ROUTE_NOT_ENABLED, LEGACY_TOOL_RESULTS_DISABLED_MESSAGE));
     }
 
     /**

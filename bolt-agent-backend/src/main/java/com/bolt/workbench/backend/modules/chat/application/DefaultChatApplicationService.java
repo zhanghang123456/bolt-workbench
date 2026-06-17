@@ -10,8 +10,6 @@ import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersi
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
 import com.bolt.workbench.backend.modules.chat.application.react.agent.ReActAgent;
 import com.bolt.workbench.backend.modules.chat.application.react.agent.ReActAgentRequest;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultAcceptResult;
-import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultSubmitCommand;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatRunRecorder;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatRunStateGateway;
@@ -128,14 +126,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 .defaultIfEmpty(ChatPersistenceSession.builder().build())
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(session -> createRealStreamV2(command, session));
-    }
-
-    /**
-     * tool-results POST 入口只委托 react ingest service，保证幂等和步进逻辑不回流到 controller。
-     */
-    @Override
-    public AgentToolResultAcceptResult submitToolResults(AgentToolResultSubmitCommand command) {
-        return reActAgent.submitToolResults(command);
     }
 
     /**

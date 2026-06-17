@@ -69,39 +69,50 @@ public class LlmToolHistoryCompactor {
     @Value("${bolt.chat.react.prompt-compaction.max-unknown-tool-field-chars:2000}")
     private int maxUnknownToolFieldChars;
 
+    @Value("${bolt.chat.react.prompt-compaction.recent-tool-blocks-to-preserve:1}")
+    private int recentToolBlocksToPreserve;
+
     public LlmPrompt compact(LlmPrompt prompt) {
         if (!enabled || prompt == null || prompt.getMessages() == null || prompt.getMessages().isEmpty()) {
             return prompt;
         }
-        List<LlmPromptMessage> sanitizedMessages = sanitizeMessages(prompt.getMessages());
+        int recentToolBlockStart = recentToolBlockStart(prompt.getMessages());
+        List<LlmPromptMessage> sanitizedMessages = sanitizeMessages(prompt.getMessages(), recentToolBlockStart);
         List<LlmPromptMessage> foldedMessages = foldEarlierToolHistory(sanitizedMessages);
         return new LlmPrompt(prompt.getSystem(), foldedMessages);
     }
 
-    private List<LlmPromptMessage> sanitizeMessages(List<LlmPromptMessage> messages) {
+    private List<LlmPromptMessage> sanitizeMessages(List<LlmPromptMessage> messages, int recentToolBlockStart) {
         List<LlmPromptMessage> sanitized = new ArrayList<>();
-        for (LlmPromptMessage message : messages) {
-            sanitized.add(sanitizeMessage(message));
+        for (int index = 0; index < messages.size(); index++) {
+            LlmPromptMessage message = messages.get(index);
+            sanitized.add(sanitizeMessage(message, recentToolBlockStart >= 0 && index >= recentToolBlockStart));
         }
         return sanitized;
     }
 
     private LlmPromptMessage sanitizeMessage(LlmPromptMessage message) {
+        return sanitizeMessage(message, false);
+    }
+
+    private LlmPromptMessage sanitizeMessage(LlmPromptMessage message, boolean preserveRawContent) {
         if (message == null) {
             return null;
         }
         if (message.getRole() == LlmPromptRole.ASSISTANT && hasToolCalls(message.getToolCalls())) {
             return LlmPromptMessage.assistantToolCalls(
                     message.getContent(),
-                    message.getToolCalls().stream().map(this::sanitizeToolCall).toList());
+                    message.getToolCalls().stream()
+                            .map(toolCall -> sanitizeToolCall(toolCall, preserveRawContent))
+                            .toList());
         }
         if (message.getRole() == LlmPromptRole.TOOL && message.getToolResult() != null) {
-            return LlmPromptMessage.toolResult(sanitizeToolResult(message.getToolResult()));
+            return LlmPromptMessage.toolResult(sanitizeToolResult(message.getToolResult(), preserveRawContent));
         }
         return message;
     }
 
-    private LlmToolCall sanitizeToolCall(LlmToolCall toolCall) {
+    private LlmToolCall sanitizeToolCall(LlmToolCall toolCall, boolean preserveRawContent) {
         if (toolCall == null) {
             return null;
         }
@@ -109,26 +120,26 @@ public class LlmToolHistoryCompactor {
                 .toolCallId(toolCall.getToolCallId())
                 .toolCallIndex(toolCall.getToolCallIndex())
                 .toolName(toolCall.getToolName())
-                .argumentsJson(sanitizeArguments(toolCall.getToolName(), toolCall.getArgumentsJson()))
+                .argumentsJson(sanitizeArguments(toolCall.getToolName(), toolCall.getArgumentsJson(), preserveRawContent))
                 .build();
     }
 
-    private String sanitizeArguments(String toolName, String argumentsJson) {
+    private String sanitizeArguments(String toolName, String argumentsJson, boolean preserveRawContent) {
         if (argumentsJson == null || argumentsJson.isBlank()) {
             return argumentsJson;
         }
         try {
             JsonNode root = objectMapper.readTree(argumentsJson);
-            JsonNode sanitized = sanitizeArgumentsNode(toolName, root);
+            JsonNode sanitized = sanitizeArgumentsNode(toolName, root, preserveRawContent);
             return objectMapper.writeValueAsString(sanitized);
         } catch (JsonProcessingException ex) {
             return fallbackSanitizeText(argumentsJson, maxUnknownToolFieldChars);
         }
     }
 
-    private JsonNode sanitizeArgumentsNode(String toolName, JsonNode root) {
+    private JsonNode sanitizeArgumentsNode(String toolName, JsonNode root, boolean preserveRawContent) {
         if (PROJECT_WRITE_FILE.equals(toolName) && root != null && root.isObject()) {
-            return sanitizeWriteFileArguments((ObjectNode) root);
+            return preserveRawContent ? root.deepCopy() : sanitizeWriteFileArguments((ObjectNode) root);
         }
         if (PROJECT_RUN_COMMAND.equals(toolName)) {
             return sanitizeRunCommandArguments(root);
@@ -199,26 +210,30 @@ public class LlmToolHistoryCompactor {
         return node.deepCopy();
     }
 
-    private LlmToolResult sanitizeToolResult(LlmToolResult toolResult) {
+    private LlmToolResult sanitizeToolResult(LlmToolResult toolResult, boolean preserveRawContent) {
         if (toolResult == null) {
             return null;
         }
         return LlmToolResult.builder()
                 .toolCallId(toolResult.getToolCallId())
                 .toolName(toolResult.getToolName())
-                .text(sanitizeToolResultText(toolResult))
+                .text(sanitizeToolResultText(toolResult, preserveRawContent))
                 .error(toolResult.getError())
                 .build();
     }
 
-    private String sanitizeToolResultText(LlmToolResult toolResult) {
+    private String sanitizeToolResultText(LlmToolResult toolResult, boolean preserveRawContent) {
         String text = toolResult.getText();
         if (text == null || text.isBlank()) {
             return text;
         }
         try {
             JsonNode root = objectMapper.readTree(text);
-            JsonNode sanitized = sanitizeToolResultNode(toolResult.getToolName(), root, Boolean.TRUE.equals(toolResult.getError()));
+            JsonNode sanitized = sanitizeToolResultNode(
+                    toolResult.getToolName(),
+                    root,
+                    Boolean.TRUE.equals(toolResult.getError()),
+                    preserveRawContent);
             return objectMapper.writeValueAsString(sanitized);
         } catch (JsonProcessingException ex) {
             int budget = PROJECT_RUN_COMMAND.equals(toolResult.getToolName()) ? maxToolResultChars : maxUnknownToolFieldChars;
@@ -226,12 +241,12 @@ public class LlmToolHistoryCompactor {
         }
     }
 
-    private JsonNode sanitizeToolResultNode(String toolName, JsonNode root, boolean error) {
+    private JsonNode sanitizeToolResultNode(String toolName, JsonNode root, boolean error, boolean preserveRawContent) {
         if (PROJECT_RUN_COMMAND.equals(toolName) && root != null && root.isObject()) {
             return sanitizeRunCommandResult((ObjectNode) root, error);
         }
         if (PROJECT_WRITE_FILE.equals(toolName) && root != null && root.isObject()) {
-            return sanitizeWriteFileResult((ObjectNode) root);
+            return preserveRawContent ? root.deepCopy() : sanitizeWriteFileResult((ObjectNode) root);
         }
         return sanitizeUnknownNode(root);
     }
@@ -369,6 +384,21 @@ public class LlmToolHistoryCompactor {
     }
 
     private int lastToolBlockStart(List<LlmPromptMessage> messages) {
+        List<Integer> starts = toolBlockStarts(messages);
+        return starts.isEmpty() ? -1 : starts.get(starts.size() - 1);
+    }
+
+    private int recentToolBlockStart(List<LlmPromptMessage> messages) {
+        List<Integer> starts = toolBlockStarts(messages);
+        if (starts.isEmpty()) {
+            return -1;
+        }
+        int preserveCount = Math.max(1, recentToolBlocksToPreserve);
+        return starts.get(Math.max(0, starts.size() - preserveCount));
+    }
+
+    private List<Integer> toolBlockStarts(List<LlmPromptMessage> messages) {
+        List<Integer> starts = new ArrayList<>();
         for (int index = messages.size() - 1; index >= 0; index--) {
             LlmPromptMessage message = messages.get(index);
             if (message != null && message.getRole() == LlmPromptRole.TOOL && message.getToolResult() != null) {
@@ -377,13 +407,17 @@ public class LlmToolHistoryCompactor {
                     if (candidate != null
                             && candidate.getRole() == LlmPromptRole.ASSISTANT
                             && hasToolCalls(candidate.getToolCalls())) {
-                        return start;
+                        starts.add(0, start);
+                        index = start;
+                        break;
                     }
                 }
-                return index;
+                if (starts.isEmpty() || starts.get(0) != index) {
+                    starts.add(0, index);
+                }
             }
         }
-        return -1;
+        return starts;
     }
 
     private List<ToolActivity> collectToolActivities(List<LlmPromptMessage> messages) {

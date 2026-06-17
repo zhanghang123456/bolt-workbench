@@ -1,10 +1,6 @@
 import type { BoltChatStreamEvent } from '~/lib/runtime/bolt-chat-stream';
 import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
-import type {
-  ReactToolResultExecutionEvent,
-  ReactToolResultPendingSubmission,
-  ReactToolResultRequestBody,
-} from '~/lib/runtime/react-tool-result-coordinator';
+import type { ToolRpcExecutionEvent } from '~/lib/runtime/tool-rpc/runtime-events';
 
 const MAX_RUNS = 20;
 const MAX_EVENTS_PER_RUN = 500;
@@ -13,10 +9,9 @@ export type ToolResultTraceEventName =
   | 'sse.event'
   | 'project_action.effect'
   | 'workbench.execution'
-  | 'coordinator.decision'
-  | 'tool_results.post.started'
-  | 'tool_results.post.completed'
-  | 'tool_results.post.failed'
+  | 'tool_rpc.progress'
+  | 'tool_rpc.result'
+  | 'tool_rpc.error'
   | 'run.reset';
 
 export interface ToolResultTraceEvent {
@@ -199,14 +194,15 @@ export function traceProjectActionEffect(effect: ProjectActionEffect): void {
   });
 }
 
-export function traceExecutionEvent(event: ReactToolResultExecutionEvent): void {
+export function traceExecutionEvent(event: ToolRpcExecutionEvent): void {
   toolResultTrace.record({
     event: 'workbench.execution',
     runId: event.runId,
-    actionId: event.actionId,
+    stepIndex: event.stepIndex,
+    actionId: event.commandId,
+    toolCallId: event.toolCallId,
     data: compactRecord({
-      artifactId: event.artifactId,
-      actionType: event.actionType,
+      toolName: event.toolName,
       status: event.status,
       filePath: event.filePath,
       command: event.command,
@@ -214,87 +210,117 @@ export function traceExecutionEvent(event: ReactToolResultExecutionEvent): void 
       sha256: event.sha256,
       error: event.error,
       exitCode: event.commandPreview?.exitCode,
+      stdoutTail: event.commandPreview?.stdoutTail,
+      stderrTail: event.commandPreview?.stderrTail,
       truncated: event.commandPreview?.truncated,
     }),
   });
 }
 
-export function traceCoordinatorDecision(input: {
+export function traceToolRpcProgress(input: {
+  runId: string;
+  stepIndex: number;
+  commandId: string;
+  toolCallId: string;
+  toolName: string;
+  stream: string;
+  sequence: number;
+  delta: string;
+}): void {
+  toolResultTrace.record({
+    event: 'tool_rpc.progress',
+    runId: input.runId,
+    stepIndex: input.stepIndex,
+    actionId: input.commandId,
+    toolCallId: input.toolCallId,
+    data: compactRecord({
+      toolName: input.toolName,
+      stream: input.stream,
+      sequence: input.sequence,
+      deltaChars: input.delta.length,
+    }),
+  });
+}
+
+export function traceToolRpcResult(input: {
+  runId: string;
+  stepIndex: number;
+  commandId: string;
+  toolCallId: string;
+  toolName: string;
+  status: string;
+  summary: string;
+}): void {
+  toolResultTrace.record({
+    event: 'tool_rpc.result',
+    runId: input.runId,
+    stepIndex: input.stepIndex,
+    actionId: input.commandId,
+    toolCallId: input.toolCallId,
+    data: compactRecord({
+      toolName: input.toolName,
+      status: input.status,
+      summary: input.summary,
+    }),
+  });
+}
+
+export function traceToolRpcError(input: {
+  runId: string;
+  stepIndex: number;
+  commandId: string;
+  toolCallId: string;
+  toolName: string;
+  errorCode?: string;
+  message: string;
+}): void {
+  toolResultTrace.record({
+    event: 'tool_rpc.error',
+    runId: input.runId,
+    stepIndex: input.stepIndex,
+    actionId: input.commandId,
+    toolCallId: input.toolCallId,
+    data: compactRecord({
+      toolName: input.toolName,
+      errorCode: input.errorCode,
+      message: input.message,
+    }),
+  });
+}
+
+// 兼容旧 coordinator 的残留引用；agent 主链已不再使用这些事件。
+export function traceCoordinatorDecision(_input: {
   runId?: string;
   stepIndex?: number;
   actionId?: string;
   submissionId?: string;
   reason: string;
   data?: Record<string, unknown>;
-}): void {
-  toolResultTrace.record({
-    event: 'coordinator.decision',
-    runId: input.runId,
-    stepIndex: input.stepIndex,
-    actionId: input.actionId,
-    submissionId: input.submissionId,
-    data: compactRecord({
-      reason: input.reason,
-      ...(input.data ?? {}),
-    }),
-  });
-}
+}): void {}
 
-export function traceToolResultsPostStarted(submission: ReactToolResultPendingSubmission): void {
-  toolResultTrace.record({
-    event: 'tool_results.post.started',
-    runId: submission.runId,
-    stepIndex: submission.body.stepIndex,
-    submissionId: submission.body.submissionId,
-    data: toolResultPostData(submission.body),
-  });
-}
+export function traceToolResultsPostStarted(_submission: {
+  runId: string;
+  body: {
+    stepIndex: number;
+    submissionId: string;
+  };
+}): void {}
 
-export function traceToolResultsPostCompleted(input: {
+export function traceToolResultsPostCompleted(_input: {
   runId: string;
   stepIndex: number;
   submissionId: string;
   status: number;
-}): void {
-  toolResultTrace.record({
-    event: 'tool_results.post.completed',
-    runId: input.runId,
-    stepIndex: input.stepIndex,
-    submissionId: input.submissionId,
-    data: { status: input.status },
-  });
-}
+}): void {}
 
-export function traceToolResultsPostFailed(input: {
+export function traceToolResultsPostFailed(_input: {
   runId: string;
   stepIndex: number;
   submissionId: string;
   status?: number;
   responseText?: string;
   error?: unknown;
-}): void {
-  toolResultTrace.record({
-    event: 'tool_results.post.failed',
-    runId: input.runId,
-    stepIndex: input.stepIndex,
-    submissionId: input.submissionId,
-    data: compactRecord({
-      status: input.status,
-      responseText: input.responseText ? input.responseText.slice(0, 1000) : undefined,
-      error: input.error instanceof Error ? input.error.message : input.error ? String(input.error) : undefined,
-    }),
-  });
-}
-
-function toolResultPostData(body: ReactToolResultRequestBody): Record<string, unknown> {
-  return {
-    toolResultCount: body.toolResults.length,
-    toolCallIds: body.toolResults.map((item) => item.toolCallId),
-    statuses: body.toolResults.map((item) => item.status),
-    toolNames: body.toolResults.map((item) => item.toolName),
-    workspaceFileCount: body.workspaceSnapshot.fileCount,
-  };
-}
+}): void {}
 
 function appendWithLimit<T>(items: T[], next: T, limit: number): T[] {
   const appended = [...items, next];
@@ -317,10 +343,6 @@ function summarizeEvents(events: ToolResultTraceEvent[]): Record<string, unknown
       .filter((item) => item.event === 'sse.event')
       .map((item) => String(item.data?.event ?? 'unknown')),
   );
-  const decisions = events
-    .filter((item) => item.event === 'coordinator.decision')
-    .map((item) => item.data?.reason)
-    .filter(Boolean);
   const projectActionErrors = events
     .filter((item) => item.event === 'sse.event' && item.data?.event === 'project.action.action.error')
     .map((item) => compactRecord({
@@ -328,24 +350,22 @@ function summarizeEvents(events: ToolResultTraceEvent[]): Record<string, unknown
       code: item.data?.code,
       message: item.data?.message,
     }));
-  const postFailures = events
-    .filter((item) => item.event === 'tool_results.post.failed')
+  const toolRpcErrors = events
+    .filter((item) => item.event === 'tool_rpc.error')
     .map((item) => compactRecord({
       stepIndex: item.stepIndex,
-      submissionId: item.submissionId,
-      status: item.data?.status,
-      responseText: item.data?.responseText,
-      error: item.data?.error,
+      commandId: item.actionId,
+      toolCallId: item.toolCallId,
+      errorCode: item.data?.errorCode,
+      message: item.data?.message,
     }));
 
   return compactRecord({
     eventCount: events.length,
     byName,
     sseByName,
-    lastDecision: decisions.at(-1),
-    decisionCounts: countBy(decisions.map(String)),
     projectActionErrors,
-    postFailures,
+    toolRpcErrors,
     firstEventAt: events[0]?.isoTime,
     lastEventAt: events.at(-1)?.isoTime,
   });

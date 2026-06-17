@@ -17,7 +17,7 @@ public class AgentToolResultAcceptResult {
     private boolean duplicate;
     private String runId;
     private int stepIndex;
-    private String submissionId;
+    private String commandId;
     private AgentStepStatus stepStatus;
     private AgentStopReason stopReason;
 }

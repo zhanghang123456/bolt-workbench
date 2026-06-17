@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.react.state;
 
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.PendingToolCommandRegistry;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import java.util.ArrayList;
 import java.util.List;
@@ -25,11 +26,13 @@ public class AgentStepState {
     private List<AgentToolCallSnapshot> toolCalls = new ArrayList<>();
     @Builder.Default
     private Set<String> expectedToolCallIds = Set.of();
-    private String submissionId;
+    @Builder.Default
+    private List<String> finalCommandIds = List.of();
     private AgentToolResultBatch toolResultBatch;
     private AgentStopReason stopReason;
     private String failureCode;
     private String failureMessage;
+    private PendingToolCommandRegistry pendingToolCommandRegistry;
 
     /**
      * step 创建时立即落到 CREATED，避免出现未初始化状态。
@@ -39,14 +42,16 @@ public class AgentStepState {
             ChatMessage assistantToolCallMessage,
             List<AgentToolCallSnapshot> toolCalls,
             Set<String> expectedToolCallIds,
-            String submissionId) {
+            List<String> finalCommandIds,
+            PendingToolCommandRegistry pendingToolCommandRegistry) {
         return AgentStepState.builder()
                 .stepIndex(stepIndex)
                 .status(AgentStepStatus.CREATED)
                 .assistantToolCallMessage(assistantToolCallMessage)
                 .toolCalls(toolCalls == null ? List.of() : List.copyOf(toolCalls))
                 .expectedToolCallIds(expectedToolCallIds == null ? Set.of() : Set.copyOf(expectedToolCallIds))
-                .submissionId(submissionId)
+                .finalCommandIds(finalCommandIds == null ? List.of() : List.copyOf(finalCommandIds))
+                .pendingToolCommandRegistry(pendingToolCommandRegistry)
                 .build();
     }
 

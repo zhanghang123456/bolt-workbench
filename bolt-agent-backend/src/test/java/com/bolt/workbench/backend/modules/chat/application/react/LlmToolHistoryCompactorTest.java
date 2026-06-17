@@ -30,6 +30,7 @@ class LlmToolHistoryCompactorTest {
         setField("maxCommandStdoutChars", 40);
         setField("maxCommandStderrChars", 50);
         setField("maxUnknownToolFieldChars", 30);
+        setField("recentToolBlocksToPreserve", 1);
     }
 
     @Test
@@ -125,7 +126,34 @@ class LlmToolHistoryCompactorTest {
         assertNotNull(latestCall.getToolCalls());
         assertEquals("new-call", latestCall.getToolCalls().get(0).getToolCallId());
         assertEquals("new-call", latestResult.getToolResult().getToolCallId());
-        assertFalse(latestCall.getToolCalls().get(0).getArgumentsJson().contains("new full content"));
+        assertTrue(latestCall.getToolCalls().get(0).getArgumentsJson().contains("new full content"));
+        assertTrue(latestResult.getToolResult().getText().contains("Wrote src/New.ts"));
+    }
+
+    @Test
+    void shouldSummarizeOnlyOlderWriteFileContentOutsideRecentWindow() {
+        LlmPrompt compacted = compactor.compact(new LlmPrompt(null, List.of(
+                writeCall("older-call", "src/Older.ts", "older full content"),
+                writeResult("older-call", "success", "Wrote src/Older.ts"),
+                writeCall("recent-call", "src/Recent.ts", "recent full content"),
+                writeResult("recent-call", "success", "Wrote src/Recent.ts"))));
+
+        LlmPromptMessage recentCallMessage = compacted.getMessages().stream()
+                .filter(message -> message.getToolCalls() != null && !message.getToolCalls().isEmpty())
+                .findFirst()
+                .orElseThrow();
+        JsonNode recentArgs = readJson(recentCallMessage.getToolCalls().get(0).getArgumentsJson());
+
+        String summary = compacted.getMessages().stream()
+                .filter(message -> message.getRole() == LlmPromptRole.ASSISTANT && message.getContent() != null)
+                .map(LlmPromptMessage::getContent)
+                .filter(content -> content.contains("Earlier tool activity summary"))
+                .findFirst()
+                .orElseThrow();
+
+        assertTrue(summary.contains("path=src/Older.ts"));
+        assertTrue(summary.contains("bytes="));
+        assertEquals("recent full content", recentArgs.get("content").asText());
     }
 
     private LlmPromptMessage writeCall(String id, String path, String content) {
@@ -153,5 +181,13 @@ class LlmToolHistoryCompactorTest {
         Field field = LlmToolHistoryCompactor.class.getDeclaredField(name);
         field.setAccessible(true);
         field.set(compactor, value);
+    }
+
+    private JsonNode readJson(String text) {
+        try {
+            return objectMapper.readTree(text);
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
     }
 }

@@ -1,11 +1,15 @@
 package com.bolt.workbench.backend.modules.chat.application.react.state;
 
 import com.bolt.workbench.backend.common.exception.InvalidRequestException;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.PendingToolCommandRegistry;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolResultIngestResult;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolResultIngestStatus;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolRpcFinalCommand;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
@@ -13,10 +17,10 @@ import reactor.core.publisher.Sinks;
  * 在单个 `/api/chat` 运行期间维护 observation 等待点与 step 快照，避免主链路写成共享静态变量。
  */
 @Getter
+@Slf4j
 public class AgentRunSession {
 
     private final AgentRunState runState;
-    private final Set<String> acceptedToolResultKeys = new HashSet<>();
     private Integer waitingStepIndex;
     private Sinks.One<AgentToolResultBatch> waitingToolResultSink;
 
@@ -38,33 +42,37 @@ public class AgentRunSession {
             int stepIndex,
             ChatMessage assistantToolCallMessage,
             List<AgentToolCallSnapshot> toolCalls,
-            Set<String> expectedToolCallIds,
-            String submissionId) {
+            java.util.Set<String> expectedToolCallIds,
+            List<String> finalCommandIds,
+            PendingToolCommandRegistry pendingToolCommandRegistry) {
         AgentStepState stepState = AgentStepState.created(
                 stepIndex,
                 assistantToolCallMessage,
                 toolCalls,
                 expectedToolCallIds,
-                submissionId);
+                finalCommandIds,
+                pendingToolCommandRegistry);
         runState.addStep(stepState);
         return stepState;
     }
 
     /**
-     * 规划阶段结束后回填 assistant tool-call message / tool ids / submissionId，避免等待 tool results 前丢失 step 快照。
+     * 规划阶段结束后回填 assistant tool-call message / tool ids / final command ids，避免等待 Tool RPC 结果前丢失 step 快照。
      */
     public synchronized AgentStepState updateStepPlan(
             int stepIndex,
             ChatMessage assistantToolCallMessage,
             List<AgentToolCallSnapshot> toolCalls,
-            Set<String> expectedToolCallIds,
-            String submissionId) {
+            java.util.Set<String> expectedToolCallIds,
+            List<String> finalCommandIds,
+            PendingToolCommandRegistry pendingToolCommandRegistry) {
         AgentStepState current = requireStep(stepIndex);
         AgentStepState updated = current.toBuilder()
                 .assistantToolCallMessage(assistantToolCallMessage)
                 .toolCalls(toolCalls == null ? List.of() : List.copyOf(toolCalls))
                 .expectedToolCallIds(expectedToolCallIds == null ? Set.of() : Set.copyOf(expectedToolCallIds))
-                .submissionId(submissionId)
+                .finalCommandIds(finalCommandIds == null ? List.of() : List.copyOf(finalCommandIds))
+                .pendingToolCommandRegistry(pendingToolCommandRegistry)
                 .build();
         runState.getSteps().set(stepIndex - 1, updated);
         return updated;
@@ -81,50 +89,52 @@ public class AgentRunSession {
         return waitingToolResultSink.asMono();
     }
 
-    /**
-     * tool results 只允许命中当前等待中的 step，并按 runId+stepIndex+submissionId 做幂等。
-     */
-    public synchronized AgentToolResultAcceptResult acceptToolResults(AgentToolResultBatch toolResultBatch) {
-        if (toolResultBatch == null) {
-            throw new InvalidRequestException("toolResultBatch is required");
+    public synchronized ToolResultIngestResult acceptToolRpcFinalCommand(ToolRpcFinalCommand finalCommand) {
+        if (finalCommand == null || finalCommand.getStepIndex() <= 0) {
+            throw new InvalidRequestException("tool rpc final command is required");
         }
-        int stepIndex = toolResultBatch.getStepIndex();
-        AgentStepState stepState = requireStep(stepIndex);
-        String toolResultKey = stepKey(stepIndex, toolResultBatch.getSubmissionId());
-        if (acceptedToolResultKeys.contains(toolResultKey)) {
-            return AgentToolResultAcceptResult.builder()
-                    .duplicate(true)
-                    .runId(runState.getRunId())
-                    .stepIndex(stepIndex)
-                    .submissionId(toolResultBatch.getSubmissionId())
-                    .stepStatus(stepState.getStatus())
-                    .stopReason(stepState.getStopReason())
+        AgentStepState stepState = requireStep(finalCommand.getStepIndex());
+        PendingToolCommandRegistry pendingRegistry = stepState.getPendingToolCommandRegistry();
+        if (pendingRegistry == null) {
+            throw new InvalidRequestException("current step is not waiting for Tool RPC results");
+        }
+        if (waitingStepIndex == null || waitingToolResultSink == null || waitingStepIndex != finalCommand.getStepIndex()) {
+            if (stepState.getToolResultBatch() != null) {
+                return pendingRegistry.accept(finalCommand);
+            }
+            return ToolResultIngestResult.builder()
+                    .status(ToolResultIngestStatus.LATE)
+                    .commandId(finalCommand.getCommandId())
+                    .runId(finalCommand.getRunId())
+                    .stepIndex(finalCommand.getStepIndex())
+                    .toolCallId(finalCommand.getToolCallId())
+                    .toolName(finalCommand.getToolName())
+                    .reason("step is no longer waiting for Tool RPC results")
                     .build();
         }
         if (runState.isTerminal()) {
-            throw new InvalidRequestException("chat run is already terminal");
+            return ToolResultIngestResult.builder()
+                    .status(ToolResultIngestStatus.LATE)
+                    .commandId(finalCommand.getCommandId())
+                    .runId(finalCommand.getRunId())
+                    .stepIndex(finalCommand.getStepIndex())
+                    .toolCallId(finalCommand.getToolCallId())
+                    .toolName(finalCommand.getToolName())
+                    .reason("chat run is already terminal")
+                    .build();
         }
-        if (waitingStepIndex == null || waitingToolResultSink == null || waitingStepIndex != stepIndex) {
-            throw new InvalidRequestException("tool results step does not match current waiting step");
+        ToolResultIngestResult ingestResult = pendingRegistry.accept(finalCommand);
+        if (ingestResult.getStatus() == ToolResultIngestStatus.COMPLETED && ingestResult.getCompletedBatch() != null) {
+            stepState.markCompleted(ingestResult.getCompletedBatch(), null);
+            waitingStepIndex = null;
+            Sinks.One<AgentToolResultBatch> sink = waitingToolResultSink;
+            waitingToolResultSink = null;
+            Sinks.EmitResult emitResult = sink.tryEmitValue(ingestResult.getCompletedBatch());
+            if (emitResult.isFailure()) {
+                throw new InvalidRequestException("tool result batch has already been consumed");
+            }
         }
-        validateToolResultBatch(stepState, toolResultBatch);
-        acceptedToolResultKeys.add(toolResultKey);
-        stepState.markCompleted(toolResultBatch, null);
-        waitingStepIndex = null;
-        Sinks.One<AgentToolResultBatch> sink = waitingToolResultSink;
-        waitingToolResultSink = null;
-        Sinks.EmitResult emitResult = sink.tryEmitValue(toolResultBatch);
-        if (emitResult.isFailure()) {
-            throw new InvalidRequestException("tool result batch has already been consumed");
-        }
-        return AgentToolResultAcceptResult.builder()
-                .duplicate(false)
-                .runId(runState.getRunId())
-                .stepIndex(stepIndex)
-                .submissionId(toolResultBatch.getSubmissionId())
-                .stepStatus(stepState.getStatus())
-                .stopReason(stepState.getStopReason())
-                .build();
+        return ingestResult;
     }
 
     /**
@@ -148,6 +158,32 @@ public class AgentRunSession {
         }
     }
 
+    public synchronized void signalToolRpcFailure(String failureMessage) {
+        Integer stepIndex = waitingStepIndex == null ? runState.getCurrentStepIndex() : waitingStepIndex;
+        if (stepIndex == null || runState.isTerminal()) {
+            return;
+        }
+        AgentStepState stepState = requireStep(stepIndex);
+        List<String> commandIds = stepState.getFinalCommandIds() == null ? List.of() : stepState.getFinalCommandIds();
+        if (commandIds.isEmpty()) {
+            log.warn(
+                    "tool.command.cancelled commandId=unknown runId={} stepIndex={} reason={}",
+                    runState.getRunId(),
+                    stepIndex,
+                    failureMessage);
+        } else {
+            for (String commandId : commandIds) {
+                log.warn(
+                        "tool.command.cancelled commandId={} runId={} stepIndex={} reason={}",
+                        commandId,
+                        runState.getRunId(),
+                        stepIndex,
+                        failureMessage);
+            }
+        }
+        failRun(stepIndex, AgentStopReason.RUNTIME_ERROR, "tool_rpc_executor_disconnected", failureMessage);
+    }
+
     /**
      * 当前 step 完成后可补写 stop reason，供 assistant_final / max_steps_reached 终态复用。
      */
@@ -166,37 +202,6 @@ public class AgentRunSession {
      */
     public synchronized AgentStepState getStep(int stepIndex) {
         return requireStep(stepIndex);
-    }
-
-    /**
-     * 以固定 key 生成幂等标识，避免在多个入口重复拼接规则。
-     */
-    private String stepKey(int stepIndex, String submissionId) {
-        return runState.getRunId() + ":" + stepIndex + ":" + submissionId;
-    }
-
-    private void validateToolResultBatch(AgentStepState stepState, AgentToolResultBatch toolResultBatch) {
-        if (stepState == null || toolResultBatch == null) {
-            return;
-        }
-        if (stepState.getSubmissionId() != null && !stepState.getSubmissionId().equals(toolResultBatch.getSubmissionId())) {
-            throw new InvalidRequestException("submissionId does not match current waiting step");
-        }
-        Set<String> expectedToolCallIds = stepState.getExpectedToolCallIds();
-        if (expectedToolCallIds == null || expectedToolCallIds.isEmpty()) {
-            return;
-        }
-        Set<String> submittedToolCallIds = new HashSet<>();
-        if (toolResultBatch.getToolResults() != null) {
-            for (AgentToolResultItem item : toolResultBatch.getToolResults()) {
-                if (item != null && item.getToolCallId() != null && !item.getToolCallId().isBlank()) {
-                    submittedToolCallIds.add(item.getToolCallId());
-                }
-            }
-        }
-        if (!submittedToolCallIds.equals(expectedToolCallIds)) {
-            throw new InvalidRequestException("toolCallIds do not match current waiting step");
-        }
     }
 
     /**

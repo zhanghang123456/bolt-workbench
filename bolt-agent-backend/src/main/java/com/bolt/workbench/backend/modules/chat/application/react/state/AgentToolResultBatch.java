@@ -8,7 +8,7 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 
 /**
- * 收口一次批量 tool result 上报，避免主链路直接依赖 Web DTO。
+ * 收敛单个 step 的最终 tool result batch，供下一轮 LLM 续步直接消费。
  */
 @Getter
 @Builder
@@ -17,8 +17,12 @@ import lombok.NoArgsConstructor;
 public class AgentToolResultBatch {
 
     private int stepIndex;
-    private String submissionId;
-    private List<AgentToolResultItem> toolResults;
+    @Builder.Default
+    private List<String> expectedToolCallIds = List.of();
+    @Builder.Default
+    private List<String> finalCommandIds = List.of();
+    @Builder.Default
+    private List<AgentToolResultItem> toolResults = List.of();
     private Map<String, Object> workspaceSnapshot;
     private Map<String, Object> previewState;
     private String clientTimestamp;

@@ -23,7 +23,7 @@ public class ToolCallFailureResult {
     private Map<String, Object> safeArgumentsSummary = Map.of();
 
     /**
-     * 只有输入层错误允许后端自动合成 tool result，真实工具执行失败仍走 tool-results POST 闭环。
+     * 只有输入层错误允许后端自动合成 tool result，真实工具执行失败仍走 Tool RPC final result 闭环。
      */
     public boolean shouldAutoToolResult() {
         return category == ToolCallFailureCategory.INPUT_SCHEMA_ERROR

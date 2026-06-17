@@ -7,12 +7,13 @@ import com.bolt.workbench.backend.modules.chat.application.react.projectaction.R
 import com.bolt.workbench.backend.modules.chat.application.react.projectaction.ReActProjectActionSession;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSessionRegistry;
-import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultAcceptResult;
-import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultIngestService;
-import com.bolt.workbench.backend.modules.chat.application.react.toolresult.AgentToolResultSubmitCommand;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolCommandDispatcher;
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolResultIngestor;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -26,8 +27,9 @@ public class DefaultReActAgent implements ReActAgent {
 
     private final ReActLoopRunner reActLoopRunner;
     private final AgentRunSessionRegistry agentRunSessionRegistry;
-    private final AgentToolResultIngestService agentToolResultIngestService;
     private final ReActProjectActionBridge reActProjectActionBridge;
+    private final ToolCommandDispatcher toolCommandDispatcher;
+    private final ToolResultIngestor toolResultIngestor;
 
     @Override
     public Flux<ChatStreamEvent> run(ReActAgentRequest request) {
@@ -39,6 +41,8 @@ public class DefaultReActAgent implements ReActAgent {
                 request.getTraceId(),
                 runId,
                 request.getExecutionState());
+        Map<String, com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult> syntheticFailuresByToolCallId =
+                new LinkedHashMap<>();
         ReActExecutionContext reactExecutionContext = ReActExecutionContext.builder()
                 .traceId(request.getTraceId())
                 .command(request.getCommand())
@@ -51,17 +55,24 @@ public class DefaultReActAgent implements ReActAgent {
                 .llmStreamFactory(request.getLlmStreamFactory())
                 .continuationPlanner(request.getContinuationPlanner())
                 .supplementalEventMapper(projectActionSession::onLlmStreamEvent)
-                .autoObservationFailureExtractor(projectActionSession::takeAutoObservationFailure)
+                .autoObservationFailureExtractor(event -> {
+                    var failure = projectActionSession.takeAutoObservationFailure(event);
+                    if (failure != null) {
+                        String toolCallId = failure.getToolCallId() == null ? failure.getActionId() : failure.getToolCallId();
+                        if (toolCallId != null) {
+                            syntheticFailuresByToolCallId.put(toolCallId, failure);
+                        }
+                    }
+                    return failure;
+                })
+                .toolCommandDispatcher(toolCommandDispatcher)
+                .toolResultIngestor(toolResultIngestor)
                 .stopReasonRecorder(request.getExecutionState()::setReactStopReason)
                 .cancellationSignalSupplier(request.getCancellationSignalSupplier())
+                .syntheticFailuresByToolCallId(syntheticFailuresByToolCallId)
                 .build();
         return reActLoopRunner.run(reactExecutionContext)
                 .doFinally(signalType -> agentRunSessionRegistry.remove(runKey));
-    }
-
-    @Override
-    public AgentToolResultAcceptResult submitToolResults(AgentToolResultSubmitCommand command) {
-        return agentToolResultIngestService.ingest(command);
     }
 
     public static int resolveReactMaxSteps(ChatExecutionCommand command) {

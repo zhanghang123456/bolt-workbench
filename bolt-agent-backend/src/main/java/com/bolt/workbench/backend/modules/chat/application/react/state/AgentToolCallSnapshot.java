@@ -16,4 +16,5 @@ public class AgentToolCallSnapshot {
 
     private String toolCallId;
     private String toolName;
+    private String commandId;
 }

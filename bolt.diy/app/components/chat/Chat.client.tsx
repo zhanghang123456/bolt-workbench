@@ -10,17 +10,19 @@ import { description, useChatHistory } from '~/lib/persistence';
 import { buildArtifactPlaceholderMessage, importStarterTemplate } from '~/lib/runtime/starter-template-importer';
 import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
 import {
-  clearToolResultExecutionEvents,
-  ReactToolResultCoordinator,
-  recordToolResultExecutionEvent,
-  type ReactToolResultPendingSubmission,
-} from '~/lib/runtime/react-tool-result-coordinator';
-import {
   applyExecutionEventToAgentRunViewState,
+  applyToolErrorToAgentRunViewState,
+  applyToolProgressToAgentRunViewState,
+  applyToolResultToAgentRunViewState,
   createInitialAgentRunViewState,
   reduceAgentRunViewState,
   type AgentRunViewState,
 } from '~/lib/runtime/react-step-state';
+import { saveAllFilesWithChecks } from '~/lib/runtime/tool-rpc/unsaved-file-auto-saver';
+import { ToolRpcClient } from '~/lib/runtime/tool-rpc/tool-rpc-client';
+import { WebContainerExecutor } from '~/lib/runtime/tool-rpc/webcontainer-executor';
+import type { ToolRpcErrorEnvelope, ToolRpcFinalEnvelope, ToolRpcProgressNotification } from '~/lib/runtime/tool-rpc/protocol';
+import { AutoSaveError } from '~/lib/runtime/tool-rpc/types';
 import { chatStore } from '~/lib/stores/chat';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROMPT_COOKIE_KEY, PROVIDER_LIST } from '~/utils/constants';
@@ -49,9 +51,9 @@ import {
   traceExecutionEvent,
   traceProjectActionEffect,
   traceSseEvent,
-  traceToolResultsPostCompleted,
-  traceToolResultsPostFailed,
-  traceToolResultsPostStarted,
+  traceToolRpcError,
+  traceToolRpcProgress,
+  traceToolRpcResult,
 } from '~/lib/runtime/tool-result-trace';
 
 const logger = createScopedLogger('Chat');
@@ -122,7 +124,6 @@ export const ChatImpl = memo(
     const [imageDataList, setImageDataList] = useState<string[]>([]);
     const [searchParams, setSearchParams] = useSearchParams();
     const [fakeLoading, setFakeLoading] = useState(false);
-    const files = useStore(workbenchStore.files);
     const [designScheme, setDesignScheme] = useState<DesignScheme>(defaultDesignScheme);
     const actionAlert = useStore(workbenchStore.alert);
     const deployAlert = useStore(workbenchStore.deployAlert);
@@ -146,7 +147,8 @@ export const ChatImpl = memo(
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const currentRunIdRef = useRef<string | undefined>(undefined);
     const cancelledRunIdsRef = useRef<Set<string>>(new Set());
-    const toolResultCoordinatorRef = useRef<ReactToolResultCoordinator | null>(null);
+    const toolRpcClientRef = useRef<ToolRpcClient | null>(null);
+    const toolRpcExecutorRef = useRef<WebContainerExecutor | null>(null);
     const [agentRunViewState, setAgentRunViewState] = useState<AgentRunViewState>(() => createInitialAgentRunViewState());
     const [agentStepPanelOpen, setAgentStepPanelOpen] = useState(false);
 
@@ -173,21 +175,10 @@ export const ChatImpl = memo(
           }
           return next;
         });
-        const submission = ensureToolResultCoordinator().onChatEvent(event);
-        if (submission) {
-          void submitToolResults(submission).catch((submitError) => {
-            logger.error('tool result submit failed', submitError);
-          });
-        }
       },
       onReset: () => {
-        const previousRunId = currentRunIdRef.current;
-        if (previousRunId) {
-          clearToolResultExecutionEvents(previousRunId);
-          ensureToolResultCoordinator().resetRun(previousRunId);
-        } else {
-          ensureToolResultCoordinator().resetRun();
-        }
+        toolRpcClientRef.current?.disconnect();
+        currentRunIdRef.current = undefined;
         setAgentRunViewState(createInitialAgentRunViewState());
         setAgentStepPanelOpen(false);
       },
@@ -199,65 +190,76 @@ export const ChatImpl = memo(
       installToolResultTraceGlobal();
     }, []);
 
-    const ensureToolResultCoordinator = useCallback(() => {
-      if (toolResultCoordinatorRef.current == null) {
-        toolResultCoordinatorRef.current = new ReactToolResultCoordinator();
+    const ensureToolRpcExecutor = useCallback(() => {
+      if (toolRpcExecutorRef.current == null) {
+        toolRpcExecutorRef.current = new WebContainerExecutor();
       }
-      return toolResultCoordinatorRef.current;
+
+      return toolRpcExecutorRef.current;
     }, []);
 
-    const submitToolResults = useCallback(
-      async (submission: ReactToolResultPendingSubmission) => {
-        traceToolResultsPostStarted(submission);
-        let response: Response;
+    const handleToolProgress = useCallback((notification: ToolRpcProgressNotification) => {
+      traceToolRpcProgress({
+        runId: notification.params.runId,
+        stepIndex: notification.params.stepIndex,
+        commandId: notification.params.commandId,
+        toolCallId: notification.params.toolCallId,
+        toolName: notification.params.toolName,
+        stream: notification.params.stream,
+        sequence: notification.params.sequence,
+        delta: notification.params.delta,
+      });
+      setAgentRunViewState((current) => applyToolProgressToAgentRunViewState(current, notification));
+    }, []);
 
-        try {
-          response = await fetch(`/api/chat/runs/${encodeURIComponent(submission.runId)}/tool-results`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(submission.body),
-          });
-        } catch (fetchError) {
-          traceToolResultsPostFailed({
-            runId: submission.runId,
-            stepIndex: submission.body.stepIndex,
-            submissionId: submission.body.submissionId,
-            error: fetchError,
-          });
-          throw fetchError;
-        }
-
-        if (!response.ok) {
-          const responseText = await response.text().catch(() => '');
-          traceToolResultsPostFailed({
-            runId: submission.runId,
-            stepIndex: submission.body.stepIndex,
-            submissionId: submission.body.submissionId,
-            status: response.status,
-            responseText,
-          });
-
-          if (response.status === 400 && responseText.includes('submissionId does not match current waiting step')) {
-            ensureToolResultCoordinator().markSubmissionStale(submission.runId, submission.body.submissionId);
-            logger.warn('Ignoring stale tool result submission', {
-              runId: submission.runId,
-              submissionId: submission.body.submissionId,
-            });
-            return;
-          }
-
-          throw new Error(`Tool result submit failed: HTTP ${response.status}`);
-        }
-
-        traceToolResultsPostCompleted({
-          runId: submission.runId,
-          stepIndex: submission.body.stepIndex,
-          submissionId: submission.body.submissionId,
-          status: response.status,
+    const handleToolFinal = useCallback((envelope: ToolRpcFinalEnvelope) => {
+      if ('result' in envelope) {
+        traceToolRpcResult({
+          runId: envelope.result.runId,
+          stepIndex: envelope.result.stepIndex,
+          commandId: envelope.result.commandId,
+          toolCallId: envelope.result.toolCallId,
+          toolName: envelope.result.toolName,
+          status: envelope.result.status,
+          summary: envelope.result.summary,
         });
-        ensureToolResultCoordinator().markSubmissionCompleted(submission.runId, submission.body.submissionId);
+        setAgentRunViewState((current) => applyToolResultToAgentRunViewState(current, envelope));
+      } else {
+        const errorEnvelope = envelope as ToolRpcErrorEnvelope;
+        const data = errorEnvelope.error.data;
+
+        if (data?.commandId && data.runId && typeof data.stepIndex === 'number' && data.toolCallId && data.toolName) {
+          traceToolRpcError({
+            runId: data.runId,
+            stepIndex: data.stepIndex,
+            commandId: data.commandId,
+            toolCallId: data.toolCallId,
+            toolName: data.toolName,
+            errorCode: data.errorCode,
+            message: errorEnvelope.error.message,
+          });
+        }
+
+        setAgentRunViewState((current) => applyToolErrorToAgentRunViewState(current, errorEnvelope));
+      }
+    }, []);
+
+    const connectToolRpc = useCallback(
+      (runId: string) => {
+        if (!runId) {
+          return;
+        }
+
+        toolRpcClientRef.current?.disconnect();
+        const client = new ToolRpcClient({
+          executor: ensureToolRpcExecutor(),
+          onProgress: handleToolProgress,
+          onFinal: handleToolFinal,
+        });
+        toolRpcClientRef.current = client;
+        client.connect(runId);
       },
-      [ensureToolResultCoordinator],
+      [ensureToolRpcExecutor, handleToolFinal, handleToolProgress],
     );
 
     useEffect(() => {
@@ -342,6 +344,38 @@ export const ChatImpl = memo(
       [buildChatRequestBody, startBoltChatStream],
     );
 
+    const ensureRunReady = useCallback(async () => {
+      try {
+        await saveAllFilesWithChecks({ reason: 'before-run' });
+        return true;
+      } catch (saveError) {
+        if (saveError instanceof AutoSaveError) {
+          workbenchStore.actionAlert.set({
+            type: 'error',
+            title: 'Auto Save Failed',
+            description: 'Unable to save files before starting the agent run.',
+            content: `reason=${saveError.details.reason}\nfailedFiles=${(saveError.details.failedFiles ?? []).join(', ')}`,
+          });
+          setFakeLoading(false);
+          return false;
+        }
+
+        throw saveError;
+      }
+    }, []);
+
+    const startChatRun = useCallback(
+      async (nextMessages: Message[]) => {
+        const ready = await ensureRunReady();
+        if (!ready) {
+          return false;
+        }
+        await startTypedChat(nextMessages);
+        return true;
+      },
+      [ensureRunReady, startTypedChat],
+    );
+
     const setMessages = useCallback((next: Message[] | ((current: Message[]) => Message[])) => {
       setMessagesState((current) => {
         const resolved = typeof next === 'function' ? next(current) : next;
@@ -394,12 +428,12 @@ export const ChatImpl = memo(
         };
         const nextMessages = [...messagesRef.current, nextMessage];
         setMessages(nextMessages);
-        void startTypedChat(nextMessages).catch((streamError) => {
+        void startChatRun(nextMessages).catch((streamError) => {
           logger.error('typed SSE v2 chat stream failed', streamError);
           setFakeLoading(false);
         });
       },
-      [setMessages, startTypedChat],
+      [setMessages, startChatRun],
     );
     useEffect(() => {
       const prompt = searchParams.get('prompt');
@@ -408,13 +442,19 @@ export const ChatImpl = memo(
 
       if (prompt) {
         setSearchParams({});
-        runAnimation();
-        append({
-          role: 'user',
-          content: buildUserMessageContent(prompt),
-        });
+        void (async () => {
+          const ready = await ensureRunReady();
+          if (!ready) {
+            return;
+          }
+          runAnimation();
+          append({
+            role: 'user',
+            content: buildUserMessageContent(prompt),
+          });
+        })();
       }
-    }, [model, provider, searchParams]);
+    }, [append, ensureRunReady, model, provider, searchParams, setSearchParams]);
 
     const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
 
@@ -424,65 +464,34 @@ export const ChatImpl = memo(
      */
     useProjectActionEventsV2(chatStreamEvents, {
       onArtifactOpened: appendProjectActionArtifactPlaceholder,
-      onEffect: (effect) => {
-        traceProjectActionEffect(effect);
-        if (
-          effect.kind === 'fileOpen' ||
-          effect.kind === 'fileStream' ||
-          effect.kind === 'fileClose' ||
-          effect.kind === 'shellAction' ||
-          effect.kind === 'startAction'
-        ) {
-          ensureToolResultCoordinator().onProjectAction(
-            effect.runId,
-            effect.actionId,
-            effect.kind === 'shellAction' || effect.kind === 'startAction'
-              ? 'project_run_command'
-              : 'project_write_file',
-          );
-        }
-      },
+      onEffect: traceProjectActionEffect,
     });
 
     useEffect(() => {
       if (currentStreamRunId) {
         currentRunIdRef.current = currentStreamRunId;
-        ensureToolResultCoordinator().updateRuntimeSnapshot(currentStreamRunId, {
-          workspaceFiles: Object.keys(files ?? {}),
-          previewState: {
-            previews: workbenchStore.previews.get().map((preview) => ({
-              port: preview.port,
-              ready: preview.ready,
-              baseUrl: preview.baseUrl,
-            })),
-          },
-        });
+        connectToolRpc(currentStreamRunId);
       }
-    }, [currentStreamRunId, ensureToolResultCoordinator, files]);
+    }, [connectToolRpc, currentStreamRunId]);
+
+    useEffect(() => {
+      return () => {
+        toolRpcClientRef.current?.disconnect();
+      };
+    }, []);
 
     useEffect(() => {
       const unsubscribe = workbenchStore.subscribeExecution((event) => {
         traceExecutionEvent(event);
-        recordToolResultExecutionEvent(event);
         setAgentRunViewState((current) => applyExecutionEventToAgentRunViewState(current, event));
-        const submission = ensureToolResultCoordinator().onExecutionEvent(event);
-        if (submission) {
-          void submitToolResults(submission).catch((submitError) => {
-            logger.error('tool result submit failed', submitError);
-          });
-        }
       });
 
       return unsubscribe;
-    }, [ensureToolResultCoordinator, submitToolResults]);
+    }, []);
 
     useEffect(() => {
       if (!error) {
         return;
-      }
-
-      if (currentRunIdRef.current) {
-        ensureToolResultCoordinator().markRunFailed(currentRunIdRef.current);
       }
 
       setLlmErrorAlert({
@@ -492,7 +501,7 @@ export const ChatImpl = memo(
         provider: provider.name,
         errorType: error.retryable === false ? 'unknown' : 'network',
       });
-    }, [ensureToolResultCoordinator, error, provider.name]);
+    }, [error, provider.name]);
 
     useEffect(() => {
       if (!streamUsage) {
@@ -540,7 +549,6 @@ export const ChatImpl = memo(
       // 先通知后端写入 Redis cancel 信号，再中断浏览器本地 stream。
       if (runId && !cancelledRunIdsRef.current.has(runId)) {
         cancelledRunIdsRef.current.add(runId);
-        ensureToolResultCoordinator().markRunCancelled(runId);
         fetch(`/api/chat/runs/${encodeURIComponent(runId)}/cancel`, { method: 'POST', keepalive: true }).catch(
           (error) => {
             logger.warn('Failed to request chat run cancellation', error);
@@ -735,6 +743,11 @@ export const ChatImpl = memo(
 
         const elementInfo = `<div class=\"__boltSelectedElement__\" data-element='${JSON.stringify(selectedElement)}'>${JSON.stringify(`${selectedElement.displayText}`)}</div>`;
         finalMessageContent = messageContent + elementInfo;
+      }
+
+      const ready = await ensureRunReady();
+      if (!ready) {
+        return;
       }
 
       runAnimation();

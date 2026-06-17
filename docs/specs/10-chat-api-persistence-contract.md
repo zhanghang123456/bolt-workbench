@@ -122,18 +122,42 @@ X-Bolt-Chat-Stream: v2
 - streaming cancellation 轮询应顺序 offload，并收敛成单次终止信号；不要用可堆积的并发 interval 错误流表示取消。
 - Redis 不可用时，不得导致已创建 PostgreSQL run 永远无法进入终态。
 
-### Continuation
+### Continuation and Tool RPC
 
 - 当主模型返回 `finishReason=length` 时，不得过早输出 final usage / done 并标记 completed。
 - 应按 continuation 策略继续生成，直到非 length 或达到最大 segment 限制。
 - continuation 续写必须复用同一 ChatRun，并累计 usage。
 - continuation 续写段不得重新调用 `ContextPreparationApplicationService`；复用第一次 context preparation 产物。
 - build/native 模式下，当主模型返回 `finishReason=tool_calls` 时，不得直接等价为业务完成。
-- native build 的唯一闭环语义是“assistant(toolExecutionRequests) -> 前端真实执行 -> `POST /api/chat/runs/{runId}/tool-results` -> 后端用 `ToolExecutionResultMessage[]` 续步或收口”；不得再以 manifest gate 或 required-files gate 判定 `run.completed`。
-- step state 必须保存 assistant tool-call message、expected `toolCallId` 集合与 `submissionId`；不再保存 observation 文本回灌摘要。
-- ReAct 续轮进入 LLM 前必须使用 model-facing tool history 压缩：原始 run state / UI / 持久化记录保留完整 tool arguments/result，`LlmPrompt` 中的 `project_write_file.content`、长 stdout/stderr 与早期工具历史只保留结构化摘要；最近一组 tool call/result 仍保持 provider tool-calling 配对。
+- native build 的唯一闭环语义是“assistant(tool calls) -> WebSocket `/api/chat/tool-rpc` 下发 `tool/execute` -> 前端真实执行 -> JSON-RPC `result/error` -> 后端按整批 Tool RPC final result 续步或收口”；不得再以 manifest gate、required files gate 或旧 HTTP `POST /api/chat/runs/{runId}/tool-results` 判定 `run.completed`。
+- `POST /api/chat/runs/{runId}/tool-results` 在目标态只允许返回 disabled；不得再写入 tool result、不得再推进任何 run，也不得作为 fallback。
+- step state 必须保存 assistant tool-call message、expected `toolCallId` 集合与 `finalCommandIds`；`commandId` 是 Tool RPC 主闭环、日志与去重判定的唯一主关联键，不再使用 `submissionId` 推进主闭环。
+- ReAct 续轮进入 LLM 前必须使用 model-facing tool history 压缩：原始 run state / UI 保留完整最新工具参数与结果，`LlmPrompt` 中较早工具历史的 `project_write_file.content`、长 stdout/stderr 与早期工具历史只保留结构化摘要；最近一组 tool call/result 保持 provider tool-calling 配对且保留原始 `project_write_file.content`。
 - validator 拒绝时直接生成同一 `toolCallId` 的 synthetic tool result，并在后端立即续步；不进入等待前端回传。
 - 未显式传入正数 `maxLlmSteps` 时，ReAct 主路径默认最多执行 50 个 LLM step；前端默认不再发送该参数，默认值由后端统一控制。
+
+### Tool RPC observability and persistence boundary
+
+- 后端 Tool RPC 关键日志至少覆盖：
+  - `executor.ready`
+  - `executor.disconnected`
+  - `tool.command.created`
+  - `tool.command.dispatched`
+  - `tool.command.timeout`
+  - `tool.command.cancelled`
+  - `tool.result.received`
+  - `tool.result.accepted`
+  - `tool.result.duplicate`
+  - `tool.result.late`
+  - `tool.result.rejected`
+  - `tool.step.batch_completed`
+  - `tool.step.resume`
+- 上述日志必须携带 `commandId`；若事件天然对应多条命令（如 step batch），至少输出 `commandIds` 集合。
+- `tool.result.duplicate` 与 `tool.result.late` 日志级别固定为 `WARN`；`tool.result.rejected` 固定为 `ERROR`；不得降到 `INFO/DEBUG`。
+- 当前后端以 WebSocket 断连和命令超时作为 executor 失联观测事实；未单独维护 heartbeat-only 持久化事实。
+- `project_write_file.content` 只允许保留在运行态和最近工具历史窗口，不得进入长期持久化 metadata。
+- `project_run_command` 的 stdout/stderr 只允许保留 tail/摘要进入运行态 tool result；长期持久化不得保存完整 stdout/stderr。
+- assistant message / run metadata 持久化只允许保存 tool 安全摘要，例如 `filePaths`、`contentHashes`、`validationCodes`、`toolSchemaHash`；不得保存完整工具参数、完整文件内容或完整命令输出。
 
 ## Required Regression Checks
 
@@ -147,8 +171,8 @@ X-Bolt-Chat-Stream: v2
 - provider/credential 错误进入失败路径，错误结构兼容，partial message 策略正确。
 - cancellation flag 可把 run 标记为 `CANCELLED`，释放 runtime state，并输出取消 metadata/error。
 - `finishReason=length` 续写保持同一 run，不提前 completed，最终 assistant message 只保存一次，usage 累计。
-- build/native 下 `tool-results` 回传是续步与收口唯一事实来源；不得再依赖 manifest 或 required files gate。
-- `/api/chat/runs/{runId}/observations` 不再存在；前端默认只访问 `/api/chat/runs/{runId}/tool-results`。
+- build/native 下 WebSocket Tool RPC final result 是续步与收口唯一事实来源；不得再依赖 manifest、required files gate 或旧 `tool-results` POST。
+- `/api/chat/runs/{runId}/observations` 不再存在；`/api/chat/runs/{runId}/tool-results` 只允许返回 disabled。
 - 数据库事实链路无孤儿 run、孤儿 message。
 
 ## Forbidden Patterns

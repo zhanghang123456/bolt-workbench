@@ -221,6 +221,8 @@ class DefaultChatPersistenceOrchestratorTest {
         assertEquals(List.of("src/App.tsx"), metadataCaptor.getValue().get("filePaths"));
         assertEquals(List.of("content-hash"), metadataCaptor.getValue().get("contentHashes"));
         assertEquals("schema-hash", metadataCaptor.getValue().get("toolSchemaHash"));
+        org.assertj.core.api.Assertions.assertThat(metadataCaptor.getValue())
+                .doesNotContainKeys("content", "stdout", "stderr", "stdoutTail", "stderrTail");
         org.assertj.core.api.Assertions.assertThat(metadataCaptor.getValue().toString())
                 .doesNotContain("complete file content")
                 .doesNotContain("sk-live-secret")

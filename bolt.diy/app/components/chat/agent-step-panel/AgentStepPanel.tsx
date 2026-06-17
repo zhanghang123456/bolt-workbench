@@ -40,9 +40,9 @@ export const AgentStepPanel = memo(({ state, open, onOpenChange }: AgentStepPane
               {step.tools.length > 0 ? (
                 <div className="space-y-2">
                   {step.tools.map((tool) => (
-                    <div key={tool.actionId} className="rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2">
+                    <div key={tool.commandId} className="rounded-md border border-bolt-elements-borderColor bg-bolt-elements-background-depth-1 px-3 py-2">
                       <div className="flex items-center justify-between gap-3">
-                        <div className="text-sm text-bolt-elements-textPrimary">{tool.toolName ?? tool.actionId}</div>
+                        <div className="text-sm text-bolt-elements-textPrimary">{tool.toolName}</div>
                         <div className={classNames('text-xs', tool.status === 'failed' ? 'text-bolt-elements-icon-error' : 'text-bolt-elements-textSecondary')}>
                           {renderToolLabel(tool.status)}
                         </div>
