@@ -84,7 +84,7 @@ server-config
 bolt.provider.credential.providers.<Provider>.*
 ```
 
-- `application*.yml` 中的值允许继续使用环境变量占位；运行时不再直接解析 request body / header / cookie / profile credential。
+- `application*.yml` 中的值允许继续使用环境变量占位；运行时 credential 输入只来自统一解析流程中的 `server-config` 与 `provider-default`。
 - capability validation 默认值固定为：
 
 ```text

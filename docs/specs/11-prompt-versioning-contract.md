@@ -70,13 +70,13 @@
 ### Chat main prompt adapter
 
 - Chat 主系统 Prompt 默认使用后端项目内置 prompt；显式启用 DB primary 后才走后端 Prompt registry override。DB 缺失或异常只能使用服务端内置 fallback，不得依赖前端拼 system prompt。
-- `bolt.prompt.chat-main.source` 已废弃；Chat 主链路只消费统一 Prompt resolution 结果，不再维护独立的 chat-main source 分支。
+- Chat 主链路只消费统一 Prompt resolution 结果。
 - `/api/chat` 的 `promptId` 语义是后端 chat prompt profile/template id；缺省、空值或 `default` 必须映射到 `chat.main.system`。
 - `original`、`optimized` 是后端 profile id，分别映射到 `chat.main.system.original` 与 `chat.main.system.optimized`。
 - Chat 主 Prompt 进入版本化链路时，变量至少包含 legacy `system`、`contextBuffer`、`provider`、`model`，以保证 DB Prompt 可以包装旧 system prompt 而不是替代全部旧约束。
 - Chat 主 Prompt snapshot 的 `runId` 必须优先使用真实 `ChatExecutionState.runId`；没有真实 DB runId 时才 fallback 到 requestId。
 - Chat 主 Prompt render 任意异常必须回退服务端内置 fallback，不能破坏 `/api/chat` stream。
-- Chat 主 Prompt 的 native-tools 模板使用 `chat.main.system.native-tools`，output contract 记录 native ProjectAction tools 参数结构；其他聊天模板不得要求 legacy `<boltArtifact>/<boltAction>` 输出协议。
+- Chat 主 Prompt 的 native-tools 模板使用 `chat.main.system.native-tools`，output contract 记录 native ProjectAction tools 参数结构。
 
 ### Frontend prompt selector
 
@@ -132,7 +132,6 @@ PromptResolutionService
 ## Forbidden Patterns
 
 - 让 Chat 主链路默认走前端本地 system prompt。
-- 重新引入 `bolt.prompt.chat-main.source` 分支控制正常路径。
 - 删除或弱化服务端 `PromptTemplates` 默认/fallback。
 - 在 controller、Chat、Context、Enhancer service 中直接访问 MyBatis mapper 或 Redis key。
 - 让 prompt 管理 API 复用 `/api/chat`、`/api/llmcall`、`/api/enhancer` 路径。

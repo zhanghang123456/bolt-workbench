@@ -62,7 +62,7 @@ LlmUtilityController
 - `PreparedExecution` 是 sync / streaming executor 共用输入。
 - `prepareExecution` 内必须先完成 runtime preflight，并冻结单次调用使用的 `ProviderRuntimeProfile`。
 - 当上游编排除了 token 流还需要 `finishReason` / `usage` / provider metadata 时，统一通过 `LlmCallApplicationService.stream(command, completionConsumer)` 观察 completion 结果；不要为此额外复制一套 streaming executor 或在调用方自己直接碰 LangChain4j callback。
-- `/api/chat` typed SSE v2 主链路的结构化事件统一来自 `LlmCallApplicationService.streamPreparedEvents(...) -> LangChain4jStreamingLlmExecutor.executeEvents(...)`；不再保留 provider raw SSE client / normalizer。
+- `/api/chat` typed SSE v2 主链路的结构化事件统一来自 `LlmCallApplicationService.streamPreparedEvents(...) -> LangChain4jStreamingLlmExecutor.executeEvents(...)`。
 - `EnhancePromptApplicationService` 也应复用相同 bridge，而不是单独再做 provider/model/credential 解析。
 - `PromptTemplateApplicationService` 负责 enhancer prompt 的最终 system/user 文本渲染。
 - 非 HTTP 模块若需要 LLM 能力，应先走 `PromptTemplateApplicationService.render(...)` 生成 prompt，再调用 `LlmCallApplicationService.execute(...)` 或 `prepareExecution(...)`，而不是直接依赖 executor。
@@ -82,7 +82,7 @@ request.modelSelection
 - `TokenLimitPolicy` 先解析 requested tokens 与 completion limit。
 - `ReasoningModelPolicy` 再归一化 `temperature`、`maxTokens` / `maxCompletionTokens`、`toolChoiceNone`。
 - executor 接收的是最终 options，不应再硬编码推导。
-- LangChain4j model factory / router 从 `ProviderRuntimeProfile` 读取 provider、model、endpoint、credential；上游不再传 `ProviderCredentialContext` 给 executor。
+- LangChain4j model factory / router 与 executor 统一消费 `ProviderRuntimeProfile` 中的 provider、model、endpoint、credential。
 
 ## Forbidden Patterns
 
@@ -92,7 +92,7 @@ request.modelSelection
 - 在短链路里直接解析 cookie / header / apiKey / baseUrl
 - 为了拿 streaming completion metadata，在 chat / context / 其他消费方里重新包装一套 `StreamingChatResponseHandler`
 - `modules/context`、后续 chat 编排或其他消费方直接依赖 `LangChain4jLlmExecutor` / `LangChain4jStreamingLlmExecutor`
-- 为 chat 主链路保留 raw SSE / normalizer / 同步 native-tool fallback 旁路
+- 为 chat 主链路增加独立于 `LlmCallApplicationService.streamPreparedEvents(...)` 的并行 streaming 旁路
 
 ## Minimal Example
 

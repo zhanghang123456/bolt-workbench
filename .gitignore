@@ -8,6 +8,8 @@ target/
 /docs/*
 !/docs/specs/
 !/docs/specs/**
+!/docs/决策记录/
+!/docs/决策记录/**
 
 
 # Logs
