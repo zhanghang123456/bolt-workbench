@@ -21,10 +21,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
  */
 public final class ProjectActionToolDescriptors {
 
-    /** 文件写入工具名，须与 T01 ProjectAction v1 契约的 file action 对齐。 */
+    /** 文件写入工具名。 */
     public static final String PROJECT_WRITE_FILE = "project_write_file";
 
-    /** 命令执行工具名，须与 T01 ProjectAction v1 契约的 shell action 对齐。 */
+    /** 命令执行工具名。 */
     public static final String PROJECT_RUN_COMMAND = "project_run_command";
 
     /** 文件写入工具严格参数 schema：只允许写完整文件内容，不允许 append/patch。 */
@@ -84,7 +84,7 @@ public final class ProjectActionToolDescriptors {
     /** 当前 ReAct 闭环主路径只保留真实执行工具。 */
     public static final List<ProjectActionToolDescriptor> ACTIVE_SET = List.of(WRITE_FILE, RUN_COMMAND);
 
-    /** 当前最小可用集合与 ACTIVE_SET 同义，供旧调用点平滑迁移。 */
+    /** 与 `ACTIVE_SET` 相同的最小工具集合别名。 */
     @Deprecated
     public static final List<ProjectActionToolDescriptor> MINIMAL_SET = ACTIVE_SET;
 

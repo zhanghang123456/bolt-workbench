@@ -10,7 +10,7 @@ interface AgentStepPanelProps {
 }
 
 /**
- * 聊天区过程面板只展示阶段态和步骤明细，不承担 project.action 执行事实消费。
+ * 展示当前运行的步骤状态和工具明细。
  */
 export const AgentStepPanel = memo(({ state, open, onOpenChange }: AgentStepPanelProps) => {
   if (state.steps.length === 0) {

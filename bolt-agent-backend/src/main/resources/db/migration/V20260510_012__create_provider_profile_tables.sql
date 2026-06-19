@@ -1,5 +1,5 @@
--- Provider Runtime Profile 持久化结构，供 T07 查询候选与 system fallback 使用。
--- 仅保存 profile/credential 引用事实，不落明文 credential。
+-- 创建 Provider Runtime Profile 持久化表。
+-- 仅保存 profile 与 credential 引用信息。
 
 CREATE TABLE IF NOT EXISTS agent_provider_profile (
     id BIGINT PRIMARY KEY,

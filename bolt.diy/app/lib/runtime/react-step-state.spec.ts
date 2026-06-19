@@ -15,7 +15,7 @@ describe('react-step-state', () => {
       createInitialAgentRunViewState(),
       stepEvent('agent.step.started', 'run-1', 1, 'CREATED'),
     );
-    const waiting = reduceAgentRunViewState(started, stepEvent('agent.step.waiting_observation', 'run-1', 1, 'WAITING_FOR_OBSERVATION'));
+    const waiting = reduceAgentRunViewState(started, stepEvent('agent.step.waiting_tool_results', 'run-1', 1, 'WAITING_FOR_OBSERVATION'));
     const completed = reduceAgentRunViewState(waiting, stepEvent('agent.step.completed', 'run-1', 1, 'COMPLETED'));
 
     expect(started.autoExpanded).toBe(true);
@@ -56,7 +56,7 @@ describe('react-step-state', () => {
   it('applies tool progress, result, and error using commandId', () => {
     const base = reduceAgentRunViewState(
       createInitialAgentRunViewState(),
-      stepEvent('agent.step.waiting_observation', 'run-3', 2, 'WAITING_FOR_OBSERVATION'),
+      stepEvent('agent.step.waiting_tool_results', 'run-3', 2, 'WAITING_FOR_OBSERVATION'),
     );
 
     const withProgress = applyToolProgressToAgentRunViewState(base, {

@@ -1,6 +1,6 @@
 import { WORK_DIR } from '~/utils/constants';
 import { createScopedLogger } from '~/utils/logger';
-import { webcontainerContext } from '~/lib/webcontainer';
+import { webcontainer, webcontainerContext } from '~/lib/webcontainer';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { AutoSaveError } from './types';
 import { createCommandOutputTail } from './command-output';
@@ -11,6 +11,7 @@ import {
 } from './codec';
 import { saveAllFilesWithChecks } from './unsaved-file-auto-saver';
 import { workspaceFsMutex } from './workspace-fs-mutex';
+import { resolveFileActionPath } from '../action-runner';
 import type {
   ToolRpcExecuteRequest,
   ToolRpcExecutionContext,
@@ -29,6 +30,10 @@ const ERROR_CODE_AUTO_SAVE_FAILED = 'AUTO_SAVE_FAILED';
 
 function isString(value: unknown): value is string {
   return typeof value === 'string';
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
 }
 
 async function sha256Hex(contentBytes: Uint8Array): Promise<string> {
@@ -103,15 +108,17 @@ export class WebContainerExecutor {
       throw new Error('WebContainer is not ready');
     }
 
-    await workbenchStore.boltTerminal.ready();
+    await workbenchStore.ensureBoltTerminalReady();
   }
 
   abortAll(): void {
+    this.#abortActiveShellCommand();
     workbenchStore.abortAllActions();
   }
 
   async execute(request: ToolRpcExecuteRequest, context: ToolRpcExecutionContext): Promise<ToolRpcExecutionResult> {
     const toolName = request.params.toolName as ToolRpcToolName;
+    this.#throwIfAborted(context.signal);
 
     try {
       await saveAllFilesWithChecks({ reason: 'before-tool' });
@@ -122,9 +129,13 @@ export class WebContainerExecutor {
       throw error;
     }
 
+    this.#throwIfAborted(context.signal);
+
     switch (toolName) {
       case 'project_write_file':
-        return this.#executeWriteFile(request);
+        return this.#executeWriteFile(request, context.signal);
+      case 'project_read_file':
+        return this.#executeReadFile(request, context.signal);
       case 'project_run_command':
         return this.#executeRunCommand(request, context);
       default:
@@ -132,7 +143,8 @@ export class WebContainerExecutor {
     }
   }
 
-  async #executeWriteFile(request: ToolRpcExecuteRequest): Promise<ToolRpcExecutionResult> {
+  async #executeWriteFile(request: ToolRpcExecuteRequest, signal?: AbortSignal): Promise<ToolRpcExecutionResult> {
+    this.#throwIfAborted(signal);
     const { arguments: args } = request.params;
     const filePath = args.filePath;
     const content = args.content;
@@ -144,6 +156,7 @@ export class WebContainerExecutor {
     const fullPath = await workspaceFsMutex.runExclusive(async () => {
       return workbenchStore.writeFileFromTool(filePath, content);
     });
+    this.#throwIfAborted(signal);
 
     const contentBytes = new TextEncoder().encode(content);
     const bytes = contentBytes.length;
@@ -151,7 +164,7 @@ export class WebContainerExecutor {
     const sha256 = await sha256Hex(contentBytes);
 
     return {
-      envelope: createToolRpcResultEnvelope({
+      envelope: createToolRpcResultEnvelope(request.id, {
         commandId: request.params.commandId,
         runId: request.params.runId,
         stepIndex: request.params.stepIndex,
@@ -169,10 +182,47 @@ export class WebContainerExecutor {
     };
   }
 
+  async #executeReadFile(request: ToolRpcExecuteRequest, signal?: AbortSignal): Promise<ToolRpcExecutionResult> {
+    this.#throwIfAborted(signal);
+    const filePath = request.params.arguments.filePath;
+
+    if (!isString(filePath)) {
+      return buildInvalidArgumentsEnvelope(request, 'project_read_file requires filePath:string');
+    }
+
+    await this.whenReady();
+    const wc = await webcontainer;
+    const { relativePath } = resolveFileActionPath(wc.workdir, filePath);
+    const rawContent = await wc.fs.readFile(relativePath, 'utf-8');
+    this.#throwIfAborted(signal);
+    const content = typeof rawContent === 'string' ? rawContent : new TextDecoder().decode(rawContent);
+    const contentBytes = new TextEncoder().encode(content);
+
+    return {
+      envelope: createToolRpcResultEnvelope(request.id, {
+        commandId: request.params.commandId,
+        runId: request.params.runId,
+        stepIndex: request.params.stepIndex,
+        toolCallId: request.params.toolCallId,
+        toolName: request.params.toolName,
+        status: 'success',
+        summary: 'File read successfully',
+        data: {
+          filePath: relativePath,
+          content,
+          bytes: contentBytes.length,
+          lines: content.length === 0 ? 0 : content.split(/\r?\n/).length,
+          sha256: await sha256Hex(contentBytes),
+        },
+      }),
+    };
+  }
+
   async #executeRunCommand(
     request: ToolRpcExecuteRequest,
     context: ToolRpcExecutionContext,
   ): Promise<ToolRpcExecutionResult> {
+    this.#throwIfAborted(context.signal);
     const command = request.params.arguments.command;
 
     if (!isString(command)) {
@@ -181,6 +231,10 @@ export class WebContainerExecutor {
 
     await this.whenReady();
     const shell = workbenchStore.boltTerminal;
+    const abortShellCommand = () => {
+      this.#abortActiveShellCommand(request.params.commandId);
+    };
+    context.signal?.addEventListener('abort', abortShellCommand, { once: true });
 
     try {
       const start = Date.now();
@@ -243,7 +297,7 @@ export class WebContainerExecutor {
       }
 
       return {
-        envelope: createToolRpcResultEnvelope({
+        envelope: createToolRpcResultEnvelope(request.id, {
           commandId: request.params.commandId,
           runId: request.params.runId,
           stepIndex: request.params.stepIndex,
@@ -255,6 +309,9 @@ export class WebContainerExecutor {
         }),
       };
     } catch (error) {
+      if (isAbortError(error)) {
+        throw error;
+      }
       logger.error('Tool RPC command execution failed', error);
 
       return {
@@ -273,6 +330,39 @@ export class WebContainerExecutor {
           },
         }),
       };
+    } finally {
+      context.signal?.removeEventListener('abort', abortShellCommand);
     }
+  }
+
+  #throwIfAborted(signal?: AbortSignal): void {
+    signal?.throwIfAborted?.();
+
+    if (signal?.aborted) {
+      throw signal.reason instanceof Error ? signal.reason : new DOMException('The operation was aborted', 'AbortError');
+    }
+  }
+
+  #abortActiveShellCommand(commandId?: string): void {
+    const shell = workbenchStore.boltTerminal;
+    const executionState = shell.executionState.get();
+
+    if (!executionState?.active) {
+      return;
+    }
+
+    if (commandId && executionState.sessionId !== commandId) {
+      return;
+    }
+
+    try {
+      executionState.abort?.();
+    } catch (error) {
+      if (!isAbortError(error)) {
+        logger.warn('Failed to abort active Tool RPC command', error);
+      }
+    }
+
+    shell.terminal?.input('\x03');
   }
 }

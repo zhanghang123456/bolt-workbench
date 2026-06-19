@@ -204,35 +204,6 @@ class ChatControllerTest {
         Mockito.verifyNoInteractions(service, extractor, mapper);
     }
 
-    @Test
-    void shouldDisableLegacyToolResultsRoute() {
-        ChatApplicationService service = Mockito.mock(ChatApplicationService.class);
-        FeatureFlagService featureFlagService = Mockito.mock(FeatureFlagService.class);
-        RequestContextExtractor extractor = Mockito.mock(RequestContextExtractor.class);
-        ChatApiMapper mapper = Mockito.mock(ChatApiMapper.class);
-
-        Mockito.when(featureFlagService.useSpringForChat()).thenReturn(true);
-
-        WebTestClient client = client(service, featureFlagService, extractor, mapper, Mockito.mock(ChatRunStateGateway.class));
-
-        client.post()
-                .uri("/api/chat/runs/42/tool-results")
-                .contentType(MediaType.APPLICATION_JSON)
-                .bodyValue("""
-                        {
-                          "stepIndex": 1
-                        }
-                        """)
-                .exchange()
-                .expectStatus().isBadRequest()
-                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
-                .expectBody()
-                .jsonPath("$.code").isEqualTo(ErrorCodes.ROUTE_NOT_ENABLED)
-                .jsonPath("$.message").isEqualTo("Legacy tool-results route is disabled. Tool RPC is the only supported tool return channel.");
-
-        Mockito.verifyNoInteractions(service, extractor, mapper);
-    }
-
     private WebTestClient client(
             ChatApplicationService service,
             FeatureFlagService featureFlagService,

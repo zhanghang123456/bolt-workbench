@@ -25,7 +25,7 @@ public class AgentRunSession {
     private Sinks.One<AgentToolResultBatch> waitingToolResultSink;
 
     /**
-     * session 初始化时固定 runId 与 maxSteps，为后续步进校验提供唯一上下文。
+     * 使用 runId 和 maxSteps 初始化运行状态。
      */
     public AgentRunSession(String runId, int maxSteps) {
         this.runState = AgentRunState.builder()
@@ -36,7 +36,7 @@ public class AgentRunSession {
     }
 
     /**
-     * 创建新 step 时立即挂到 runState，确保后续 tool results 能按 stepIndex 精确定位。
+     * 创建一个新的 step 并加入当前运行状态。
      */
     public synchronized AgentStepState createStep(
             int stepIndex,
@@ -57,7 +57,7 @@ public class AgentRunSession {
     }
 
     /**
-     * 规划阶段结束后回填 assistant tool-call message / tool ids / final command ids，避免等待 Tool RPC 结果前丢失 step 快照。
+     * 更新 step 的工具调用计划和最终命令信息。
      */
     public synchronized AgentStepState updateStepPlan(
             int stepIndex,
@@ -158,30 +158,15 @@ public class AgentRunSession {
         }
     }
 
-    public synchronized void signalToolRpcFailure(String failureMessage) {
-        Integer stepIndex = waitingStepIndex == null ? runState.getCurrentStepIndex() : waitingStepIndex;
-        if (stepIndex == null || runState.isTerminal()) {
+    public synchronized void clearWaitingToolResults(int stepIndex) {
+        if (waitingStepIndex == null || waitingToolResultSink == null) {
             return;
         }
-        AgentStepState stepState = requireStep(stepIndex);
-        List<String> commandIds = stepState.getFinalCommandIds() == null ? List.of() : stepState.getFinalCommandIds();
-        if (commandIds.isEmpty()) {
-            log.warn(
-                    "tool.command.cancelled commandId=unknown runId={} stepIndex={} reason={}",
-                    runState.getRunId(),
-                    stepIndex,
-                    failureMessage);
-        } else {
-            for (String commandId : commandIds) {
-                log.warn(
-                        "tool.command.cancelled commandId={} runId={} stepIndex={} reason={}",
-                        commandId,
-                        runState.getRunId(),
-                        stepIndex,
-                        failureMessage);
-            }
+        if (waitingStepIndex != stepIndex) {
+            return;
         }
-        failRun(stepIndex, AgentStopReason.RUNTIME_ERROR, "tool_rpc_executor_disconnected", failureMessage);
+        waitingStepIndex = null;
+        waitingToolResultSink = null;
     }
 
     /**

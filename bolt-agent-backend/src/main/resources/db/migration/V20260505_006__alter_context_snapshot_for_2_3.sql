@@ -1,4 +1,4 @@
--- T07: 对齐 C-CONTEXT-STORAGE 的快照主表字段，保留旧数据并增强可查询能力。
+-- 为上下文快照表补充查询与关联字段。
 ALTER TABLE agent_context_snapshot
     ADD COLUMN IF NOT EXISTS request_message_id BIGINT NULL,
     ADD COLUMN IF NOT EXISTS assistant_message_id BIGINT NULL,

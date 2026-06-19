@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.react.toolrpc;
 
+import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.dto.ToolProgressParams;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import org.springframework.stereotype.Component;
@@ -11,19 +12,19 @@ public class ToolProgressBuffer {
 
     private final ConcurrentMap<String, MutableProgressTail> progressByCommandId = new ConcurrentHashMap<>();
 
-    public void append(ToolRpcMessages.ProgressNotification notification) {
-        if (notification == null || notification.params() == null || notification.params().commandId() == null) {
+    public void append(ToolProgressParams params) {
+        if (params == null || params.getCommandId() == null) {
             return;
         }
         MutableProgressTail tail = progressByCommandId.computeIfAbsent(
-                notification.params().commandId(),
+                params.getCommandId(),
                 ignored -> new MutableProgressTail());
-        String stream = notification.params().stream();
+        String stream = params.getStream();
         if ("stderr".equalsIgnoreCase(stream)) {
-            tail.appendStderr(notification.params().delta());
+            tail.appendStderr(params.getDelta());
             return;
         }
-        tail.appendStdout(notification.params().delta());
+        tail.appendStdout(params.getDelta());
     }
 
     public ProgressTail drain(String commandId) {
@@ -32,6 +33,30 @@ public class ToolProgressBuffer {
             return new ProgressTail(null, null);
         }
         return new ProgressTail(tail.stdout(), tail.stderr());
+    }
+
+    public ProgressTail snapshot(String commandId) {
+        MutableProgressTail tail = progressByCommandId.get(commandId);
+        if (tail == null) {
+            return new ProgressTail(null, null);
+        }
+        return new ProgressTail(tail.stdout(), tail.stderr());
+    }
+
+    public void clear(String commandId) {
+        if (commandId == null) {
+            return;
+        }
+        progressByCommandId.remove(commandId);
+    }
+
+    public void clearAll(Iterable<String> commandIds) {
+        if (commandIds == null) {
+            return;
+        }
+        for (String commandId : commandIds) {
+            clear(commandId);
+        }
     }
 
     public record ProgressTail(String stdoutTail, String stderrTail) {

@@ -1,4 +1,4 @@
--- T08: 为 ChatRun 增加 primary ContextSnapshot 显式关联列，满足 C-CHATRUN-CONTEXT。
+-- 为 ChatRun 增加 ContextSnapshot 关联列。
 ALTER TABLE agent_chat_run
     ADD COLUMN IF NOT EXISTS context_snapshot_id BIGINT NULL;
 

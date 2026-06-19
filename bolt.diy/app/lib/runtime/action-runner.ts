@@ -215,7 +215,7 @@ export class ActionRunner {
         continue;
       }
 
-      // run.failed 是终态信号；置 executed 可防止后续延迟 sampler 重新拉起 spinner。
+      // run.failed 到达后将动作标记为 executed，避免重新拉起 spinner。
       this.#updateAction(actionId, { status: 'failed', error, executed: true });
     }
   }
@@ -295,8 +295,7 @@ export class ActionRunner {
             });
 
           /*
-           * adding a delay to avoid any race condition between 2 start actions
-           * i am up for a better approach
+           * 为 start 动作留出初始观察窗口，避免连续启动动作互相覆盖状态。
            */
           await new Promise((resolve) => setTimeout(resolve, START_ACTION_OBSERVE_MS));
           const startSnapshot = shell.getActiveExecutionSnapshot(sessionId);
@@ -355,7 +354,7 @@ export class ActionRunner {
       unreachable('Expected shell action');
     }
 
-    // 在进入 WebContainer shell 前做确定性拦截，避免危险命令触达真实执行层。
+    // 在进入 WebContainer shell 前先拦截危险命令。
     if (actionRunnerDenyListEnabled.get()) {
       const denied = validateShellDenyCommand(action.content);
 

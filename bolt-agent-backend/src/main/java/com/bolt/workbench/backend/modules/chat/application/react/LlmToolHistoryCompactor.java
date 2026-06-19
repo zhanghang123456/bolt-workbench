@@ -1,5 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.react;
 
+import com.bolt.workbench.backend.modules.chat.application.react.context.ToolHistoryCompactionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
@@ -10,7 +11,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.BooleanNode;
-import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.NullNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.TextNode;
@@ -25,17 +25,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-/**
- * Builds model-facing tool history while preserving raw chat/run records elsewhere.
- */
 @Component
 @RequiredArgsConstructor
 public class LlmToolHistoryCompactor {
 
     private static final String PROJECT_WRITE_FILE = "project_write_file";
+    private static final String PROJECT_READ_FILE = "project_read_file";
     private static final String PROJECT_RUN_COMMAND = "project_run_command";
     private static final String CONTENT = "content";
     private static final List<String> DIAGNOSTIC_KEYWORDS = List.of(
@@ -54,48 +51,41 @@ public class LlmToolHistoryCompactor {
 
     private final ObjectMapper objectMapper;
 
-    @Value("${bolt.chat.react.prompt-compaction.enabled:true}")
-    private boolean enabled;
-
-    @Value("${bolt.chat.react.prompt-compaction.max-tool-result-chars:4000}")
-    private int maxToolResultChars;
-
-    @Value("${bolt.chat.react.prompt-compaction.max-command-stdout-chars:4000}")
-    private int maxCommandStdoutChars;
-
-    @Value("${bolt.chat.react.prompt-compaction.max-command-stderr-chars:4000}")
-    private int maxCommandStderrChars;
-
-    @Value("${bolt.chat.react.prompt-compaction.max-unknown-tool-field-chars:2000}")
-    private int maxUnknownToolFieldChars;
-
-    @Value("${bolt.chat.react.prompt-compaction.recent-tool-blocks-to-preserve:1}")
-    private int recentToolBlocksToPreserve;
-
-    public LlmPrompt compact(LlmPrompt prompt) {
-        if (!enabled || prompt == null || prompt.getMessages() == null || prompt.getMessages().isEmpty()) {
+    public LlmPrompt compact(LlmPrompt prompt, ToolHistoryCompactionOptions options) {
+        if (prompt == null || prompt.getMessages() == null || prompt.getMessages().isEmpty()) {
             return prompt;
         }
-        int recentToolBlockStart = recentToolBlockStart(prompt.getMessages());
-        List<LlmPromptMessage> sanitizedMessages = sanitizeMessages(prompt.getMessages(), recentToolBlockStart);
-        List<LlmPromptMessage> foldedMessages = foldEarlierToolHistory(sanitizedMessages);
+        ToolHistoryCompactionOptions normalized = normalize(options);
+        int recentToolBlockStart = recentToolBlockStart(prompt.getMessages(), normalized.keepRecentToolSteps());
+        List<LlmPromptMessage> sanitizedMessages = sanitizeMessages(prompt.getMessages(), recentToolBlockStart, normalized);
+        List<LlmPromptMessage> foldedMessages = foldEarlierToolHistory(sanitizedMessages, recentToolBlockStart);
         return new LlmPrompt(prompt.getSystem(), foldedMessages);
     }
 
-    private List<LlmPromptMessage> sanitizeMessages(List<LlmPromptMessage> messages, int recentToolBlockStart) {
+    private ToolHistoryCompactionOptions normalize(ToolHistoryCompactionOptions options) {
+        if (options == null) {
+            return new ToolHistoryCompactionOptions(3, 131072);
+        }
+        return options;
+    }
+
+    private List<LlmPromptMessage> sanitizeMessages(
+            List<LlmPromptMessage> messages,
+            int recentToolBlockStart,
+            ToolHistoryCompactionOptions options) {
         List<LlmPromptMessage> sanitized = new ArrayList<>();
         for (int index = 0; index < messages.size(); index++) {
             LlmPromptMessage message = messages.get(index);
-            sanitized.add(sanitizeMessage(message, recentToolBlockStart >= 0 && index >= recentToolBlockStart));
+            boolean recentStep = recentToolBlockStart >= 0 && index >= recentToolBlockStart;
+            sanitized.add(sanitizeMessage(message, recentStep, options));
         }
         return sanitized;
     }
 
-    private LlmPromptMessage sanitizeMessage(LlmPromptMessage message) {
-        return sanitizeMessage(message, false);
-    }
-
-    private LlmPromptMessage sanitizeMessage(LlmPromptMessage message, boolean preserveRawContent) {
+    private LlmPromptMessage sanitizeMessage(
+            LlmPromptMessage message,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options) {
         if (message == null) {
             return null;
         }
@@ -103,16 +93,19 @@ public class LlmToolHistoryCompactor {
             return LlmPromptMessage.assistantToolCalls(
                     message.getContent(),
                     message.getToolCalls().stream()
-                            .map(toolCall -> sanitizeToolCall(toolCall, preserveRawContent))
+                            .map(toolCall -> sanitizeToolCall(toolCall, recentStep, options))
                             .toList());
         }
         if (message.getRole() == LlmPromptRole.TOOL && message.getToolResult() != null) {
-            return LlmPromptMessage.toolResult(sanitizeToolResult(message.getToolResult(), preserveRawContent));
+            return LlmPromptMessage.toolResult(sanitizeToolResult(message.getToolResult(), recentStep, options));
         }
         return message;
     }
 
-    private LlmToolCall sanitizeToolCall(LlmToolCall toolCall, boolean preserveRawContent) {
+    private LlmToolCall sanitizeToolCall(
+            LlmToolCall toolCall,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options) {
         if (toolCall == null) {
             return null;
         }
@@ -120,204 +113,266 @@ public class LlmToolHistoryCompactor {
                 .toolCallId(toolCall.getToolCallId())
                 .toolCallIndex(toolCall.getToolCallIndex())
                 .toolName(toolCall.getToolName())
-                .argumentsJson(sanitizeArguments(toolCall.getToolName(), toolCall.getArgumentsJson(), preserveRawContent))
+                .argumentsJson(sanitizeArguments(toolCall.getToolName(), toolCall.getArgumentsJson(), recentStep, options))
                 .build();
     }
 
-    private String sanitizeArguments(String toolName, String argumentsJson, boolean preserveRawContent) {
+    private String sanitizeArguments(
+            String toolName,
+            String argumentsJson,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options) {
         if (argumentsJson == null || argumentsJson.isBlank()) {
             return argumentsJson;
         }
         try {
             JsonNode root = objectMapper.readTree(argumentsJson);
-            JsonNode sanitized = sanitizeArgumentsNode(toolName, root, preserveRawContent);
+            JsonNode sanitized = sanitizeArgumentsNode(toolName, root, recentStep, options);
             return objectMapper.writeValueAsString(sanitized);
         } catch (JsonProcessingException ex) {
-            return fallbackSanitizeText(argumentsJson, maxUnknownToolFieldChars);
+            return fallbackSanitizeText(argumentsJson, options.recentToolArgsMaxBytes());
         }
     }
 
-    private JsonNode sanitizeArgumentsNode(String toolName, JsonNode root, boolean preserveRawContent) {
+    private JsonNode sanitizeArgumentsNode(
+            String toolName,
+            JsonNode root,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options) {
         if (PROJECT_WRITE_FILE.equals(toolName) && root != null && root.isObject()) {
-            return preserveRawContent ? root.deepCopy() : sanitizeWriteFileArguments((ObjectNode) root);
+            return sanitizeFileContentNode((ObjectNode) root, CONTENT, recentStep, options, "wrote file content");
         }
         if (PROJECT_RUN_COMMAND.equals(toolName)) {
-            return sanitizeRunCommandArguments(root);
+            return sanitizeUnknownNode(root, options.recentToolArgsMaxBytes());
         }
-        return sanitizeUnknownNode(root);
+        return sanitizeUnknownNode(root, options.recentToolArgsMaxBytes());
     }
 
-    private ObjectNode sanitizeWriteFileArguments(ObjectNode root) {
-        ObjectNode sanitized = JsonNodeFactory.instance.objectNode();
-        root.fields().forEachRemaining(entry -> {
-            String fieldName = entry.getKey();
-            JsonNode value = entry.getValue();
-            if (!CONTENT.equals(fieldName)) {
-                sanitized.set(fieldName, sanitizeUnknownNode(value));
-            }
-        });
-        JsonNode contentNode = root.get(CONTENT);
-        String content = contentNode == null || contentNode.isNull() ? null : contentNode.asText();
-        if (content != null) {
-            sanitized.put("contentSummary", "wrote " + countLines(content) + " lines");
-            sanitized.put("contentBytes", content.getBytes(StandardCharsets.UTF_8).length);
-            sanitized.put("contentLines", countLines(content));
-            sanitized.put("contentHash", "sha256:" + sha256(content));
-        }
-        return sanitized;
-    }
-
-    private JsonNode sanitizeRunCommandArguments(JsonNode root) {
-        return sanitizeLongTextFields(root, maxUnknownToolFieldChars);
-    }
-
-    private JsonNode sanitizeUnknownNode(JsonNode root) {
-        return sanitizeLongTextFields(root, maxUnknownToolFieldChars);
-    }
-
-    private JsonNode sanitizeLongTextFields(JsonNode node, int budget) {
-        if (node == null || node.isNull()) {
-            return NullNode.instance;
-        }
-        if (node.isTextual()) {
-            String value = node.asText();
-            if (value.length() <= budget) {
-                return TextNode.valueOf(value);
-            }
-            ObjectNode summary = JsonNodeFactory.instance.objectNode();
-            summary.put("summary", "text field truncated");
-            summary.put("head", value.substring(0, headBudget(budget)));
-            summary.put("tail", value.substring(value.length() - tailBudget(budget)));
-            summary.put("omittedChars", value.length() - headBudget(budget) - tailBudget(budget));
-            summary.put("originalChars", value.length());
-            return summary;
-        }
-        if (node.isObject()) {
-            ObjectNode copy = JsonNodeFactory.instance.objectNode();
-            node.fields().forEachRemaining(entry -> copy.set(entry.getKey(), sanitizeLongTextFields(entry.getValue(), budget)));
-            return copy;
-        }
-        if (node.isArray()) {
-            ArrayNode copy = JsonNodeFactory.instance.arrayNode();
-            for (JsonNode item : node) {
-                copy.add(sanitizeLongTextFields(item, budget));
-            }
-            return copy;
-        }
-        if (node.isBoolean()) {
-            return BooleanNode.valueOf(node.booleanValue());
-        }
-        return node.deepCopy();
-    }
-
-    private LlmToolResult sanitizeToolResult(LlmToolResult toolResult, boolean preserveRawContent) {
+    private LlmToolResult sanitizeToolResult(
+            LlmToolResult toolResult,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options) {
         if (toolResult == null) {
             return null;
         }
         return LlmToolResult.builder()
                 .toolCallId(toolResult.getToolCallId())
                 .toolName(toolResult.getToolName())
-                .text(sanitizeToolResultText(toolResult, preserveRawContent))
+                .text(sanitizeToolResultText(toolResult, recentStep, options))
                 .error(toolResult.getError())
                 .build();
     }
 
-    private String sanitizeToolResultText(LlmToolResult toolResult, boolean preserveRawContent) {
+    private String sanitizeToolResultText(
+            LlmToolResult toolResult,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options) {
         String text = toolResult.getText();
         if (text == null || text.isBlank()) {
             return text;
         }
         try {
             JsonNode root = objectMapper.readTree(text);
-            JsonNode sanitized = sanitizeToolResultNode(
-                    toolResult.getToolName(),
-                    root,
-                    Boolean.TRUE.equals(toolResult.getError()),
-                    preserveRawContent);
+            JsonNode sanitized = sanitizeToolResultNode(toolResult.getToolName(), root, recentStep, options);
             return objectMapper.writeValueAsString(sanitized);
         } catch (JsonProcessingException ex) {
-            int budget = PROJECT_RUN_COMMAND.equals(toolResult.getToolName()) ? maxToolResultChars : maxUnknownToolFieldChars;
-            return fallbackSanitizeText(text, budget);
+            return fallbackSanitizeText(text, options.recentToolArgsMaxBytes());
         }
     }
 
-    private JsonNode sanitizeToolResultNode(String toolName, JsonNode root, boolean error, boolean preserveRawContent) {
+    private JsonNode sanitizeToolResultNode(
+            String toolName,
+            JsonNode root,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options) {
         if (PROJECT_RUN_COMMAND.equals(toolName) && root != null && root.isObject()) {
-            return sanitizeRunCommandResult((ObjectNode) root, error);
+            return sanitizeRunCommandResult((ObjectNode) root, options.recentToolArgsMaxBytes());
         }
         if (PROJECT_WRITE_FILE.equals(toolName) && root != null && root.isObject()) {
-            return preserveRawContent ? root.deepCopy() : sanitizeWriteFileResult((ObjectNode) root);
+            return sanitizeWriteFileResult((ObjectNode) root);
         }
-        return sanitizeUnknownNode(root);
+        if (PROJECT_READ_FILE.equals(toolName) && root != null && root.isObject()) {
+            return sanitizeReadFileResult((ObjectNode) root, recentStep, options);
+        }
+        return sanitizeUnknownNode(root, options.recentToolArgsMaxBytes());
     }
 
     private ObjectNode sanitizeWriteFileResult(ObjectNode root) {
-        ObjectNode sanitized = JsonNodeFactory.instance.objectNode();
+        ObjectNode sanitized = objectMapper.createObjectNode();
         copyIfPresent(root, sanitized, "toolCallId");
         copyIfPresent(root, sanitized, "toolName");
         copyIfPresent(root, sanitized, "status");
         copyIfPresent(root, sanitized, "summary");
+        copyIfPresent(root, sanitized, "filePath");
         copyIfPresent(root, sanitized, "writtenFiles");
+        copyIfPresent(root, sanitized, "bytes");
+        copyIfPresent(root, sanitized, "lines");
+        copyIfPresent(root, sanitized, "sha256");
         copyIfPresent(root, sanitized, "truncated");
         copyIfPresent(root, sanitized, "errorCode");
         copyIfPresent(root, sanitized, "errorMessage");
         return sanitized;
     }
 
-    private ObjectNode sanitizeRunCommandResult(ObjectNode root, boolean error) {
-        ObjectNode sanitized = JsonNodeFactory.instance.objectNode();
+    private ObjectNode sanitizeReadFileResult(
+            ObjectNode root,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options) {
+        ObjectNode sanitized = objectMapper.createObjectNode();
         copyIfPresent(root, sanitized, "toolCallId");
         copyIfPresent(root, sanitized, "toolName");
         copyIfPresent(root, sanitized, "status");
         copyIfPresent(root, sanitized, "summary");
+        copyIfPresent(root, sanitized, "filePath");
+        copyIfPresent(root, sanitized, "bytes");
+        copyIfPresent(root, sanitized, "lines");
+        copyIfPresent(root, sanitized, "sha256");
+        copyIfPresent(root, sanitized, "errorCode");
+        copyIfPresent(root, sanitized, "errorMessage");
+        String content = textField(root, CONTENT);
+        if (content != null) {
+            appendContentSummary(
+                    sanitized,
+                    content,
+                    recentStep && utf8Length(content) <= options.recentToolArgsMaxBytes(),
+                    recentStep,
+                    "read file content");
+        }
+        return sanitized;
+    }
+
+    private ObjectNode sanitizeRunCommandResult(ObjectNode root, int byteBudget) {
+        ObjectNode sanitized = objectMapper.createObjectNode();
+        copyIfPresent(root, sanitized, "toolCallId");
+        copyIfPresent(root, sanitized, "toolName");
+        copyIfPresent(root, sanitized, "status");
+        copyIfPresent(root, sanitized, "summary");
+        copyIfPresent(root, sanitized, "command");
         copyIfPresent(root, sanitized, "exitCode");
         copyIfPresent(root, sanitized, "errorCode");
         copyIfPresent(root, sanitized, "errorMessage");
         copyIfPresent(root, sanitized, "effectiveCwd");
 
-        String stdout = textField(root, "stdoutPreview", "stdout");
-        String stderr = textField(root, "stderrPreview", "stderr");
-        appendBudgetedText(sanitized, "stdout", stdout, maxCommandStdoutChars);
-        appendBudgetedText(sanitized, "stderr", stderr, maxCommandStderrChars);
+        String stdout = textField(root, "stdout", "stdoutPreview", "stdoutTail");
+        String stderr = textField(root, "stderr", "stderrPreview", "stderrTail");
+        appendBudgetedText(sanitized, "stdout", stdout, byteBudget);
+        appendBudgetedText(sanitized, "stderr", stderr, byteBudget);
 
-        List<String> diagnostics = extractDiagnostics(stdout, stderr, error);
+        List<String> diagnostics = extractDiagnostics(stdout, stderr);
         if (!diagnostics.isEmpty()) {
             ArrayNode diagnosticsNode = sanitized.putArray("diagnostics");
             diagnostics.forEach(diagnosticsNode::add);
         }
         boolean truncated = booleanField(root, "truncated")
-                || isOverBudget(stdout, maxCommandStdoutChars)
-                || isOverBudget(stderr, maxCommandStderrChars);
+                || isOverBudget(stdout, byteBudget)
+                || isOverBudget(stderr, byteBudget);
         sanitized.put("truncated", truncated);
-        if (truncated) {
-            sanitized.put("summary", firstNonBlank(
-                    textField(root, "summary"),
-                    "Command output summarized and truncated for model-facing history."));
+        if (truncated && (sanitized.get("summary") == null || sanitized.get("summary").isNull())) {
+            sanitized.put("summary", "Command output summarized and truncated for model-facing history.");
         }
         return sanitized;
     }
 
-    private void appendBudgetedText(ObjectNode target, String fieldPrefix, String value, int budget) {
+    private ObjectNode sanitizeFileContentNode(
+            ObjectNode root,
+            String contentField,
+            boolean recentStep,
+            ToolHistoryCompactionOptions options,
+            String summaryPrefix) {
+        ObjectNode sanitized = objectMapper.createObjectNode();
+        root.fields().forEachRemaining(entry -> {
+            if (!contentField.equals(entry.getKey())) {
+                sanitized.set(entry.getKey(), sanitizeUnknownNode(entry.getValue(), options.recentToolArgsMaxBytes()));
+            }
+        });
+        String content = textField(root, contentField);
+        if (content != null) {
+            appendContentSummary(
+                    sanitized,
+                    content,
+                    recentStep && utf8Length(content) <= options.recentToolArgsMaxBytes(),
+                    recentStep,
+                    summaryPrefix);
+        }
+        return sanitized;
+    }
+
+    private void appendContentSummary(
+            ObjectNode sanitized,
+            String content,
+            boolean keepFullContent,
+            boolean keepHeadTail,
+            String summaryPrefix) {
+        if (keepFullContent) {
+            sanitized.put(CONTENT, content);
+            return;
+        }
+        sanitized.put("contentSummary", summaryPrefix + " summarized");
+        sanitized.put("contentBytes", utf8Length(content));
+        sanitized.put("contentLines", countLines(content));
+        sanitized.put("contentHash", "sha256:" + sha256(content));
+        if (keepHeadTail) {
+            sanitized.put("contentHead", head(content));
+            sanitized.put("contentTail", tail(content));
+        }
+    }
+
+    private JsonNode sanitizeUnknownNode(JsonNode root, int byteBudget) {
+        if (root == null || root.isNull()) {
+            return NullNode.instance;
+        }
+        if (root.isTextual()) {
+            String value = root.asText();
+            if (!isOverBudget(value, byteBudget)) {
+                return TextNode.valueOf(value);
+            }
+            ObjectNode summary = objectMapper.createObjectNode();
+            summary.put("summary", "text field truncated");
+            summary.put("head", head(value));
+            summary.put("tail", tail(value));
+            summary.put("omittedChars", Math.max(0, value.length() - head(value).length() - tail(value).length()));
+            summary.put("originalChars", value.length());
+            return summary;
+        }
+        if (root.isObject()) {
+            ObjectNode copy = objectMapper.createObjectNode();
+            root.fields().forEachRemaining(entry -> copy.set(entry.getKey(), sanitizeUnknownNode(entry.getValue(), byteBudget)));
+            return copy;
+        }
+        if (root.isArray()) {
+            ArrayNode copy = objectMapper.createArrayNode();
+            for (JsonNode item : root) {
+                copy.add(sanitizeUnknownNode(item, byteBudget));
+            }
+            return copy;
+        }
+        if (root.isBoolean()) {
+            return BooleanNode.valueOf(root.booleanValue());
+        }
+        return root.deepCopy();
+    }
+
+    private void appendBudgetedText(ObjectNode target, String fieldPrefix, String value, int byteBudget) {
         if (value == null) {
             return;
         }
-        if (value.length() <= budget) {
+        if (!isOverBudget(value, byteBudget)) {
             target.put(fieldPrefix, value);
             return;
         }
-        int head = headBudget(budget);
-        int tail = tailBudget(budget);
-        target.put(fieldPrefix + "Head", value.substring(0, head));
-        target.put(fieldPrefix + "Tail", value.substring(value.length() - tail));
-        target.put(fieldPrefix + "OmittedChars", value.length() - head - tail);
-        target.put(fieldPrefix + "OmittedLines", countLines(value.substring(head, value.length() - tail)));
+        String head = head(value);
+        String tail = tail(value);
+        target.put(fieldPrefix + "Head", head);
+        target.put(fieldPrefix + "Tail", tail);
+        target.put(fieldPrefix + "OmittedChars", Math.max(0, value.length() - head.length() - tail.length()));
+        target.put(fieldPrefix + "OmittedLines", countLines(middle(value, head.length(), tail.length())));
     }
 
-    private List<String> extractDiagnostics(String stdout, String stderr, boolean error) {
+    private List<String> extractDiagnostics(String stdout, String stderr) {
         List<String> diagnostics = new ArrayList<>();
         diagnostics.addAll(extractKeywordLines(stderr));
         diagnostics.addAll(extractKeywordLines(stdout));
-        if (diagnostics.isEmpty() && error) {
+        if (diagnostics.isEmpty()) {
             addIfPresent(diagnostics, tailLines(stderr, 8));
             addIfPresent(diagnostics, tailLines(stdout, 8));
         }
@@ -362,59 +417,52 @@ public class LlmToolHistoryCompactor {
         return result;
     }
 
-    private List<LlmPromptMessage> foldEarlierToolHistory(List<LlmPromptMessage> messages) {
-        int lastToolBlockStart = lastToolBlockStart(messages);
-        if (lastToolBlockStart <= 0) {
+    private List<LlmPromptMessage> foldEarlierToolHistory(List<LlmPromptMessage> messages, int recentToolBlockStart) {
+        if (recentToolBlockStart <= 0) {
             return messages;
         }
-        List<ToolActivity> activities = collectToolActivities(messages.subList(0, lastToolBlockStart));
+        List<ToolActivity> activities = collectToolActivities(messages.subList(0, recentToolBlockStart));
         if (activities.isEmpty()) {
             return messages;
         }
         List<LlmPromptMessage> folded = new ArrayList<>();
-        for (int index = 0; index < lastToolBlockStart; index++) {
+        for (int index = 0; index < recentToolBlockStart; index++) {
             LlmPromptMessage message = messages.get(index);
             if (!isToolHistoryMessage(message)) {
                 folded.add(message);
             }
         }
         folded.add(LlmPromptMessage.text(LlmPromptRole.ASSISTANT, buildEarlierToolSummary(activities)));
-        folded.addAll(messages.subList(lastToolBlockStart, messages.size()));
+        folded.addAll(messages.subList(recentToolBlockStart, messages.size()));
         return folded;
     }
 
-    private int lastToolBlockStart(List<LlmPromptMessage> messages) {
-        List<Integer> starts = toolBlockStarts(messages);
-        return starts.isEmpty() ? -1 : starts.get(starts.size() - 1);
-    }
-
-    private int recentToolBlockStart(List<LlmPromptMessage> messages) {
+    private int recentToolBlockStart(List<LlmPromptMessage> messages, int keepRecentToolSteps) {
         List<Integer> starts = toolBlockStarts(messages);
         if (starts.isEmpty()) {
             return -1;
         }
-        int preserveCount = Math.max(1, recentToolBlocksToPreserve);
-        return starts.get(Math.max(0, starts.size() - preserveCount));
+        return starts.get(Math.max(0, starts.size() - Math.max(1, keepRecentToolSteps)));
     }
 
     private List<Integer> toolBlockStarts(List<LlmPromptMessage> messages) {
         List<Integer> starts = new ArrayList<>();
-        for (int index = messages.size() - 1; index >= 0; index--) {
+        for (int index = 0; index < messages.size(); index++) {
             LlmPromptMessage message = messages.get(index);
-            if (message != null && message.getRole() == LlmPromptRole.TOOL && message.getToolResult() != null) {
-                for (int start = index - 1; start >= 0; start--) {
-                    LlmPromptMessage candidate = messages.get(start);
-                    if (candidate != null
-                            && candidate.getRole() == LlmPromptRole.ASSISTANT
-                            && hasToolCalls(candidate.getToolCalls())) {
-                        starts.add(0, start);
-                        index = start;
-                        break;
-                    }
-                }
-                if (starts.isEmpty() || starts.get(0) != index) {
-                    starts.add(0, index);
-                }
+            if (message == null) {
+                continue;
+            }
+            if (message.getRole() == LlmPromptRole.ASSISTANT && hasToolCalls(message.getToolCalls())) {
+                starts.add(index);
+                continue;
+            }
+            if (message.getRole() == LlmPromptRole.TOOL
+                    && message.getToolResult() != null
+                    && (index == 0
+                    || messages.get(index - 1) == null
+                    || messages.get(index - 1).getRole() != LlmPromptRole.ASSISTANT
+                    || !hasToolCalls(messages.get(index - 1).getToolCalls()))) {
+                starts.add(index);
             }
         }
         return starts;
@@ -462,10 +510,19 @@ public class LlmToolHistoryCompactor {
         if (PROJECT_WRITE_FILE.equals(activity.toolName)) {
             return activity.toolName + " " + activity.toolCallId + " " + status + ": " + writeFileSummary(activity);
         }
+        if (PROJECT_READ_FILE.equals(activity.toolName)) {
+            return activity.toolName + " " + activity.toolCallId + " " + status + ": " + readFileSummary(activity);
+        }
         if (PROJECT_RUN_COMMAND.equals(activity.toolName)) {
             return activity.toolName + " " + activity.toolCallId + " " + status + ": " + commandSummary(activity);
         }
-        return firstNonBlank(activity.toolName, "unknown_tool") + " " + activity.toolCallId + " " + status + ": " + genericResultSummary(activity.resultText);
+        return firstNonBlank(activity.toolName, "unknown_tool")
+                + " "
+                + activity.toolCallId
+                + " "
+                + status
+                + ": "
+                + genericResultSummary(activity.resultText);
     }
 
     private String writeFileSummary(ToolActivity activity) {
@@ -487,6 +544,27 @@ public class LlmToolHistoryCompactor {
             appendComma(builder).append(resultSummary);
         }
         return builder.isEmpty() ? "write-file activity summarized" : builder.toString();
+    }
+
+    private String readFileSummary(ToolActivity activity) {
+        String path = jsonText(activity.resultText, "filePath");
+        String lines = jsonText(activity.resultText, "lines", "contentLines");
+        String bytes = jsonText(activity.resultText, "bytes", "contentBytes");
+        String resultSummary = jsonText(activity.resultText, "summary", "contentSummary");
+        StringBuilder builder = new StringBuilder();
+        if (path != null) {
+            builder.append("path=").append(path);
+        }
+        if (lines != null) {
+            appendComma(builder).append("lines=").append(lines);
+        }
+        if (bytes != null) {
+            appendComma(builder).append("bytes=").append(bytes);
+        }
+        if (resultSummary != null) {
+            appendComma(builder).append(resultSummary);
+        }
+        return builder.isEmpty() ? "read-file activity summarized" : builder.toString();
     }
 
     private String commandSummary(ToolActivity activity) {
@@ -567,7 +645,7 @@ public class LlmToolHistoryCompactor {
     private void copyIfPresent(ObjectNode source, ObjectNode target, String fieldName) {
         JsonNode value = source.get(fieldName);
         if (value != null) {
-            target.set(fieldName, sanitizeUnknownNode(value));
+            target.set(fieldName, value.deepCopy());
         }
     }
 
@@ -586,34 +664,51 @@ public class LlmToolHistoryCompactor {
         return value != null && value.asBoolean(false);
     }
 
-    private String fallbackSanitizeText(String text, int budget) {
-        if (text == null || text.length() <= budget) {
+    private String fallbackSanitizeText(String text, int byteBudget) {
+        if (text == null || !isOverBudget(text, byteBudget)) {
             return text;
         }
-        int head = headBudget(budget);
-        int tail = tailBudget(budget);
-        ObjectNode node = JsonNodeFactory.instance.objectNode();
+        ObjectNode node = objectMapper.createObjectNode();
         node.put("summary", "non-JSON text truncated");
-        node.put("head", text.substring(0, head));
-        node.put("tail", text.substring(text.length() - tail));
-        node.put("omittedChars", text.length() - head - tail);
+        node.put("head", head(text));
+        node.put("tail", tail(text));
+        node.put("omittedChars", Math.max(0, text.length() - head(text).length() - tail(text).length()));
         try {
             return objectMapper.writeValueAsString(node);
         } catch (JsonProcessingException ignored) {
-            return text.substring(0, Math.max(0, budget));
+            return text.substring(0, Math.min(text.length(), 1024));
         }
     }
 
-    private int headBudget(int budget) {
-        return Math.max(1, Math.max(budget, 2) / 2);
+    private boolean isOverBudget(String value, int byteBudget) {
+        return value != null && utf8Length(value) > byteBudget;
     }
 
-    private int tailBudget(int budget) {
-        return Math.max(1, Math.max(budget, 2) - headBudget(budget));
+    private int utf8Length(String value) {
+        return value == null ? 0 : value.getBytes(StandardCharsets.UTF_8).length;
     }
 
-    private boolean isOverBudget(String value, int budget) {
-        return value != null && value.length() > budget;
+    private String head(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        int length = Math.max(1, Math.min(value.length(), 256));
+        return value.substring(0, length);
+    }
+
+    private String tail(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        int length = Math.max(1, Math.min(value.length(), 256));
+        return value.substring(value.length() - length);
+    }
+
+    private String middle(String value, int headLength, int tailLength) {
+        if (value == null || value.length() <= headLength + tailLength) {
+            return "";
+        }
+        return value.substring(headLength, value.length() - tailLength);
     }
 
     private int countLines(String value) {

@@ -11,7 +11,7 @@ import lombok.Value;
 import java.util.Map;
 
 /**
- * 汇总 Provider 运行时所需的最小完整事实，供后续模型创建与调用链消费。
+ * 汇总 Provider 运行时所需的配置与能力信息。
  */
 @Value
 @Builder(toBuilder = true)
@@ -35,7 +35,7 @@ public class ProviderRuntimeProfile {
     Map<String, Object> providerOptions;
 
     /**
-     * 判断当前结果是否走了 legacy 兼容路径，供后续链路做审计或告警。
+     * 判断当前结果是否经过 legacy 解析路径。
      */
     public boolean usesLegacyResolution() {
         return resolutionTrace != null && resolutionTrace.isLegacyUsed();

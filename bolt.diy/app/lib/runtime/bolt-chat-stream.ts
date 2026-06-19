@@ -3,8 +3,8 @@ export type BoltChatStreamKnownEventName =
   | 'run.completed'
   | 'run.failed'
   | 'agent.step.started'
-  | 'agent.step.waiting_observation'
-  | 'agent.step.observed'
+  | 'agent.step.waiting_tool_results'
+  | 'agent.step.tool_results_received'
   | 'agent.step.completed'
   | 'message.delta'
   | 'message.completed'
@@ -92,8 +92,8 @@ export type BoltChatStreamEvent =
   | { event: 'run.completed'; data: BoltChatRunData }
   | { event: 'run.failed'; data: BoltChatErrorData }
   | { event: 'agent.step.started'; data: BoltChatAgentStepData }
-  | { event: 'agent.step.waiting_observation'; data: BoltChatAgentStepData }
-  | { event: 'agent.step.observed'; data: BoltChatAgentStepData }
+  | { event: 'agent.step.waiting_tool_results'; data: BoltChatAgentStepData }
+  | { event: 'agent.step.tool_results_received'; data: BoltChatAgentStepData }
   | { event: 'agent.step.completed'; data: BoltChatAgentStepData }
   | { event: 'message.delta'; data: BoltChatMessageDeltaData }
   | { event: 'message.completed'; data: BoltChatMessageCompletedData }
@@ -133,8 +133,8 @@ const KNOWN_EVENTS = new Set<string>([
   'run.completed',
   'run.failed',
   'agent.step.started',
-  'agent.step.waiting_observation',
-  'agent.step.observed',
+  'agent.step.waiting_tool_results',
+  'agent.step.tool_results_received',
   'agent.step.completed',
   'message.delta',
   'message.completed',

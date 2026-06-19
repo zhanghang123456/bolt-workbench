@@ -1,4 +1,4 @@
--- T07: 对齐 C-CONTEXT-STORAGE 的选中文件表字段，默认不保存正文，只保存选择事实和元数据。
+-- 为选中文件表补充关联字段与元数据字段。
 ALTER TABLE agent_context_selected_file
     ADD COLUMN IF NOT EXISTS run_id BIGINT NULL,
     ADD COLUMN IF NOT EXISTS conversation_id BIGINT NULL,

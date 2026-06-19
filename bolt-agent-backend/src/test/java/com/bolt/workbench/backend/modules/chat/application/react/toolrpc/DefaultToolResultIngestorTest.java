@@ -36,7 +36,7 @@ class DefaultToolResultIngestorTest {
             session.createStep(1, null, List.of(), Set.of("tool-1"), List.of(command.getCommandId()), pending);
             session.waitForToolResults(1);
 
-            ToolRpcMessages.ResultEnvelope resultEnvelope = successEnvelope(command, "ok");
+            ToolRpcFinalCommand resultEnvelope = successCommand(command, "ok", command.getToolCallId());
             assertEquals(ToolResultIngestStatus.COMPLETED, ingestor.ingest(resultEnvelope).getStatus());
             assertEquals(ToolResultIngestStatus.DUPLICATE, ingestor.ingest(resultEnvelope).getStatus());
 
@@ -47,7 +47,7 @@ class DefaultToolResultIngestorTest {
             lateSession.createStep(1, null, List.of(), Set.of("tool-2"), List.of(lateCommand.getCommandId()), latePending);
             lateSession.waitForToolResults(1);
             assertEquals(ToolResultIngestStatus.COMPLETED, ingestor.timeout(lateCommand).getStatus());
-            assertEquals(ToolResultIngestStatus.LATE, ingestor.ingest(successEnvelope(lateCommand, "late")).getStatus());
+            assertEquals(ToolResultIngestStatus.LATE, ingestor.ingest(successCommand(lateCommand, "late", lateCommand.getToolCallId())).getStatus());
 
             AgentRunSession rejectedSession = registry.create("run-3", 3);
             PendingToolCommandRegistry rejectedPending = new PendingToolCommandRegistry("run-3");
@@ -56,19 +56,14 @@ class DefaultToolResultIngestorTest {
             rejectedSession.createStep(1, null, List.of(), Set.of("tool-3"), List.of(rejectedCommand.getCommandId()), rejectedPending);
             rejectedSession.waitForToolResults(1);
 
-            ToolRpcMessages.ResultEnvelope rejectedEnvelope = new ToolRpcMessages.ResultEnvelope(
-                    ToolRpcMessages.JSONRPC_VERSION,
-                    rejectedCommand.getCommandId(),
-                    new ToolRpcMessages.ResultPayload(
-                            rejectedCommand.getCommandId(),
-                            "run-3",
-                            1,
-                            "tool-x",
-                            "project_write_file",
-                            "success",
-                            "bad",
-                            Map.of()));
+            ToolRpcFinalCommand rejectedEnvelope = successCommand(rejectedCommand, "bad", "tool-x");
             assertEquals(ToolResultIngestStatus.REJECTED, ingestor.ingest(rejectedEnvelope).getStatus());
+
+            ToolRpcFinalCommand wrongResponseIdEnvelope = successCommand(rejectedCommand, "bad-id", rejectedCommand.getToolCallId())
+                    .toBuilder()
+                    .responseId("other-command")
+                    .build();
+            assertEquals(ToolResultIngestStatus.REJECTED, ingestor.ingest(wrongResponseIdEnvelope).getStatus());
 
             assertLogged(appender.list, "tool.result.duplicate", Level.WARN);
             assertLogged(appender.list, "tool.result.late", Level.WARN);
@@ -99,19 +94,27 @@ class DefaultToolResultIngestorTest {
                 .build();
     }
 
-    private ToolRpcMessages.ResultEnvelope successEnvelope(ToolRpcDispatchedCommand command, String summary) {
-        return new ToolRpcMessages.ResultEnvelope(
-                ToolRpcMessages.JSONRPC_VERSION,
-                command.getCommandId(),
-                new ToolRpcMessages.ResultPayload(
-                        command.getCommandId(),
-                        command.getRunId(),
-                        command.getStepIndex(),
-                        command.getToolCallId(),
-                        command.getToolName(),
-                        "success",
-                        summary,
-                        Map.of("filePath", "src/App.tsx")));
+    private ToolRpcFinalCommand successCommand(ToolRpcDispatchedCommand command, String summary, String toolCallId) {
+        return ToolRpcFinalCommand.builder()
+                .commandId(command.getCommandId())
+                .runId(command.getRunId())
+                .stepIndex(command.getStepIndex())
+                .toolCallId(toolCallId)
+                .toolName(command.getToolName())
+                .toolResult(AgentToolResultItem.builder()
+                        .commandId(command.getCommandId())
+                        .runId(command.getRunId())
+                        .stepIndex(command.getStepIndex())
+                        .toolCallId(toolCallId)
+                        .toolName(command.getToolName())
+                        .status("success")
+                        .summary(summary)
+                        .filePath("src/App.tsx")
+                        .writtenFiles(List.of("src/App.tsx"))
+                        .build())
+                .source(ToolRpcFinalCommand.Source.ACTUAL)
+                .responseId(command.getCommandId())
+                .build();
     }
 
     private static class NoopToolCommandTimeoutScheduler implements ToolCommandTimeoutScheduler {

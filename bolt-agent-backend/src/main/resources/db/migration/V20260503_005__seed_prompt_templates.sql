@@ -1,4 +1,4 @@
--- 2.1 阶段 Prompt 模板初始化数据：仅插入缺失记录，不覆盖历史版本。
+-- 初始化 Prompt 模板数据，仅插入缺失记录。
 WITH template_seed(template_key, name, type, status, metadata_json) AS (
     VALUES
         ('enhancer.system', 'Enhancer System Prompt', 'SYSTEM', 'ACTIVE', '{"source":"PromptTemplates.builtIns","chatMode":"enhancer"}'::jsonb),

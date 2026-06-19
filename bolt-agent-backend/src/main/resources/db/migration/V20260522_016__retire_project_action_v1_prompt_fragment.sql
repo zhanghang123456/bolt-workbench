@@ -1,5 +1,5 @@
--- ProjectAction v1 灰度提示已从 Chat 主 Prompt 拼装链路移除。
--- 历史数据库中已 seed 的模板只做逻辑退役，不物理删除 version，避免破坏审计与回滚事实。
+-- 停用 chat.main.project-action.v1-fragment 相关的 prompt 绑定。
+-- 保留模板版本记录，只调整 binding 状态。
 UPDATE agent_prompt_binding binding
 SET status = 'DISABLED',
     updated_at = CURRENT_TIMESTAMP

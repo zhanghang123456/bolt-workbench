@@ -1,89 +1,86 @@
 import {
-  TOOL_RPC_JSONRPC_VERSION,
-  TOOL_RPC_METHOD_TOOL_EXECUTE,
+  ToolRpcMethod,
+  type ExecutorHeartbeatNotification,
+  type ExecutorHeartbeatParams,
+  type ExecutorReadyParams,
+  type ExecutorReadyRequest,
   type ToolRpcErrorEnvelope,
   type ToolRpcExecuteRequest,
-  type ToolRpcIncomingMessage,
+  type ToolRpcJsonRpcId,
+  type ToolRpcCancelNotification,
+  type ToolCancelParams,
   type ToolRpcOutgoingMessage,
   type ToolRpcProgressNotification,
   type ToolRpcResultEnvelope,
 } from './protocol';
+import {
+  createJsonRpcErrorResponse,
+  createJsonRpcNotification,
+  createJsonRpcRequest,
+  createJsonRpcSuccessResponse,
+  decodeJsonRpcMessage as decodeJsonRpcMessageCore,
+  encodeJsonRpcMessage,
+} from '../json-rpc/codec';
+import { JsonRpcErrorCodes, JsonRpcProtocolError } from '../json-rpc/errors';
+import type { JsonRpcMessage } from '../json-rpc/protocol';
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-function assertJsonRpcVersion(root: Record<string, unknown>): void {
-  if (root.jsonrpc !== TOOL_RPC_JSONRPC_VERSION) {
-    throw new Error('Tool RPC jsonrpc must equal 2.0');
-  }
-}
-
-export function decodeToolRpcMessage(payload: string): ToolRpcIncomingMessage {
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(payload);
-  } catch {
-    throw new Error('Tool RPC payload is not valid JSON');
-  }
-
-  if (!isObject(parsed)) {
-    throw new Error('Tool RPC payload must be an object');
-  }
-
-  assertJsonRpcVersion(parsed);
-
-  if (parsed.method !== TOOL_RPC_METHOD_TOOL_EXECUTE) {
-    throw new Error(`Unknown Tool RPC method: ${String(parsed.method)}`);
-  }
-
-  const request = parsed as unknown as ToolRpcExecuteRequest;
-  validateExecuteRequest(request);
-  return request;
+export function decodeToolRpcMessage(payload: string): JsonRpcMessage {
+  return decodeJsonRpcMessageCore(payload);
 }
 
 export function encodeToolRpcMessage(message: ToolRpcOutgoingMessage): string {
-  return JSON.stringify(message);
+  return encodeJsonRpcMessage(message);
 }
 
-export function createToolRpcResultEnvelope(result: ToolRpcResultEnvelope['result']): ToolRpcResultEnvelope {
-  return {
-    jsonrpc: TOOL_RPC_JSONRPC_VERSION,
-    id: result.commandId,
-    result,
-  };
+export function createExecutorReadyRequest(id: ToolRpcJsonRpcId, params: ExecutorReadyParams): ExecutorReadyRequest {
+  return createJsonRpcRequest(id, ToolRpcMethod.ExecutorReady, params) as ExecutorReadyRequest;
+}
+
+export function createExecutorHeartbeatNotification(params: ExecutorHeartbeatParams): ExecutorHeartbeatNotification {
+  return createJsonRpcNotification(ToolRpcMethod.ExecutorHeartbeat, params) as ExecutorHeartbeatNotification;
+}
+
+export function createToolRpcResultEnvelope(
+  id: ToolRpcJsonRpcId,
+  result: ToolRpcResultEnvelope['result'],
+): ToolRpcResultEnvelope {
+  return createJsonRpcSuccessResponse(id, result);
 }
 
 export function createToolRpcErrorEnvelope(input: {
-  id: string;
+  id: ToolRpcJsonRpcId | null;
   code: number;
   message: string;
   data?: ToolRpcErrorEnvelope['error']['data'];
 }): ToolRpcErrorEnvelope {
-  return {
-    jsonrpc: TOOL_RPC_JSONRPC_VERSION,
-    id: input.id,
-    error: {
-      code: input.code,
-      message: input.message,
-      data: input.data,
-    },
-  };
+  return createJsonRpcErrorResponse(input.id, input.code, input.message, input.data);
 }
 
 export function createToolRpcProgressNotification(
   params: ToolRpcProgressNotification['params'],
 ): ToolRpcProgressNotification {
-  return {
-    jsonrpc: TOOL_RPC_JSONRPC_VERSION,
-    method: 'tool/progress',
-    params,
-  };
+  return createJsonRpcNotification(ToolRpcMethod.ToolProgress, params) as ToolRpcProgressNotification;
+}
+
+export function createToolCancelNotification(params: ToolCancelParams): ToolRpcCancelNotification {
+  return createJsonRpcNotification(ToolRpcMethod.ToolCancel, params) as ToolRpcCancelNotification;
+}
+
+export function assertToolExecuteRequest(message: JsonRpcMessage): ToolRpcExecuteRequest {
+  if (!('method' in message) || !('id' in message) || message.method !== ToolRpcMethod.ToolExecute) {
+    throw new JsonRpcProtocolError(JsonRpcErrorCodes.InvalidRequest, 'Expected tool/execute request');
+  }
+  const request = message as ToolRpcExecuteRequest;
+  validateExecuteRequest(request);
+  return request;
 }
 
 function validateExecuteRequest(request: ToolRpcExecuteRequest): void {
-  if (!request.id || typeof request.id !== 'string') {
+  if ((typeof request.id !== 'string' && typeof request.id !== 'number') || request.id === '') {
     throw new Error('Tool RPC request id is required');
   }
 

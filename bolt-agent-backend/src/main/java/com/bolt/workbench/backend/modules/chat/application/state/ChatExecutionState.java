@@ -14,7 +14,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 /**
- * 聚合一次 Chat 执行过程中的最小运行态，避免后续子流程直接散落裸字段。
+ * 聚合一次 Chat 执行过程中的运行状态。
  */
 @Getter
 @Setter
@@ -35,12 +35,9 @@ public class ChatExecutionState {
     private CredentialSource runtimeCredentialSource;
     private boolean responseStarted;
     private boolean errorEmitted;
-    /**
-     * T07 Block 7：当主链路在 prepareStreamingExecution 中检测到 LlmExecutionOptions.nativeToolMode 启用时置位，
-     * 让后续段入口与续写判定可直接读取，避免重复查 options。
-     */
+    /** 标记本次执行是否启用了 native tool mode。 */
     private boolean nativeToolModeEnabled;
-    /** native tool calls 累计数量，用于终态 no-call 判定，不依赖 assistant 文本内容。 */
+    /** 已接收的 native tool call 数量。 */
     private int nativeToolCallCount;
     private int nativeAcceptedActionCount;
     private int nativeRejectedActionCount;
@@ -59,7 +56,7 @@ public class ChatExecutionState {
     private List<String> nativeWrittenFilePaths = new ArrayList<>();
 
     /**
-     * 响应阶段开始写流后置位，后续异常将转成流内 error 而不是继续外抛。
+     * 标记响应已开始写出，并同步当前阶段。
      */
     public void markResponseStarted(ChatStreamPhase responsePhase) {
         this.phase = responsePhase;
@@ -67,7 +64,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * 记录 token 片段数，便于后续阶段在同一状态对象上继续扩展续写判断。
+     * 累计已输出的 token 片段数。
      */
     public void recordSegment() {
         this.segmentCount = (this.segmentCount == null ? 0 : this.segmentCount) + 1;
@@ -81,7 +78,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * completion 到达时收口 finishReason 与累计 usage，避免最终事件再到处散拿字段。
+     * 记录完成态的 finish reason 和累计 usage。
      */
     public void recordCompletion(ChatFinishReason chatFinishReason, LlmUsage accumulatedUsage) {
         if (chatFinishReason != null) {
@@ -91,7 +88,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * 累计完整 assistant 输出，供完成态一次性保存，避免逐 token 入库。
+     * 累计 assistant 输出文本。
      */
     public void appendAssistantContent(String token) {
         if (token == null || token.isEmpty()) {
@@ -101,7 +98,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * 记录本次 run 已收到的 native tool call 数量，供 Chat 主链路判断 provider no-call。
+     * 累计本次运行收到的 native tool call 数量。
      */
     public void recordNativeToolCalls(int count) {
         if (count <= 0) {
@@ -111,14 +108,14 @@ public class ChatExecutionState {
     }
 
     /**
-     * 记录 native tool schema 摘要，供 message/provider metadata 定位本次下发契约。
+     * 记录本次执行使用的 native tool schema 摘要。
      */
     public void recordNativeToolSchema(String schemaHash) {
         this.nativeToolSchemaHash = schemaHash;
     }
 
     /**
-     * 累计 native ProjectAction 发射结果，只保存路径、hash 与 validation code 等安全摘要。
+     * 累计 native ProjectAction 的统计摘要。
      */
     public void recordNativeEmission(int acceptedCount, int rejectedCount, List<String> filePaths, List<String> contentHashes, List<String> validationCodes) {
         this.nativeAcceptedActionCount += Math.max(acceptedCount, 0);
@@ -135,7 +132,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * 记录已完成写入的文件路径，供后续摘要、调试与执行结果统计复用。
+     * 记录已完成写入的文件路径。
      */
     public void recordNativeWrittenFile(String filePath) {
         if (filePath != null && !filePath.isBlank() && !this.nativeWrittenFilePaths.contains(filePath)) {
@@ -145,7 +142,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * 命令动作只算补充动作计数，不能单独构成 build/native 成功。
+     * 累计命令类动作数量。
      */
     public void recordNativeCommandAction(String command) {
         if (command != null && !command.isBlank()) {
@@ -155,14 +152,14 @@ public class ChatExecutionState {
     }
 
     /**
-     * repair 次数进入运行态，避免主链路把 tool-only 偏航无限续写下去。
+     * 累计 repair 尝试次数。
      */
     public void recordNativeRepairAttempt() {
         this.nativeRepairAttemptCount += 1;
     }
 
     /**
-     * 记录 native 主链路失败码，便于 no-call / validation / schema 错误在终态 metadata 中可查。
+     * 记录 native 主链路失败码。
      */
     public void recordNativeFailureCode(String failureCode) {
         if (failureCode != null && !failureCode.isBlank()) {
@@ -171,7 +168,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * 记录 runtime profile 的安全摘要，供 stream metadata 与持久化链路复用。
+     * 记录运行时 provider、model 和 credential 来源摘要。
      */
     public void recordRuntimeResolution(
             String provider,

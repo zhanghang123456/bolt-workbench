@@ -43,7 +43,7 @@ import reactor.core.scheduler.Schedulers;
 import static com.bolt.workbench.backend.common.exception.BizGuards.details;
 
 /**
- * 为 `/api/chat` 提供最小可运行的流式实现，后续阶段再替换为完整编排链路。
+ * 为 `/api/chat` 提供流式聊天实现。
  */
 @Service
 @Slf4j
@@ -102,7 +102,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * fake 开关打开时回放固定协议流；真实模式桥接 llm streaming 并维持最小事件顺序。
+     * 根据配置选择模拟流或真实流实现。
      */
     @Override
     public Flux<StreamEventDto> stream(ChatExecutionCommand command) {
@@ -117,7 +117,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * T05 typed SSE v2 入口：复用 persistence/context/preflight，只把输出协议切换为 ChatStreamEvent。
+     * 返回 typed SSE v2 事件流。
      */
     @Override
     public Flux<ChatStreamEvent> streamV2(ChatExecutionCommand command) {
@@ -129,7 +129,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * v2 主链路在首个 run.started 前完成 context 与 runtime preflight，避免 started 后泄露 resolver 异常。
+     * 在输出 `run.started` 之前完成上下文准备和预检。
      */
     private Flux<ChatStreamEvent> createRealStreamV2(ChatExecutionCommand command, ChatPersistenceSession persistenceSession) {
         String traceId = resolveTraceId(command);
@@ -167,7 +167,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * build/native typed SSE v2 主路径统一切到 react 子层，保留同一 run 的 SSE 和 observation 续步。
+     * 运行 ReAct 子流程并返回 typed SSE v2 事件。
      */
     private Flux<ChatStreamEvent> streamReactSegmentsV2(
             String traceId,
@@ -200,7 +200,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * run.started 只携带 C-Run 允许字段，并在事件发出前标记 run 进入 streaming。
+     * 构造 `run.started` 事件并标记运行已进入 streaming。
      */
     private Flux<ChatStreamEvent> createRunStartedEventV2(
             String traceId,
@@ -217,7 +217,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * usage 可能来自 context、raw SSE usage chunk 或 LangChain4j completion，统一在 run state 中累加。
+     * 将 usage 累加到当前运行状态。
      */
     private void accumulateUsage(ChatExecutionState executionState, LlmUsage nextUsage) {
         if (executionState == null || nextUsage == null) {
@@ -227,7 +227,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * v2 成功尾部先完成持久化，再输出 message.completed 与 run.completed。
+     * 在成功收尾时先完成持久化，再输出完成事件。
      */
     private List<ChatStreamEvent> buildSuccessTailEventsV2(
             String traceId,
@@ -250,7 +250,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * v2 错误只输出 run.failed 摘要，复用 ChatExceptionMapper 做脱敏与错误码归一化。
+     * 将错误转换为 `run.failed` 事件。
      */
     private Flux<ChatStreamEvent> handleStreamingErrorV2(
             ChatExecutionCommand command,
@@ -323,7 +323,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 先完成 llm preflight，再输出 response/token/done，确保流前错误不会变成 started 后失败。
+     * 在输出响应事件前完成 LLM 预检。
      */
     private Flux<StreamEventDto> createRealStream(ChatExecutionCommand command, ChatPersistenceSession persistenceSession) {
         String traceId = resolveTraceId(command);
@@ -364,7 +364,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 每一段 response 都复用同一条流与同一份 usage 状态，续写只追加消息不重复准备 context。
+     * 使用同一份执行状态串联各段响应。
      */
     private Flux<StreamEventDto> streamResponseSegments(
             String traceId,
@@ -393,7 +393,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * runId 有效时在流开始前尝试加锁，并在 complete/error/cancel 三条路径尽力释放锁。
+     * 在流生命周期内管理运行锁。
      */
     private Flux<StreamEventDto> withRunLock(ChatExecutionState executionState, Flux<StreamEventDto> stream) {
         String runId = resolveRunId(executionState);
@@ -416,7 +416,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 取消态轮询在 boundedElastic 上顺序执行，并收敛为一次终止信号，避免重复取消异常被 Reactor 丢弃。
+     * 轮询取消状态并在命中时发出一次终止信号。
      */
     private Flux<Long> createCancellationPollingSignal(ChatExecutionState executionState) {
         String runId = resolveRunId(executionState);
@@ -469,7 +469,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 按约定条件接入 Context 模块，并把 progress/annotation/usage 收口为流前缀与后续 prompt 输入。
+     * 准备上下文输出，并同步进度、注解和 usage。
      */
     private ContextOutput prepareContext(
             ChatExecutionCommand command,
@@ -533,7 +533,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 真实流默认带上占位 finishReason，并把 context usage 作为后续 completion 聚合的基线。
+     * 创建真实流使用的初始执行状态。
      */
     private ChatExecutionState createExecutionState(LlmUsage initialUsage) {
         return ChatExecutionState.builder()
@@ -546,7 +546,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 显式记录 started 时刻，确保 started 后错误能稳定切到流内 error 路径。
+     * 标记运行已开始输出响应。
      */
     private Flux<StreamEventDto> createResponseStartedEvent(String traceId, ChatExecutionState executionState) {
         return Flux.defer(() -> {
@@ -562,7 +562,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * token 事件发出时顺带累计片段数，为续写或 watchdog 扩展保留最小状态。
+     * 发出 token 事件并累计片段数。
      */
     private StreamEventDto mapTokenEvent(
             String traceId,
@@ -578,7 +578,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 命中 length 时按 orchestrator 决定是否续写；超过段数上限则转成受控错误结束流。
+     * 根据 finish reason 决定是否续写当前响应。
      */
     private Flux<StreamEventDto> continueIfNecessary(
             String traceId,
@@ -620,7 +620,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * native tool 模式下的主链路故障统一带上契约 code，且绝不回退到文本项目动作协议。
+     * 为 native tool 模式故障补充统一错误码。
      */
     private BizException nativeToolFailure(String code, String message) {
         return new BizException(
@@ -630,14 +630,14 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * native 模式判定只读取执行态，避免完成阶段再次解析 provider 或 capability。
+     * 根据执行状态判断是否启用了 native tool mode。
      */
     private boolean isNativeToolModeEnabled(ChatExecutionState executionState) {
         return executionState != null && executionState.isNativeToolModeEnabled();
     }
 
     /**
-     * 正常完成时统一补 usage annotation、response complete 和 done，保证 fake/real 终态一致。
+     * 构造正常完成时的尾部事件。
      */
     private List<StreamEventDto> buildSuccessTailEvents(String traceId, ChatExecutionCommand command, ChatExecutionState executionState) {
         ChatPersistenceSession completionSession = completePersistence(command, executionState);
@@ -665,7 +665,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * preflight 异常继续外抛；started 后异常改写成单个 error 事件并关闭流。
+     * 根据响应是否已开始决定错误处理方式。
      */
     private Flux<StreamEventDto> handleStreamingError(
             String traceId,
@@ -683,7 +683,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * preflight 失败仍需降级成兼容流内错误事件，避免 resolver 异常泄露为底层 transport 500。
+     * 将流前错误转换为可返回给客户端的失败事件。
      */
     private Flux<StreamEventDto> emitPreflightError(
             String traceId,
@@ -702,7 +702,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 成功尾部先完成事务，再生成 complete/done 事件，避免数据库失败时伪造已完成状态。
+     * 持久化成功结果后生成完成事件。
      */
     private ChatPersistenceSession completePersistence(ChatExecutionCommand command, ChatExecutionState executionState) {
         return chatPersistenceOrchestrator.complete(
@@ -712,7 +712,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * native tools 可只返回 tool calls；无可见说明时按契约保存短摘要而不是空 assistant message。
+     * 生成需要落库的 assistant 文本内容。
      */
     private String assistantContentForPersistence(ChatExecutionState executionState) {
         String content = executionState == null ? null : executionState.getAssistantContent();
@@ -725,7 +725,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * started 后异常必须进入 PostgreSQL 终态；落库失败只记录日志，避免吞掉流内 error 事件。
+     * 将 started 之后的异常写入运行终态。
      */
     private ChatPersistenceSession persistAbnormalTerminal(ChatExecutionCommand command, ChatExecutionState executionState, Throwable error) {
         try {
@@ -776,7 +776,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * chatRun metadata 只写安全运行态摘要，严禁把 runtime credential 或 secretHint 暴露到 stream。
+     * 构造写入 chat run 的安全元数据摘要。
      */
     private Map<String, Object> buildChatRunMetadata(ChatPersistenceSession session, ChatExecutionState executionState) {
         Map<String, Object> metadata = new LinkedHashMap<>();
@@ -813,7 +813,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 从受控业务异常 details 中提取 native failure code，供 T06 主流程观测。
+     * 从业务异常详情中提取 native failure code。
      */
     private String resolveNativeFailureCode(Throwable error) {
         if (error instanceof BizException bizException
@@ -831,7 +831,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * runtime metadata 只记录 provider/model/profileId/source 与 native tool 摘要，不再向 chatRun 暴露 legacy credential 细节。
+     * 构造运行时 provider、model 和 native tool 摘要。
      */
     private void appendRuntimeMetadata(Map<String, Object> metadata, ChatExecutionState executionState) {
         if (executionState == null) {
@@ -865,7 +865,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 组装 Context command 时补齐 run/conversation/request/trace/runtimeOptions，保证前端零改动。
+     * 组装 Context 模块需要的命令对象。
      */
     private record ContextOutput(
             List<ChatMessage> messages,

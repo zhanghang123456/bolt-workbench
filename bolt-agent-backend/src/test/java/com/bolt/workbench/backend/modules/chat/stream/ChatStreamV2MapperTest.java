@@ -56,17 +56,19 @@ class ChatStreamV2MapperTest {
     @Test
     void shouldMapAgentStepStatusesUsingFourStateOnly() {
         ChatStreamEvent created = mapper.agentStepCreated("run-1", 1);
-        ChatStreamEvent waiting = mapper.agentStepWaitingForObservation("run-1", 1, 2);
-        ChatStreamEvent observed = mapper.agentStepObserved("run-1", 1);
+        ChatStreamEvent waiting = mapper.agentStepWaitingForToolResults("run-1", 1, 2);
+        ChatStreamEvent received = mapper.agentStepToolResultsReceived("run-1", 1);
         ChatStreamEvent failed = mapper.agentStepFailed("run-1", 1, "runtime_error", "runtime_error");
 
+        assertEquals(ChatStreamEventType.AGENT_STEP_WAITING_TOOL_RESULTS, waiting.getType());
+        assertEquals(ChatStreamEventType.AGENT_STEP_TOOL_RESULTS_RECEIVED, received.getType());
         assertEquals("CREATED", created.getData().get("stepStatus"));
         assertEquals("WAITING_FOR_OBSERVATION", waiting.getData().get("stepStatus"));
-        assertEquals("COMPLETED", observed.getData().get("stepStatus"));
+        assertEquals("COMPLETED", received.getData().get("stepStatus"));
         assertEquals("FAILED", failed.getData().get("stepStatus"));
         assertEquals("run-1", created.getData().get("runId"));
         assertEquals("run-1", waiting.getData().get("runId"));
-        assertEquals("run-1", observed.getData().get("runId"));
+        assertEquals("run-1", received.getData().get("runId"));
         assertEquals("run-1", failed.getData().get("runId"));
     }
 }

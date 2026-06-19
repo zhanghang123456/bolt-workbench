@@ -37,8 +37,7 @@ bolt:
         # 默认不保存完整 tool arguments；debug 快照必须另行显式启用并先脱敏截断。
         store-arguments-json: false
     fake-stream:
-      # 阶段 2 切换期：先开 fake 流验证 前端→Remix proxy→Java→SSE→useChat 管道
-      # 管道验证通过后改为 false 切到真实 ChatApplicationService 链路
+      # 是否返回固定的模拟流响应；关闭后走真实聊天流。
       enabled: false
     run-state:
       # ChatRun lock/cancel 使用 Redis 主存储，异常时由网关降级到内存实现。

@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentMap;
 import org.springframework.stereotype.Component;
 
 /**
- * 第一版先以进程内会话承接 ReAct observation 闭环，为后续持久化扩展保留接口边界。
+ * 基于内存保存运行中的 AgentRunSession。
  */
 @Component
 public class InMemoryAgentRunSessionRegistry implements AgentRunSessionRegistry {
@@ -16,7 +16,7 @@ public class InMemoryAgentRunSessionRegistry implements AgentRunSessionRegistry 
     private final ConcurrentMap<String, AgentRunSession> sessions = new ConcurrentHashMap<>();
 
     /**
-     * 注册 run session 时直接覆盖旧值，保证同 runId 重试不会残留过期等待器。
+     * 创建并注册 run session。
      */
     @Override
     public AgentRunSession create(String runId, int maxSteps) {
@@ -26,7 +26,7 @@ public class InMemoryAgentRunSessionRegistry implements AgentRunSessionRegistry 
     }
 
     /**
-     * 查找当前 run session 时只返回 Optional，避免 controller 自己判空拼异常。
+     * 查找指定 runId 对应的 session。
      */
     @Override
     public Optional<AgentRunSession> find(String runId) {
@@ -34,7 +34,7 @@ public class InMemoryAgentRunSessionRegistry implements AgentRunSessionRegistry 
     }
 
     /**
-     * run 终态后移除会话，避免 observation 再次推进已结束流。
+     * 移除指定 runId 对应的 session。
      */
     @Override
     public void remove(String runId) {

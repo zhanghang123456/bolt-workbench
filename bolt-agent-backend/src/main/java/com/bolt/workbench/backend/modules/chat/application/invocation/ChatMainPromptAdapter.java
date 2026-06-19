@@ -14,7 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 /**
- * Chat 主系统 Prompt 固定走项目内置单一模板，彻底切断 prompt DB/version/cache 运行时分支。
+ * 渲染 Chat 主系统 Prompt。
  */
 @Slf4j
 @Component
@@ -24,7 +24,7 @@ public class ChatMainPromptAdapter {
     private final PromptTemplateApplicationService promptTemplateApplicationService;
 
     /**
-     * 渲染 Chat 主系统 Prompt；失败时只回退到服务端内置 fallback，避免主链路依赖外部 prompt 运行时。
+     * 渲染 Chat 主系统 Prompt，失败时回退到内置模板内容。
      */
     public String renderSystemPrompt(
             ChatExecutionCommand command,
@@ -44,7 +44,7 @@ public class ChatMainPromptAdapter {
     }
 
     /**
-     * 模板变量固定为 system/context/provider/model 四项，保证主链路只依赖最小稳定输入。
+     * 组装模板渲染所需的变量。
      */
     private Map<String, Object> buildVariables(
             ChatExecutionCommand command,
@@ -61,7 +61,7 @@ public class ChatMainPromptAdapter {
     }
 
     /**
-     * 只记录模板、安全上下文和长度摘要，便于排查而不把完整 prompt 打进日志。
+     * 记录模板、安全上下文和长度摘要。
      */
     private void logRenderedChatMainPrompt(
             ChatExecutionCommand command,
@@ -80,7 +80,7 @@ public class ChatMainPromptAdapter {
     }
 
     /**
-     * ACTIVE_SET 的 hash 保留在日志摘要里，便于定位当前主模板下发的工具契约版本。
+     * 计算当前工具集合的 schema 摘要。
      */
     private String toolSchemaHash() {
         String hashesJson = ProjectActionToolDescriptors.ACTIVE_SET.stream()
@@ -92,7 +92,7 @@ public class ChatMainPromptAdapter {
     }
 
     /**
-     * 模板变量统一把 null 转成空字符串，避免占位符渲染阶段抛缺参错误。
+     * 将空值转换为空字符串。
      */
     private static String nullToEmpty(String value) {
         return value == null ? "" : value;

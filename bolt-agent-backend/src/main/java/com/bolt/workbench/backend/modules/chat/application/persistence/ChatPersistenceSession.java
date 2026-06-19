@@ -9,7 +9,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * 一次 Chat begin 事务的持久化结果，供后续流式阶段复用。
+ * 保存 Chat begin 阶段产出的持久化对象。
  */
 @Data
 @Builder

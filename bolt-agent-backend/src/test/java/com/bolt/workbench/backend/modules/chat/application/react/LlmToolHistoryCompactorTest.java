@@ -1,5 +1,11 @@
 package com.bolt.workbench.backend.modules.chat.application.react;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.bolt.workbench.backend.modules.chat.application.react.context.ToolHistoryCompactionOptions;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPrompt;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptMessage;
 import com.bolt.workbench.backend.modules.llm.domain.LlmPromptRole;
@@ -7,142 +13,43 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmToolCall;
 import com.bolt.workbench.backend.modules.llm.domain.LlmToolResult;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.lang.reflect.Field;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LlmToolHistoryCompactorTest {
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     private LlmToolHistoryCompactor compactor;
+    private ToolHistoryCompactionOptions options;
 
     @BeforeEach
-    void setUp() throws Exception {
+    void setUp() {
         compactor = new LlmToolHistoryCompactor(objectMapper);
-        setField("enabled", true);
-        setField("maxToolResultChars", 80);
-        setField("maxCommandStdoutChars", 40);
-        setField("maxCommandStderrChars", 50);
-        setField("maxUnknownToolFieldChars", 30);
-        setField("recentToolBlocksToPreserve", 1);
+        options = new ToolHistoryCompactionOptions(3, 32);
     }
 
     @Test
-    void shouldRemoveProjectWriteFileContentFromArguments() throws Exception {
-        String content = "line one\nline two\nsecret implementation body";
-        LlmPrompt compacted = compactor.compact(new LlmPrompt(null, List.of(
-                LlmPromptMessage.assistantToolCalls(null, List.of(LlmToolCall.builder()
-                        .toolCallId("call-1")
-                        .toolName("project_write_file")
-                        .argumentsJson("""
-                                {"filePath":"src/App.tsx","content":"%s"}
-                                """.formatted(content.replace("\n", "\\n")))
-                        .build())))));
+    void recentThreeToolStepsPreserveRawSmallWriteFileContent() {
+        LlmPrompt compacted = compactor.compact(
+                new LlmPrompt(null, List.of(
+                        writeCall("older", "src/Older.ts", "older content that should be summarized"),
+                        writeResult("older", "src/Older.ts", "Wrote older"),
+                        writeCall("recent-1", "src/One.ts", "one"),
+                        writeResult("recent-1", "src/One.ts", "Wrote one"),
+                        writeCall("recent-2", "src/Two.ts", "two"),
+                        writeResult("recent-2", "src/Two.ts", "Wrote two"),
+                        writeCall("recent-3", "src/Three.ts", "three"),
+                        writeResult("recent-3", "src/Three.ts", "Wrote three"))),
+                options);
 
-        String arguments = compacted.getMessages().get(0).getToolCalls().get(0).getArgumentsJson();
-        JsonNode node = objectMapper.readTree(arguments);
-
-        assertEquals("src/App.tsx", node.get("filePath").asText());
-        assertFalse(node.has("content"));
-        assertEquals(3, node.get("contentLines").asInt());
-        assertTrue(node.get("contentBytes").asInt() > 0);
-        assertTrue(node.get("contentHash").asText().startsWith("sha256:"));
-        assertFalse(arguments.contains("secret implementation body"));
-    }
-
-    @Test
-    void shouldSummarizeCommandOutputWithDiagnosticsAndHeadTail() throws Exception {
-        String stdout = "installing\n" + "x".repeat(100) + "\nTests failed: 1 failed, 3 passed";
-        String stderr = "line before\nsrc/App.tsx:42:13 - error TS2304: Cannot find name 'foo'.\nline after\n" + "y".repeat(100);
-        LlmPrompt compacted = compactor.compact(new LlmPrompt(null, List.of(
-                LlmPromptMessage.toolResult(LlmToolResult.builder()
-                        .toolCallId("call-2")
-                        .toolName("project_run_command")
-                        .error(true)
-                        .text(objectMapper.writeValueAsString(java.util.Map.of(
-                                "status", "error",
-                                "exitCode", 1,
-                                "summary", "Command failed",
-                                "stdoutPreview", stdout,
-                                "stderrPreview", stderr)))
-                        .build()))));
-
-        String text = compacted.getMessages().get(0).getToolResult().getText();
-        JsonNode node = objectMapper.readTree(text);
-
-        assertEquals(1, node.get("exitCode").asInt());
-        assertTrue(node.get("truncated").asBoolean());
-        assertTrue(node.has("stdoutHead"));
-        assertTrue(node.has("stdoutTail"));
-        assertTrue(node.has("stderrHead"));
-        assertTrue(node.has("stderrTail"));
-        assertTrue(node.get("stdoutOmittedChars").asInt() > 0);
-        assertTrue(node.get("stderrOmittedChars").asInt() > 0);
-        assertTrue(node.get("diagnostics").toString().contains("Cannot find name 'foo'"));
-        assertFalse(text.contains(stdout));
-        assertFalse(text.contains(stderr));
-    }
-
-    @Test
-    void shouldFallbackTruncateUnknownAndNonJsonArguments() {
-        LlmPrompt compacted = compactor.compact(new LlmPrompt(null, List.of(
-                LlmPromptMessage.assistantToolCalls(null, List.of(LlmToolCall.builder()
-                        .toolCallId("call-3")
-                        .toolName("unknown_tool")
-                        .argumentsJson("not-json " + "z".repeat(100))
-                        .build())))));
-
-        String arguments = compacted.getMessages().get(0).getToolCalls().get(0).getArgumentsJson();
-
-        assertTrue(arguments.contains("non-JSON text truncated"));
-        assertTrue(arguments.contains("omittedChars"));
-        assertFalse(arguments.contains("z".repeat(80)));
-    }
-
-    @Test
-    void shouldFoldEarlierToolHistoryAndKeepLatestPairStructured() {
-        LlmPrompt compacted = compactor.compact(new LlmPrompt(null, List.of(
-                writeCall("old-call", "src/Old.ts", "old full content"),
-                writeResult("old-call", "success", "Wrote src/Old.ts"),
-                LlmPromptMessage.text(LlmPromptRole.USER, "continue"),
-                writeCall("new-call", "src/New.ts", "new full content"),
-                writeResult("new-call", "success", "Wrote src/New.ts"))));
-
-        assertEquals(4, compacted.getMessages().size());
-        LlmPromptMessage summary = compacted.getMessages().get(1);
-        assertEquals(LlmPromptRole.ASSISTANT, summary.getRole());
-        assertTrue(summary.getContent().contains("Earlier tool activity summary"));
-        assertTrue(summary.getContent().contains("old-call"));
-        assertFalse(summary.getContent().contains("old full content"));
-
-        LlmPromptMessage latestCall = compacted.getMessages().get(2);
-        LlmPromptMessage latestResult = compacted.getMessages().get(3);
-        assertNotNull(latestCall.getToolCalls());
-        assertEquals("new-call", latestCall.getToolCalls().get(0).getToolCallId());
-        assertEquals("new-call", latestResult.getToolResult().getToolCallId());
-        assertTrue(latestCall.getToolCalls().get(0).getArgumentsJson().contains("new full content"));
-        assertTrue(latestResult.getToolResult().getText().contains("Wrote src/New.ts"));
-    }
-
-    @Test
-    void shouldSummarizeOnlyOlderWriteFileContentOutsideRecentWindow() {
-        LlmPrompt compacted = compactor.compact(new LlmPrompt(null, List.of(
-                writeCall("older-call", "src/Older.ts", "older full content"),
-                writeResult("older-call", "success", "Wrote src/Older.ts"),
-                writeCall("recent-call", "src/Recent.ts", "recent full content"),
-                writeResult("recent-call", "success", "Wrote src/Recent.ts"))));
-
-        LlmPromptMessage recentCallMessage = compacted.getMessages().stream()
+        List<LlmPromptMessage> recentCalls = compacted.getMessages().stream()
                 .filter(message -> message.getToolCalls() != null && !message.getToolCalls().isEmpty())
-                .findFirst()
-                .orElseThrow();
-        JsonNode recentArgs = readJson(recentCallMessage.getToolCalls().get(0).getArgumentsJson());
+                .toList();
+        assertEquals(3, recentCalls.size());
+        assertEquals("one", readJson(recentCalls.get(0).getToolCalls().get(0).getArgumentsJson()).get("content").asText());
+        assertEquals("two", readJson(recentCalls.get(1).getToolCalls().get(0).getArgumentsJson()).get("content").asText());
+        assertEquals("three", readJson(recentCalls.get(2).getToolCalls().get(0).getArgumentsJson()).get("content").asText());
 
         String summary = compacted.getMessages().stream()
                 .filter(message -> message.getRole() == LlmPromptRole.ASSISTANT && message.getContent() != null)
@@ -150,37 +57,136 @@ class LlmToolHistoryCompactorTest {
                 .filter(content -> content.contains("Earlier tool activity summary"))
                 .findFirst()
                 .orElseThrow();
+        assertTrue(summary.contains("src/Older.ts"));
+        assertFalse(summary.contains("older content that should be summarized"));
+    }
 
-        assertTrue(summary.contains("path=src/Older.ts"));
-        assertTrue(summary.contains("bytes="));
-        assertEquals("recent full content", recentArgs.get("content").asText());
+    @Test
+    void recentLargeWriteFileContentIsSummarizedByByteThreshold() {
+        String content = "line-1\n" + "x".repeat(80) + "\nline-3";
+        LlmPrompt compacted = compactor.compact(
+                new LlmPrompt(null, List.of(writeCall("call-1", "src/App.tsx", content))),
+                options);
+
+        JsonNode node = readJson(compacted.getMessages().get(0).getToolCalls().get(0).getArgumentsJson());
+        assertFalse(node.has("content"));
+        assertTrue(node.has("contentHead"));
+        assertTrue(node.has("contentTail"));
+        assertTrue(node.has("contentHash"));
+        assertTrue(node.get("contentBytes").asInt() > 32);
+    }
+
+    @Test
+    void olderWriteFileContentIsSummarized() {
+        LlmPrompt compacted = compactor.compact(
+                new LlmPrompt(null, List.of(
+                        writeCall("older", "src/Old.ts", "old content should disappear"),
+                        writeResult("older", "src/Old.ts", "Wrote old"),
+                        writeCall("recent-1", "src/A.ts", "a"),
+                        writeResult("recent-1", "src/A.ts", "Wrote a"),
+                        writeCall("recent-2", "src/B.ts", "b"),
+                        writeResult("recent-2", "src/B.ts", "Wrote b"),
+                        writeCall("recent-3", "src/C.ts", "c"),
+                        writeResult("recent-3", "src/C.ts", "Wrote c"))),
+                options);
+
+        String summary = compacted.getMessages().stream()
+                .filter(message -> message.getRole() == LlmPromptRole.ASSISTANT && message.getContent() != null)
+                .map(LlmPromptMessage::getContent)
+                .filter(content -> content.contains("Earlier tool activity summary"))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(summary.contains("path=src/Old.ts"));
+        assertFalse(summary.contains("old content should disappear"));
+    }
+
+    @Test
+    void projectReadFileContentFollowsThresholdRules() {
+        LlmPrompt compacted = compactor.compact(
+                new LlmPrompt(null, List.of(
+                        readResult("small", "src/Small.ts", "tiny"),
+                        readResult("large", "src/Large.ts", "z".repeat(96)))),
+                options);
+
+        JsonNode small = readJson(compacted.getMessages().get(0).getToolResult().getText());
+        JsonNode large = readJson(compacted.getMessages().get(1).getToolResult().getText());
+        assertEquals("tiny", small.get("content").asText());
+        assertFalse(large.has("content"));
+        assertTrue(large.has("contentHead"));
+        assertTrue(large.has("contentTail"));
+        assertTrue(large.has("contentHash"));
+    }
+
+    @Test
+    void runCommandLongStdoutAndStderrAreSummarized() {
+        String stdout = "build started\n" + "a".repeat(96) + "\nDone";
+        String stderr = "warning\n" + "b".repeat(96) + "\nerror: failed";
+        LlmPrompt compacted = compactor.compact(
+                new LlmPrompt(null, List.of(commandResult("cmd-1", stdout, stderr))),
+                options);
+
+        JsonNode node = readJson(compacted.getMessages().get(0).getToolResult().getText());
+        assertTrue(node.get("truncated").asBoolean());
+        assertTrue(node.has("stdoutHead"));
+        assertTrue(node.has("stdoutTail"));
+        assertTrue(node.has("stderrHead"));
+        assertTrue(node.has("stderrTail"));
+        assertNotNull(node.get("diagnostics"));
     }
 
     private LlmPromptMessage writeCall(String id, String path, String content) {
         return LlmPromptMessage.assistantToolCalls(null, List.of(LlmToolCall.builder()
                 .toolCallId(id)
                 .toolName("project_write_file")
-                .argumentsJson("""
-                        {"filePath":"%s","content":"%s"}
-                        """.formatted(path, content))
+                .argumentsJson(writeJson(java.util.Map.of("filePath", path, "content", content)))
                 .build()));
     }
 
-    private LlmPromptMessage writeResult(String id, String status, String summary) {
+    private LlmPromptMessage writeResult(String id, String path, String summary) {
         return LlmPromptMessage.toolResult(LlmToolResult.builder()
                 .toolCallId(id)
                 .toolName("project_write_file")
-                .error(!"success".equals(status))
-                .text("""
-                        {"status":"%s","summary":"%s"}
-                        """.formatted(status, summary))
+                .text(writeJson(java.util.Map.of("status", "success", "summary", summary, "filePath", path)))
                 .build());
     }
 
-    private void setField(String name, Object value) throws Exception {
-        Field field = LlmToolHistoryCompactor.class.getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(compactor, value);
+    private LlmPromptMessage readResult(String id, String path, String content) {
+        return LlmPromptMessage.toolResult(LlmToolResult.builder()
+                .toolCallId(id)
+                .toolName("project_read_file")
+                .text(writeJson(java.util.Map.of(
+                        "status", "success",
+                        "summary", "Read " + path,
+                        "filePath", path,
+                        "content", content,
+                        "bytes", content.length(),
+                        "lines", 1,
+                        "sha256", "hash-" + id)))
+                .build());
+    }
+
+    private LlmPromptMessage commandResult(String id, String stdout, String stderr) {
+        return LlmPromptMessage.toolResult(LlmToolResult.builder()
+                .toolCallId(id)
+                .toolName("project_run_command")
+                .error(true)
+                .text(writeJson(java.util.Map.of(
+                        "status", "error",
+                        "summary", "Command failed",
+                        "command", "npm test",
+                        "stdout", stdout,
+                        "stderr", stderr,
+                        "exitCode", 1,
+                        "effectiveCwd", "/workspace")))
+                .build());
+    }
+
+    private String writeJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception ex) {
+            throw new AssertionError(ex);
+        }
     }
 
     private JsonNode readJson(String text) {

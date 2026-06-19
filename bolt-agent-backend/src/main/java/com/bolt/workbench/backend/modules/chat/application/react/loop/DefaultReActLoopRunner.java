@@ -11,6 +11,8 @@ import com.bolt.workbench.backend.modules.chat.application.react.state.AgentStop
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolCallSnapshot;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultBatch;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentToolResultItem;
+import com.bolt.workbench.backend.modules.chat.application.react.context.ContextBudgetResult;
+import com.bolt.workbench.backend.modules.chat.application.react.context.ContextTokenBudgetManager;
 import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.PendingToolCommandRegistry;
 import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolCommandDispatchResult;
 import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolResultIngestResult;
@@ -49,6 +51,7 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
     private final AgentToolResultMessageAssembler agentToolResultMessageAssembler;
     private final AgentStepStopPolicy agentStepStopPolicy;
     private final ChatUsageAccumulator chatUsageAccumulator;
+    private final ContextTokenBudgetManager contextTokenBudgetManager;
 
     @Override
     public Flux<ChatStreamEvent> run(ReActExecutionContext context) {
@@ -90,11 +93,28 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
             List<ChatMessage> messages,
             StepAccumulator accumulator,
             LlmCallApplicationService.PreparedExecution preparedExecution) {
+        LlmCallApplicationService.PreparedExecution budgetedExecution = applyContextBudget(preparedExecution);
         return context.getLlmStreamFactory()
-                .apply(preparedExecution)
+                .apply(budgetedExecution)
                 .takeUntilOther(cancellationSignal(context))
                 .concatMap(event -> mapLlmEvent(context, accumulator, event))
                 .concatWith(Flux.defer(() -> continuePlanningIfNecessary(context, messages, accumulator)));
+    }
+
+    private LlmCallApplicationService.PreparedExecution applyContextBudget(
+            LlmCallApplicationService.PreparedExecution preparedExecution) {
+        if (preparedExecution == null || preparedExecution.getPrompt() == null || contextTokenBudgetManager == null) {
+            return preparedExecution;
+        }
+        ContextBudgetResult budgetResult = contextTokenBudgetManager.preparePrompt(preparedExecution.getPrompt());
+        return LlmCallApplicationService.PreparedExecution.builder()
+                .requestContext(preparedExecution.getRequestContext())
+                .useCase(preparedExecution.getUseCase())
+                .prompt(budgetResult.prompt())
+                .options(preparedExecution.getOptions())
+                .bridge(preparedExecution.getBridge())
+                .nativeToolMode(preparedExecution.getNativeToolMode())
+                .build();
     }
 
     private Flux<ChatStreamEvent> mapLlmEvent(
@@ -207,42 +227,44 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
                 accumulator.getAssistantText(),
                 accumulator.getStructuredToolCalls());
         PendingToolCommandRegistry pendingRegistry = new PendingToolCommandRegistry(runSession.getRunState().getRunId());
-        Mono<AgentToolResultBatch> waitingMono = runSession.waitForToolResults(stepIndex);
-        ToolCommandDispatchResult dispatchResult = context.getToolCommandDispatcher().dispatch(
+        return context.getToolCommandDispatcher().dispatch(
                 context,
                 stepIndex,
                 accumulator.getStructuredToolCalls(),
-                accumulator.getSyntheticFailuresByToolCallId());
-        pendingRegistry.registerStep(stepIndex, dispatchResult.getAllCommands());
-        runSession.updateStepPlan(
-                stepIndex,
-                assistantToolCallMessage,
-                accumulator.getToolSnapshots(dispatchResult),
-                accumulator.getExpectedToolCallIds(),
-                dispatchResult.getAllCommands().stream().map(command -> command.getCommandId()).toList(),
-                pendingRegistry);
+                accumulator.getSyntheticFailuresByToolCallId(),
+                pendingRegistry)
+                .flatMap(dispatchResult -> {
+                    runSession.updateStepPlan(
+                            stepIndex,
+                            assistantToolCallMessage,
+                            accumulator.getToolSnapshots(dispatchResult),
+                            accumulator.getExpectedToolCallIds(),
+                            dispatchResult.getAllCommands().stream().map(command -> command.getCommandId()).toList(),
+                            pendingRegistry);
+                    Mono<AgentToolResultBatch> waitingMono = runSession.waitForToolResults(stepIndex);
 
-        for (var immediateFinalCommand : dispatchResult.getImmediateFinalCommands()) {
-            ToolResultIngestResult ingestResult = context.getToolResultIngestor().ingestSynthetic(immediateFinalCommand);
-            if (ingestResult.getStatus() == ToolResultIngestStatus.REJECTED) {
-                return Mono.error(new InvalidRequestException(firstNonBlank(
-                        ingestResult.getReason(),
-                        "Synthetic Tool RPC result was rejected")));
-            }
-        }
-        if (!dispatchResult.hasWebSocketCommands()) {
-            AgentToolResultBatch batch = runSession.getStep(stepIndex).getToolResultBatch();
-            if (batch == null) {
-                return Mono.error(new InvalidRequestException("Tool RPC batch did not complete"));
-            }
-            return Mono.just(resumeAfterToolResults(context, messages, batch, stepIndex));
-        }
-        return waitForToolResults(
-                context,
-                messages,
-                dispatchResult.getDisconnectSubscription(),
-                stepIndex,
-                waitingMono);
+                    for (var immediateFinalCommand : dispatchResult.getImmediateFinalCommands()) {
+                        ToolResultIngestResult ingestResult = context.getToolResultIngestor().ingestSynthetic(immediateFinalCommand);
+                        if (ingestResult.getStatus() == ToolResultIngestStatus.REJECTED) {
+                            return Mono.error(new InvalidRequestException(firstNonBlank(
+                                    ingestResult.getReason(),
+                                    "Synthetic Tool RPC result was rejected")));
+                        }
+                    }
+                    if (!dispatchResult.hasWebSocketCommands()) {
+                        AgentToolResultBatch batch = runSession.getStep(stepIndex).getToolResultBatch();
+                        if (batch == null) {
+                            return Mono.error(new InvalidRequestException("Tool RPC batch did not complete"));
+                        }
+                        return Mono.just(resumeAfterToolResults(context, messages, batch, stepIndex));
+                    }
+                    return waitForToolResults(
+                            context,
+                            messages,
+                            dispatchResult.getDisconnectSubscription(),
+                            stepIndex,
+                            waitingMono);
+                });
     }
 
     private Mono<Flux<ChatStreamEvent>> waitForToolResults(
@@ -252,7 +274,9 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
             int stepIndex,
             Mono<AgentToolResultBatch> waitingMono) {
         AgentRunSession runSession = context.getRunSession();
-        Mono<AgentToolResultBatch> guardedWaitingMono = waitingMono
+        Mono<AgentToolResultBatch> guardedWaitingMono = Mono.firstWithSignal(
+                        waitingMono,
+                        cancellationGuard(context, stepIndex))
                 .doFinally(signalType -> disconnectSubscription.close())
                 .timeout(context.getObservationTimeout() == null ? Duration.ofMinutes(5) : context.getObservationTimeout())
                 .onErrorMap(java.util.concurrent.TimeoutException.class, error -> {
@@ -260,13 +284,26 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
                     recordStopReason(context, AgentStopReason.OBSERVATION_TIMEOUT.getCode());
                     return new BizException(ErrorCodes.INVALID_REQUEST, "Tool result timeout");
                 });
-        Flux<ChatStreamEvent> waitingEvent = Flux.just(chatStreamV2Mapper.agentStepWaitingForObservation(
+        Flux<ChatStreamEvent> waitingEvent = Flux.just(chatStreamV2Mapper.agentStepWaitingForToolResults(
                 runSession.getRunState().getRunId(),
                 stepIndex,
                 runSession.getStep(stepIndex).getToolCalls().size()));
         return Mono.just(Flux.concat(
                 waitingEvent,
                 guardedWaitingMono.flatMapMany(toolResultBatch -> resumeAfterToolResults(context, messages, toolResultBatch, stepIndex))));
+    }
+
+    private Mono<AgentToolResultBatch> cancellationGuard(ReActExecutionContext context, int stepIndex) {
+        return cancellationSignal(context)
+                .next()
+                .flatMap(ignored -> Mono.<AgentToolResultBatch>never())
+                .onErrorResume(error -> {
+                    if (!isCancellationError(error)) {
+                        return Mono.error(error);
+                    }
+                    context.getToolCommandDispatcher().cancelActiveCommands(context, stepIndex, "cancelled");
+                    return Mono.error(error);
+                });
     }
 
     private Flux<ChatStreamEvent> resumeAfterToolResults(
@@ -278,7 +315,7 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
         AgentStepState stepState = runSession.getStep(stepIndex);
         AgentStopReason nextStopReason = agentStepStopPolicy.afterToolResults(runSession.getRunState(), toolResultBatch);
         Flux<ChatStreamEvent> completedEvent = Flux.concat(
-                Flux.just(chatStreamV2Mapper.agentStepObserved(runSession.getRunState().getRunId(), stepIndex)),
+                Flux.just(chatStreamV2Mapper.agentStepToolResultsReceived(runSession.getRunState().getRunId(), stepIndex)),
                 Flux.just(chatStreamV2Mapper.agentStepCompleted(
                         runSession.getRunState().getRunId(),
                         stepIndex,
@@ -350,16 +387,22 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
     }
 
     private AgentStopReason classifyStopReason(Throwable error) {
+        if (isCancellationError(error)) {
+            return AgentStopReason.USER_CANCELLED;
+        }
         if (error != null && error.getMessage() != null) {
             String message = error.getMessage().toLowerCase(java.util.Locale.ROOT);
-            if (message.contains("cancel")) {
-                return AgentStopReason.USER_CANCELLED;
-            }
             if (message.contains("timeout")) {
                 return AgentStopReason.OBSERVATION_TIMEOUT;
             }
         }
         return AgentStopReason.RUNTIME_ERROR;
+    }
+
+    private boolean isCancellationError(Throwable error) {
+        return error != null
+                && error.getMessage() != null
+                && error.getMessage().toLowerCase(java.util.Locale.ROOT).contains("cancel");
     }
 
     private Flux<Long> cancellationSignal(ReActExecutionContext context) {

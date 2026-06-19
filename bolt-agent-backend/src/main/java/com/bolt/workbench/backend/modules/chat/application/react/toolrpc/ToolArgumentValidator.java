@@ -38,6 +38,7 @@ public class ToolArgumentValidator {
         }
         return switch (toolCall.getToolName()) {
             case ProjectActionToolDescriptors.PROJECT_WRITE_FILE -> validateWriteFile(arguments);
+            case "project_read_file" -> validateReadFile(arguments);
             case ProjectActionToolDescriptors.PROJECT_RUN_COMMAND -> validateRunCommand(arguments);
             default -> ToolArgumentValidationResult.rejected(
                     ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
@@ -67,6 +68,20 @@ public class ToolArgumentValidator {
         normalized.put("filePath", pathResult.getNormalizedFilePath());
         normalized.put("content", contentText);
         return ToolArgumentValidationResult.accepted(normalized);
+    }
+
+    private ToolArgumentValidationResult validateReadFile(Map<String, Object> arguments) {
+        Object filePath = arguments.get("filePath");
+        if (!(filePath instanceof String filePathText)) {
+            return ToolArgumentValidationResult.rejected(
+                    ProjectActionValidator.CODE_TOOL_ARGUMENTS_INVALID,
+                    "project_read_file requires string filePath");
+        }
+        ProjectActionPathNormalizationResult pathResult = projectActionValidator.normalizeFilePath(filePathText);
+        if (pathResult.isRejected()) {
+            return ToolArgumentValidationResult.rejected(pathResult.getErrorCode(), pathResult.getErrorMessage());
+        }
+        return ToolArgumentValidationResult.accepted(Map.of("filePath", pathResult.getNormalizedFilePath()));
     }
 
     private ToolArgumentValidationResult validateRunCommand(Map<String, Object> arguments) {

@@ -1,8 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.invocation;
 
 import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.application.invocation.ChatMainPromptAdapter;
-import com.bolt.workbench.backend.modules.chat.application.react.LlmToolHistoryCompactor;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolGate;
 import com.bolt.workbench.backend.modules.chat.application.tool.ChatNativeToolSelection;
@@ -38,7 +36,6 @@ public class DefaultChatLlmInvocationPreparer implements ChatLlmInvocationPrepar
 
     private final LlmCallApplicationService llmCallApplicationService;
     private final ChatMainPromptAdapter chatMainPromptAdapter;
-    private final LlmToolHistoryCompactor llmToolHistoryCompactor;
     private final ChatNativeToolGate chatNativeToolGate;
     private final ProjectActionNativeModeResolver projectActionNativeModeResolver;
     private final ProjectActionToolSpecificationMapper projectActionToolSpecificationMapper;
@@ -164,8 +161,7 @@ public class DefaultChatLlmInvocationPreparer implements ChatLlmInvocationPrepar
         String systemPrompt = chatMainPromptAdapter == null
                 ? legacySystemPrompt
                 : chatMainPromptAdapter.renderSystemPrompt(command, executionState, legacySystemPrompt, contextBuffer);
-        LlmPrompt rawPrompt = new LlmPrompt(blankToNull(systemPrompt), promptMessages);
-        return llmToolHistoryCompactor == null ? rawPrompt : llmToolHistoryCompactor.compact(rawPrompt);
+        return new LlmPrompt(blankToNull(systemPrompt), promptMessages);
     }
 
     private void appendPromptMessage(StringBuilder systemBuilder, List<LlmPromptMessage> promptMessages, ChatMessage message) {

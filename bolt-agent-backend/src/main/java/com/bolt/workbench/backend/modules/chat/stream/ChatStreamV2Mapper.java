@@ -102,26 +102,26 @@ public class ChatStreamV2Mapper {
     }
 
     /**
-     * tool batch 下发后只进入 WAITING_FOR_OBSERVATION，不暴露额外中间态名称。
+     * tool batch 下发后只进入 waiting_tool_results 事件，不暴露额外中间态名称。
      */
-    public ChatStreamEvent agentStepWaitingForObservation(String runId, int stepIndex, int toolCallCount) {
+    public ChatStreamEvent agentStepWaitingForToolResults(String runId, int stepIndex, int toolCallCount) {
         Map<String, Object> data = new LinkedHashMap<>();
         putIfPresent(data, "runId", runId);
         data.put("stepIndex", stepIndex);
         data.put("stepStatus", "WAITING_FOR_OBSERVATION");
         data.put("toolCallCount", toolCallCount);
-        return event(ChatStreamEventType.AGENT_STEP_WAITING_OBSERVATION, data);
+        return event(ChatStreamEventType.AGENT_STEP_WAITING_TOOL_RESULTS, data);
     }
 
     /**
-     * observation 回传到达后显式发出 observed 事件，但 stepStatus 仍只允许四态中的 COMPLETED。
+     * Tool RPC final batch 到达后显式发出 tool_results_received 事件，但 stepStatus 仍只允许四态中的 COMPLETED。
      */
-    public ChatStreamEvent agentStepObserved(String runId, int stepIndex) {
+    public ChatStreamEvent agentStepToolResultsReceived(String runId, int stepIndex) {
         Map<String, Object> data = new LinkedHashMap<>();
         putIfPresent(data, "runId", runId);
         data.put("stepIndex", stepIndex);
         data.put("stepStatus", "COMPLETED");
-        return event(ChatStreamEventType.AGENT_STEP_OBSERVED, data);
+        return event(ChatStreamEventType.AGENT_STEP_TOOL_RESULTS_RECEIVED, data);
     }
 
     /**

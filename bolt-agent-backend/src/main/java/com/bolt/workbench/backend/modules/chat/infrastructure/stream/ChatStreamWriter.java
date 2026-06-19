@@ -6,12 +6,12 @@ import org.springframework.http.server.reactive.ServerHttpResponse;
 import reactor.core.publisher.Mono;
 
 /**
- * 预留 Chat 专用写流实现边界，后续再接入现有 legacy SSE 输出组件。
+ * 定义 Chat 流事件写入 HTTP 响应的接口。
  */
 public interface ChatStreamWriter {
 
     /**
-     * 将流事件写入 HTTP 响应，具体 framing 和 header 处理留待后续任务实现。
+     * 将流事件写入 HTTP 响应。
      */
     Mono<Void> write(ServerHttpResponse response, Publisher<? extends StreamEventDto> events);
 }

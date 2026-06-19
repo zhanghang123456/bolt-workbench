@@ -15,8 +15,8 @@ public enum ChatStreamEventType {
     RUN_COMPLETED("run.completed"),
     RUN_FAILED("run.failed"),
     AGENT_STEP_STARTED("agent.step.started"),
-    AGENT_STEP_WAITING_OBSERVATION("agent.step.waiting_observation"),
-    AGENT_STEP_OBSERVED("agent.step.observed"),
+    AGENT_STEP_WAITING_TOOL_RESULTS("agent.step.waiting_tool_results"),
+    AGENT_STEP_TOOL_RESULTS_RECEIVED("agent.step.tool_results_received"),
     AGENT_STEP_COMPLETED("agent.step.completed"),
     MESSAGE_DELTA("message.delta"),
     MESSAGE_COMPLETED("message.completed"),
@@ -34,7 +34,7 @@ public enum ChatStreamEventType {
     private final String wireName;
 
     /**
-     * 将 wire event 名称收敛回枚举，供后续 parser / contract test 复用同一事实来源。
+     * 根据 wire event 名称查找对应枚举值。
      */
     public static ChatStreamEventType fromWireName(String wireName) {
         return Arrays.stream(values())

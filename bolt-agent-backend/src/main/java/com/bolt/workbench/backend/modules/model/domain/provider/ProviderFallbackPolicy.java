@@ -4,7 +4,7 @@ import lombok.Builder;
 import lombok.Value;
 
 /**
- * 记录 fallback 选择所需的最小策略事实，具体执行留给后续任务实现。
+ * 表示 Provider 的 fallback 策略。
  */
 @Value
 @Builder(toBuilder = true)

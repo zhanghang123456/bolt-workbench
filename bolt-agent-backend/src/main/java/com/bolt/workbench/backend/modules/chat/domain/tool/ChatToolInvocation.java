@@ -7,7 +7,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * 表达单次工具调用的最小语义，后续可在不破坏边界的前提下补充审批与结果信息。
+ * 表示一次工具调用请求。
  */
 @Data
 @NoArgsConstructor

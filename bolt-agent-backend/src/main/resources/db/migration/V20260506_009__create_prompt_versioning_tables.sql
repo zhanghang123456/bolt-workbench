@@ -1,5 +1,5 @@
--- T03: Prompt 版本化表结构，补齐 template/version 字段并新增 binding/render_snapshot。
--- 不删除或改动 2.1-2.3 已有表，仅做 IF NOT EXISTS 增量建表/补列/补索引。
+-- 创建 Prompt 版本化表结构，并补充相关列与索引。
+-- 仅通过 IF NOT EXISTS 增量建表、补列和补索引。
 CREATE TABLE IF NOT EXISTS agent_prompt_template (
     id BIGINT PRIMARY KEY,
     template_key VARCHAR(128) NOT NULL,

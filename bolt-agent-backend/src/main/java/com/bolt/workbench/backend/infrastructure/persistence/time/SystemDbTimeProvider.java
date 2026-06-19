@@ -5,7 +5,7 @@ import java.time.OffsetDateTime;
 import org.springframework.stereotype.Component;
 
 /**
- * 当前阶段以统一系统时钟模拟 DB 时间，后续可替换为 DB 返回时间。
+ * 使用系统时钟提供数据库时间实现。
  */
 @Component
 public class SystemDbTimeProvider implements DbTimeProvider {
@@ -17,4 +17,3 @@ public class SystemDbTimeProvider implements DbTimeProvider {
         return OffsetDateTime.now(clock);
     }
 }
-

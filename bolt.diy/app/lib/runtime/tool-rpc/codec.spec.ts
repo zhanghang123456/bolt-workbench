@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createExecutorHeartbeatNotification,
+  createExecutorReadyRequest,
   createToolRpcErrorEnvelope,
   createToolRpcProgressNotification,
   createToolRpcResultEnvelope,
+  assertToolExecuteRequest,
   decodeToolRpcMessage,
   encodeToolRpcMessage,
 } from '~/lib/runtime/tool-rpc/codec';
+import { ToolRpcMethod } from '~/lib/runtime/tool-rpc/protocol';
 
 describe('tool-rpc codec', () => {
   it('decodes execute request fixture', () => {
-    const decoded = decodeToolRpcMessage(`{
+    const decoded = assertToolExecuteRequest(decodeToolRpcMessage(`{
       "jsonrpc":"2.0",
       "id":"run_001:step_2:call_write_001:attempt_1",
       "method":"tool/execute",
@@ -22,13 +26,30 @@ describe('tool-rpc codec', () => {
         "arguments":{"filePath":"src/App.tsx","content":"hello"},
         "deadlineMs":30000
       }
-    }`);
+    }`));
 
     expect(decoded.params.commandId).toBe('run_001:step_2:call_write_001:attempt_1');
     expect(decoded.params.toolName).toBe('project_write_file');
   });
 
-  it('encodes progress, result, and error envelopes', () => {
+  it('encodes ready, heartbeat, progress, result, and error envelopes', () => {
+    const ready = createExecutorReadyRequest('ready-1', {
+      protocolVersion: 1,
+      runId: 'run-1',
+      executorId: 'executor-1',
+      supportedTools: ['project_write_file', 'project_read_file', 'project_run_command'],
+      heartbeatIntervalMs: 15000,
+      clientTimestamp: '2026-06-17T00:00:00Z',
+      runtime: {
+        kind: 'webcontainer',
+      },
+    });
+    const heartbeat = createExecutorHeartbeatNotification({
+      runId: 'run-1',
+      executorId: 'executor-1',
+      sequence: 1,
+      clientTimestamp: '2026-06-17T00:00:05Z',
+    });
     const progress = createToolRpcProgressNotification({
       commandId: 'command-1',
       runId: 'run-1',
@@ -39,7 +60,7 @@ describe('tool-rpc codec', () => {
       sequence: 1,
       delta: 'vite building...\n',
     });
-    const result = createToolRpcResultEnvelope({
+    const result = createToolRpcResultEnvelope('command-1', {
       commandId: 'command-1',
       runId: 'run-1',
       stepIndex: 1,
@@ -66,6 +87,10 @@ describe('tool-rpc codec', () => {
       },
     });
 
+    expect(ready.method).toBe(ToolRpcMethod.ExecutorReady);
+    expect(heartbeat.method).toBe(ToolRpcMethod.ExecutorHeartbeat);
+    expect(encodeToolRpcMessage(ready)).toContain('"method":"executor/ready"');
+    expect(encodeToolRpcMessage(heartbeat)).toContain('"method":"executor/heartbeat"');
     expect(encodeToolRpcMessage(progress)).toContain('"method":"tool/progress"');
     expect(encodeToolRpcMessage(result)).toContain('"status":"success"');
     expect(encodeToolRpcMessage(error)).toContain('"errorCode":"COMMAND_EXIT_NONZERO"');

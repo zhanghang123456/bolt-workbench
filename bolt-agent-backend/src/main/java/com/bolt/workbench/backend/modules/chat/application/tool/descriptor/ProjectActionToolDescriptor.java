@@ -11,7 +11,7 @@ import lombok.Value;
 @Builder
 public class ProjectActionToolDescriptor {
 
-    /** 工具名称，对外作为 LLM tool name 暴露，必须与 native tool calling 灰度路径一致。 */
+    /** 对外暴露给 LLM 的工具名称。 */
     String name;
 
     /** 工具用途描述，透传给 provider 作为 native tool 的说明文本。 */

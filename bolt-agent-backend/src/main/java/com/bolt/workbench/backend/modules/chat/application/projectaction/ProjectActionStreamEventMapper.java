@@ -7,14 +7,13 @@ import java.util.Map;
 import org.springframework.stereotype.Component;
 
 /**
- * 把 ProjectAction 语义片段映射为流 DTO，集中处理事件名/payload 形态。
- * 业务校验（路径、字节数、高风险命令等）延后到 T04 校验器；本 mapper 只负责事实组装。
+ * 将 ProjectAction 结果映射为流式事件 DTO。
  */
 @Component
 public class ProjectActionStreamEventMapper {
 
     /**
-     * 构造 `artifact.open` 事件，payload 仅承载 title，最小化兼容契约 v1。
+     * 构造 `artifact.open` 事件。
      */
     public ProjectActionEventDto artifactOpen(
             String traceId,
@@ -28,7 +27,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 构造 `artifact.close` 事件，无业务 payload；保留空 map 方便前端统一解构。
+     * 构造 `artifact.close` 事件。
      */
     public ProjectActionEventDto artifactClose(
             String traceId,
@@ -39,7 +38,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 构造 `file.open` 事件，最小字段只保留 filePath，写入语义由 tool name 固化。
+     * 构造 `file.open` 事件。
      */
     public ProjectActionEventDto fileOpen(
             String traceId,
@@ -54,7 +53,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 构造 `file.delta` 事件，文本内容片段；二进制内容不允许走该通道。
+     * 构造 `file.delta` 事件。
      */
     public ProjectActionEventDto fileDelta(
             String traceId,
@@ -69,7 +68,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 构造 `file.close` 事件；byteLength 按 UTF-8 计算，sha256 可空。
+     * 构造 `file.close` 事件。
      */
     public ProjectActionEventDto fileClose(
             String traceId,
@@ -88,7 +87,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 构造 `shell.action` 事件；shell 命令默认要求人工确认。
+     * 构造 `shell.action` 事件。
      */
     public ProjectActionEventDto shellAction(
             String traceId,
@@ -105,7 +104,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 构造 `start.action` 事件；自动执行策略由前端控制，本层不放宽。
+     * 构造 `start.action` 事件。
      */
     public ProjectActionEventDto startAction(
             String traceId,
@@ -122,7 +121,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 构造 `action.error` 事件，承载单 action 拒绝/降级原因。
+     * 构造 `action.error` 事件。
      */
     public ProjectActionEventDto actionError(
             String traceId,
@@ -139,7 +138,7 @@ public class ProjectActionStreamEventMapper {
     }
 
     /**
-     * 通用构造点，避免每个事件重复 new DTO；调用方需保证 sequence 单调递增。
+     * 统一构造流事件 DTO。
      */
     public ProjectActionEventDto event(
             String traceId,

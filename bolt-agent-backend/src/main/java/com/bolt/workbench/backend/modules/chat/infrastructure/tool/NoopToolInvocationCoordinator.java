@@ -8,13 +8,13 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
 /**
- * 默认工具协调器保持 noop，确保未接入 MCP 时普通聊天链路完全不受影响。
+ * 返回空事件流的默认工具协调器。
  */
 @Component
 public class NoopToolInvocationCoordinator implements ChatToolInvocationCoordinator {
 
     /**
-     * 当前阶段不注册也不执行任何工具调用，只返回空事件流作为安全占位。
+     * 忽略工具调用并返回空事件流。
      */
     @Override
     public Flux<StreamEventDto> coordinate(ChatExecutionCommand command, ChatToolInvocation invocation) {

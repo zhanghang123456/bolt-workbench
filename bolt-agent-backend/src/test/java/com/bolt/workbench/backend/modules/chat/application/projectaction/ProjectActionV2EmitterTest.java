@@ -178,7 +178,7 @@ class ProjectActionV2EmitterTest {
     }
 
     /**
-     * 当前 active 文件失败后必须释放串行锁，避免后续文件被卡死在无事件的 waiting_observation。
+     * 当前 active 文件失败后必须释放串行锁，避免后续文件被卡死在无事件的 waiting_tool_results 阶段。
      */
     @Test
     void shouldReleaseActiveFileAfterFailureSoNextFileCanProceed() {
@@ -207,7 +207,7 @@ class ProjectActionV2EmitterTest {
     }
 
     /**
-     * completed 阶段缺 content 时也应转成结构化失败结果，供 ReAct 自动回灌 observation。
+     * completed 阶段缺 content 时也应转成结构化失败结果，供 ReAct 自动续步消费。
      */
     @Test
     void shouldExposeStructuredFailureForMissingWriteFileContent() {

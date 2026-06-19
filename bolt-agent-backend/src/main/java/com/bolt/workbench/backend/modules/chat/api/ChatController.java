@@ -35,8 +35,6 @@ import static com.bolt.workbench.backend.common.exception.BizGuards.requireText;
 public class ChatController {
 
     private static final String CHAT_ROUTE_DISABLED_MESSAGE = "Spring chat route is disabled when bolt.backend.route-policy.chat=legacy";
-    private static final String LEGACY_TOOL_RESULTS_DISABLED_MESSAGE =
-            "Legacy tool-results route is disabled. Tool RPC is the only supported tool return channel.";
 
     private final ChatApplicationService chatApplicationService;
     private final FeatureFlagService featureFlagService;
@@ -72,14 +70,6 @@ public class ChatController {
         return Mono.fromRunnable(() -> chatRunStateGateway.markCancelled(normalizedRunId))
                 .subscribeOn(Schedulers.boundedElastic())
                 .thenReturn(new ChatRunCancelResponseDto(normalizedRunId, true));
-    }
-
-    @PostMapping(path = "/runs/{runId}/tool-results", consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.APPLICATION_JSON_VALUE)
-    public Mono<Void> submitToolResults(@PathVariable String runId) {
-        if (!featureFlagService.useSpringForChat()) {
-            return Mono.error(new BizException(ErrorCodes.ROUTE_NOT_ENABLED, CHAT_ROUTE_DISABLED_MESSAGE));
-        }
-        return Mono.error(new BizException(ErrorCodes.ROUTE_NOT_ENABLED, LEGACY_TOOL_RESULTS_DISABLED_MESSAGE));
     }
 
     /**

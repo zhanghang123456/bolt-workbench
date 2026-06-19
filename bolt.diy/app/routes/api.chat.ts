@@ -27,21 +27,14 @@ function buildBackendChatUrl(request: Request, context?: BackendProxyContext) {
 
 function forwardHeaders(request: Request) {
   const headers = new Headers(request.headers);
-  // host / content-length 必须由当前 fetch 重新计算；其余（含 cookie 里的 apiKeys/providers/MODEL_LIST）
-  // 原样透传给后端 ChatController，由 RequestContextExtractor 解析。
+  // 让当前 fetch 重新计算 host 和 content-length，其余请求头原样转发给后端。
   headers.delete('host');
   headers.delete('content-length');
   return headers;
 }
 
 /**
- * 阶段 2：chat 已迁移到 bolt-agent-backend 的 ChatApplicationService。
- * 这里只保留 Remix route 名以兼容前端 `/api/chat` 调用，请求/响应原样透传，
- * 流式响应由后端 typed SSE v2 writer 生成标准 SSE frame。
- *
- * 旧实现（select-context / create-summary / stream-text / SwitchableStream / StreamRecoveryManager /
- * MCPService.processToolInvocations）已下沉到后端 modules/chat 与 modules/context；
- * 本文件不再 import 这些，仅作为 thin proxy 存在。
+ * 将前端 `/api/chat` 请求代理到后端聊天接口，并原样回传流式响应。
  */
 export async function action({ request, context }: ActionFunctionArgs) {
   const backendUrl = buildBackendChatUrl(request, context);
@@ -58,7 +51,7 @@ export async function action({ request, context }: ActionFunctionArgs) {
 
   const response = await fetch(backendUrl, fetchOptions);
 
-  // typed SSE v2 响应头由后端写好，这里原样回传，避免 Remix 代理改写流式协议。
+  // 原样回传后端响应头，保持流式协议不被代理层改写。
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

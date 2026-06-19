@@ -288,8 +288,8 @@ function appendProgress(previous: string | undefined, delta: string | undefined)
 function isAgentStepEvent(event: BoltChatStreamEvent): event is BoltChatAgentStepEvent {
   return (
     event.event === 'agent.step.started' ||
-    event.event === 'agent.step.waiting_observation' ||
-    event.event === 'agent.step.observed' ||
+    event.event === 'agent.step.waiting_tool_results' ||
+    event.event === 'agent.step.tool_results_received' ||
     event.event === 'agent.step.completed'
   );
 }

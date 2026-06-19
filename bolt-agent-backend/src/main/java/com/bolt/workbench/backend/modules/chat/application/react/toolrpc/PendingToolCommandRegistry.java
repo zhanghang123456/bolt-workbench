@@ -61,6 +61,38 @@ public class PendingToolCommandRegistry {
         return false;
     }
 
+    public synchronized List<ToolRpcDispatchedCommand> activePendingCommands(int stepIndex) {
+        StepTracker tracker = stepsByIndex.get(stepIndex);
+        if (tracker == null) {
+            return List.of();
+        }
+        List<ToolRpcDispatchedCommand> pending = new ArrayList<>();
+        for (String commandId : tracker.commandIds) {
+            RegisteredCommand command = commandsById.get(commandId);
+            if (command != null && command.state == CommandState.PENDING) {
+                pending.add(command.command);
+            }
+        }
+        return List.copyOf(pending);
+    }
+
+    public synchronized List<String> disposeStep(int stepIndex) {
+        StepTracker tracker = stepsByIndex.get(stepIndex);
+        if (tracker == null) {
+            return List.of();
+        }
+        tracker.disposed = true;
+        List<String> disposedCommandIds = new ArrayList<>();
+        for (String commandId : tracker.commandIds) {
+            RegisteredCommand command = commandsById.get(commandId);
+            if (command != null && command.state == CommandState.PENDING) {
+                command.state = CommandState.DISPOSED;
+                disposedCommandIds.add(commandId);
+            }
+        }
+        return List.copyOf(disposedCommandIds);
+    }
+
     public synchronized ToolResultIngestResult accept(ToolRpcFinalCommand finalCommand) {
         if (finalCommand == null || finalCommand.getCommandId() == null) {
             return ToolResultIngestResult.builder()
@@ -87,19 +119,17 @@ public class PendingToolCommandRegistry {
         if (registered.state == CommandState.FINAL_COMPLETED) {
             return status(finalCommand, ToolResultIngestStatus.DUPLICATE, null);
         }
-        if (registered.state == CommandState.FINAL_TIMED_OUT) {
+        if (registered.state == CommandState.FINAL_TIMED_OUT
+                || registered.state == CommandState.FINAL_DISCONNECTED
+                || registered.state == CommandState.DISPOSED) {
             return status(finalCommand, ToolResultIngestStatus.LATE, null);
         }
-
-        registered.state = finalCommand.isTimedOut()
-                ? CommandState.FINAL_TIMED_OUT
-                : CommandState.FINAL_COMPLETED;
         registered.finalCommand = finalCommand;
-
         StepTracker tracker = stepsByIndex.get(finalCommand.getStepIndex());
         if (tracker == null) {
             return reject(finalCommand, "stepIndex is not registered");
         }
+        registered.state = resolveFinalState(finalCommand);
         tracker.finalResultsByCommandId.put(finalCommand.getCommandId(), finalCommand.getToolResult());
         if (!allCommandsFinal(tracker)) {
             return status(finalCommand, ToolResultIngestStatus.PENDING, null);
@@ -145,6 +175,16 @@ public class PendingToolCommandRegistry {
         return status(finalCommand, ToolResultIngestStatus.REJECTED, null, reason);
     }
 
+    private CommandState resolveFinalState(ToolRpcFinalCommand finalCommand) {
+        if (finalCommand != null && finalCommand.isTimedOut()) {
+            return CommandState.FINAL_TIMED_OUT;
+        }
+        if (finalCommand != null && finalCommand.isDisconnected()) {
+            return CommandState.FINAL_DISCONNECTED;
+        }
+        return CommandState.FINAL_COMPLETED;
+    }
+
     private ToolResultIngestResult status(
             ToolRpcFinalCommand finalCommand,
             ToolResultIngestStatus status,
@@ -176,7 +216,9 @@ public class PendingToolCommandRegistry {
     private enum CommandState {
         PENDING,
         FINAL_COMPLETED,
-        FINAL_TIMED_OUT
+        FINAL_TIMED_OUT,
+        FINAL_DISCONNECTED,
+        DISPOSED
     }
 
     private static class RegisteredCommand {
@@ -196,6 +238,7 @@ public class PendingToolCommandRegistry {
         private final List<String> commandIds = new ArrayList<>();
         private final Set<String> expectedToolCallIds = new LinkedHashSet<>();
         private final Map<String, AgentToolResultItem> finalResultsByCommandId = new LinkedHashMap<>();
+        private boolean disposed;
 
         private StepTracker(int stepIndex) {
             this.stepIndex = stepIndex;

@@ -153,6 +153,10 @@ export class WorkbenchStore {
     this.#terminalStore.attachBoltTerminal(terminal);
   }
 
+  ensureBoltTerminalReady() {
+    return this.#terminalStore.ensureBoltTerminalReady();
+  }
+
   detachTerminal(terminal: ITerminal) {
     this.#terminalStore.detachTerminal(terminal);
   }
@@ -500,7 +504,7 @@ export class WorkbenchStore {
   }
 
   /**
-   * 供 observation 协调器订阅执行结果，不把细节状态长期堆进 React 组件。
+   * 向订阅方广播 file、shell 和 start 动作的执行结果。
    */
   subscribeExecution(listener: WorkbenchExecutionListener): () => void {
     this.#executionListeners.add(listener);
@@ -571,16 +575,6 @@ export class WorkbenchStore {
     }
 
     this.artifacts.setKey(artifactId, { ...artifact, ...state });
-  }
-
-  failActionsForRun(runId: string, error?: string) {
-    for (const artifact of Object.values(this.artifacts.get())) {
-      if (artifact.messageId !== runId) {
-        continue;
-      }
-
-      artifact.runner.failIncompleteActions(error);
-    }
   }
 
   addAction(data: ActionCallbackData) {
@@ -718,7 +712,7 @@ export class WorkbenchStore {
   }
 
   /**
-   * 统一把 file/shell/start 执行收口为轻量 observation 事件，供后续批次上报复用。
+   * 广播 file、shell 和 start 动作的执行事件。
    */
   #emitExecutionEvent(
     artifact: ArtifactState,

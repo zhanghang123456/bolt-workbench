@@ -61,6 +61,40 @@ class PendingToolCommandRegistryTest {
     }
 
     @Test
+    void shouldTreatLateResultAfterDisconnectAsLate() {
+        PendingToolCommandRegistry registry = new PendingToolCommandRegistry("run-1");
+        ToolRpcDispatchedCommand write = command("run-1:step_1:call_write:attempt_1", "call_write", "project_write_file");
+        registry.registerStep(1, List.of(write));
+
+        ToolResultIngestResult disconnected = registry.accept(ToolRpcFinalCommand.builder()
+                .commandId(write.getCommandId())
+                .runId(write.getRunId())
+                .stepIndex(write.getStepIndex())
+                .toolCallId(write.getToolCallId())
+                .toolName(write.getToolName())
+                .toolResult(result(write, "error", "disconnected"))
+                .source(ToolRpcFinalCommand.Source.DISCONNECTED)
+                .build());
+
+        assertEquals(ToolResultIngestStatus.COMPLETED, disconnected.getStatus());
+        assertEquals(ToolResultIngestStatus.LATE, registry.accept(finalSuccess(write)).getStatus());
+    }
+
+    @Test
+    void shouldDisposePendingCommandsOnRunCancel() {
+        PendingToolCommandRegistry registry = new PendingToolCommandRegistry("run-1");
+        ToolRpcDispatchedCommand write = command("run-1:step_1:call_write:attempt_1", "call_write", "project_write_file");
+        ToolRpcDispatchedCommand cmd = command("run-1:step_1:call_cmd:attempt_1", "call_cmd", "project_run_command");
+        registry.registerStep(1, List.of(write, cmd));
+
+        assertEquals(List.of(write, cmd), registry.activePendingCommands(1));
+        assertEquals(List.of(write.getCommandId(), cmd.getCommandId()), registry.disposeStep(1));
+        assertEquals(List.of(), registry.activePendingCommands(1));
+        assertEquals(ToolResultIngestStatus.LATE, registry.accept(finalSuccess(write)).getStatus());
+        assertEquals(ToolResultIngestStatus.LATE, registry.accept(finalSuccess(cmd)).getStatus());
+    }
+
+    @Test
     void shouldRejectMismatchedRunAndStepAndToolFields() {
         PendingToolCommandRegistry registry = new PendingToolCommandRegistry("run-1");
         ToolRpcDispatchedCommand write = command("run-1:step_1:call_write:attempt_1", "call_write", "project_write_file");

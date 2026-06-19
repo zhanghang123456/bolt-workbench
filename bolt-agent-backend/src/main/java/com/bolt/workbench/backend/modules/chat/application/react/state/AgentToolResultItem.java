@@ -24,6 +24,7 @@ public class AgentToolResultItem {
     private String toolName;
     private String command;
     private String filePath;
+    private String content;
     private Integer exitCode;
     private Long durationMs;
     private String stdoutTail;

@@ -9,7 +9,7 @@ import lombok.EqualsAndHashCode;
 import lombok.NoArgsConstructor;
 
 /**
- * 接住 `/api/chat` 旧前端请求体的最小兼容字段集合，不在 DTO 阶段混入业务归一化。
+ * 表示 `/api/chat` 请求体的反序列化结果。
  */
 @Data
 @NoArgsConstructor
@@ -25,12 +25,12 @@ public class ChatRequestDto extends ChatUnknownFieldsAwareDto {
     private Integer maxLLMSteps;
 
     /**
-     * 2.2 新增可选 conversationId；旧请求不传时仍按旧协议自动创建 conversation。
+     * 当前请求关联的 conversationId。
      */
     private String conversationId;
 
     /**
-     * 兼容新结构化输入字段，但不把它们视为旧 `/api/chat` 的冻结必填事实。
+     * 透传请求中的模型和 provider 选择。
      */
     private String model;
     private Object provider;

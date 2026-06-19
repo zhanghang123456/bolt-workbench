@@ -8,7 +8,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.stereotype.Repository;
 
 /**
- * 进程内 fallback 事件仓储，为本阶段提供可查询的最小审计记录。
+ * 基于内存保存 provider fallback 事件。
  */
 @Repository
 public class InMemoryProviderTaskFallbackEventRepository implements ProviderTaskFallbackEventRepository {
@@ -37,7 +37,7 @@ public class InMemoryProviderTaskFallbackEventRepository implements ProviderTask
     }
 
     /**
-     * 按 useCase 返回快照列表，供测试和后续 metrics 聚合读取。
+     * 按 useCase 返回匹配的事件列表。
      */
     @Override
     public List<ProviderTaskFallbackEvent> findByUseCase(ProviderRuntimeUseCase useCase) {

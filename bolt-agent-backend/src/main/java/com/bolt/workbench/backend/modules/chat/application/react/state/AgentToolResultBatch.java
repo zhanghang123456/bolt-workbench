@@ -1,7 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.react.state;
 
 import java.util.List;
-import java.util.Map;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
@@ -23,7 +22,5 @@ public class AgentToolResultBatch {
     private List<String> finalCommandIds = List.of();
     @Builder.Default
     private List<AgentToolResultItem> toolResults = List.of();
-    private Map<String, Object> workspaceSnapshot;
-    private Map<String, Object> previewState;
     private String clientTimestamp;
 }

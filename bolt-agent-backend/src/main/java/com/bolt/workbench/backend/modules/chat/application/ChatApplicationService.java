@@ -6,17 +6,17 @@ import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import reactor.core.publisher.Flux;
 
 /**
- * 对 API 层暴露统一流式聊天入口，后续由应用服务实现串联各子能力。
+ * 对 API 层暴露流式聊天入口。
  */
 public interface ChatApplicationService {
 
     /**
-     * 接收归一化后的执行命令并返回流式事件骨架，不在此阶段落具体流程。
+     * 返回 `StreamEventDto` 事件流。
      */
     Flux<StreamEventDto> stream(ChatExecutionCommand command);
 
     /**
-     * typed SSE v2 入口：返回标准 ChatStreamEvent，不再输出 legacy Vercel data stream part。
+     * 返回 `ChatStreamEvent` 事件流。
      */
     Flux<ChatStreamEvent> streamV2(ChatExecutionCommand command);
 

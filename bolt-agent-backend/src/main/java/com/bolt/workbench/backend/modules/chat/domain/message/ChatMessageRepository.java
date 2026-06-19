@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * Message 仓储边界，供后续持久化编排保存 user / assistant 消息。
+ * 定义聊天消息的持久化接口。
  */
 public interface ChatMessageRepository {
 

@@ -5,10 +5,8 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useBoltChatStream } from '~/lib/hooks/useBoltChatStream';
-import { useProjectActionEventsV2 } from '~/lib/hooks/useProjectActionEventsV2';
 import { description, useChatHistory } from '~/lib/persistence';
-import { buildArtifactPlaceholderMessage, importStarterTemplate } from '~/lib/runtime/starter-template-importer';
-import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
+import { importStarterTemplate } from '~/lib/runtime/starter-template-importer';
 import {
   applyExecutionEventToAgentRunViewState,
   applyToolErrorToAgentRunViewState,
@@ -21,7 +19,12 @@ import {
 import { saveAllFilesWithChecks } from '~/lib/runtime/tool-rpc/unsaved-file-auto-saver';
 import { ToolRpcClient } from '~/lib/runtime/tool-rpc/tool-rpc-client';
 import { WebContainerExecutor } from '~/lib/runtime/tool-rpc/webcontainer-executor';
-import type { ToolRpcErrorEnvelope, ToolRpcFinalEnvelope, ToolRpcProgressNotification } from '~/lib/runtime/tool-rpc/protocol';
+import type {
+  ToolRpcClientLifecycleEvent,
+  ToolRpcErrorEnvelope,
+  ToolRpcFinalEnvelope,
+  ToolRpcProgressNotification,
+} from '~/lib/runtime/tool-rpc/protocol';
 import { AutoSaveError } from '~/lib/runtime/tool-rpc/types';
 import { chatStore } from '~/lib/stores/chat';
 import { workbenchStore } from '~/lib/stores/workbench';
@@ -49,9 +52,9 @@ import { buildChatRequestPayload, buildUserMessageContent } from './chatRequest'
 import {
   installToolResultTraceGlobal,
   traceExecutionEvent,
-  traceProjectActionEffect,
   traceSseEvent,
   traceToolRpcError,
+  traceToolRpcLifecycle,
   traceToolRpcProgress,
   traceToolRpcResult,
 } from '~/lib/runtime/tool-result-trace';
@@ -108,10 +111,12 @@ interface ChatProps {
   description?: string;
 }
 
-type ArtifactOpenEffect = Extract<ProjectActionEffect, { kind: 'artifactOpen' }>;
+function describeToolRpcLifecycleError(error: Event | Error): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
 
-function buildProjectActionArtifactMessageId(effect: ArtifactOpenEffect): string {
-  return `project-action-artifact-${effect.runId}-${effect.artifactId}`;
+  return error.type || 'unknown_event';
 }
 
 export const ChatImpl = memo(
@@ -149,47 +154,14 @@ export const ChatImpl = memo(
     const cancelledRunIdsRef = useRef<Set<string>>(new Set());
     const toolRpcClientRef = useRef<ToolRpcClient | null>(null);
     const toolRpcExecutorRef = useRef<WebContainerExecutor | null>(null);
+    const toolRpcPendingRunIdRef = useRef<string | undefined>(undefined);
+    const toolRpcUrlPromiseRef = useRef<Promise<string> | null>(null);
     const [agentRunViewState, setAgentRunViewState] = useState<AgentRunViewState>(() => createInitialAgentRunViewState());
     const [agentStepPanelOpen, setAgentStepPanelOpen] = useState(false);
 
     const [messages, setMessagesState] = useState<Message[]>(initialMessages);
     const messagesRef = useRef<Message[]>(initialMessages);
     const [input, setInput] = useState(() => Cookies.get(PROMPT_COOKIE_KEY) || '');
-    const {
-      events: chatStreamEvents,
-      isLoading,
-      runId: currentStreamRunId,
-      error,
-      usage: streamUsage,
-      messages: streamAssistantMessages,
-      start: startBoltChatStream,
-      stop,
-    } = useBoltChatStream({
-      api: '/api/chat',
-      onEvent: (event) => {
-        traceSseEvent(event);
-        setAgentRunViewState((current) => {
-          const next = reduceAgentRunViewState(current, event);
-          if (next.autoExpanded) {
-            setAgentStepPanelOpen(true);
-          }
-          return next;
-        });
-      },
-      onReset: () => {
-        toolRpcClientRef.current?.disconnect();
-        currentRunIdRef.current = undefined;
-        setAgentRunViewState(createInitialAgentRunViewState());
-        setAgentStepPanelOpen(false);
-      },
-    });
-    const streamAssistantMessageIdsRef = useRef<Set<string>>(new Set());
-    const projectActionArtifactMessageIdsRef = useRef<Set<string>>(new Set());
-
-    useEffect(() => {
-      installToolResultTraceGlobal();
-    }, []);
-
     const ensureToolRpcExecutor = useCallback(() => {
       if (toolRpcExecutorRef.current == null) {
         toolRpcExecutorRef.current = new WebContainerExecutor();
@@ -197,7 +169,6 @@ export const ChatImpl = memo(
 
       return toolRpcExecutorRef.current;
     }, []);
-
     const handleToolProgress = useCallback((notification: ToolRpcProgressNotification) => {
       traceToolRpcProgress({
         runId: notification.params.runId,
@@ -244,23 +215,144 @@ export const ChatImpl = memo(
       }
     }, []);
 
+    const handleToolRpcLifecycle = useCallback((event: ToolRpcClientLifecycleEvent) => {
+      const message = event.type === 'error' ? describeToolRpcLifecycleError(event.error) : undefined;
+
+      traceToolRpcLifecycle({
+        runId: event.runId,
+        type: event.type,
+        attempt: 'attempt' in event ? event.attempt : undefined,
+        reason: 'reason' in event ? event.reason : undefined,
+        message,
+      });
+
+      if (event.type === 'error') {
+        logger.error('Tool RPC lifecycle error', { runId: event.runId, message });
+        return;
+      }
+
+      logger.debug('Tool RPC lifecycle', {
+        runId: event.runId,
+        type: event.type,
+        attempt: 'attempt' in event ? event.attempt : undefined,
+        reason: 'reason' in event ? event.reason : undefined,
+      });
+    }, []);
+
+    const resolveToolRpcUrl = useCallback(() => {
+      if (toolRpcUrlPromiseRef.current) {
+        return toolRpcUrlPromiseRef.current;
+      }
+
+      toolRpcUrlPromiseRef.current = fetch('/api/chat/tool-rpc/config')
+        .then(async (response) => {
+          if (!response.ok) {
+            throw new Error(`Failed to resolve Tool RPC URL: HTTP ${response.status}`);
+          }
+
+          const data = (await response.json()) as { toolRpcUrl?: string };
+          if (!data.toolRpcUrl) {
+            throw new Error('Tool RPC URL is missing from config response');
+          }
+
+          return data.toolRpcUrl;
+        })
+        .catch((error) => {
+          toolRpcUrlPromiseRef.current = null;
+          throw error;
+        });
+
+      return toolRpcUrlPromiseRef.current;
+    }, []);
+
     const connectToolRpc = useCallback(
-      (runId: string) => {
+      async (runId: string) => {
         if (!runId) {
           return;
         }
 
-        toolRpcClientRef.current?.disconnect();
-        const client = new ToolRpcClient({
-          executor: ensureToolRpcExecutor(),
-          onProgress: handleToolProgress,
-          onFinal: handleToolFinal,
-        });
-        toolRpcClientRef.current = client;
-        client.connect(runId);
+        const currentClient = toolRpcClientRef.current;
+        if (toolRpcPendingRunIdRef.current === runId || currentClient?.isActiveForRun(runId)) {
+          logger.debug('Skipping duplicate Tool RPC connect for active run', {
+            runId,
+            state: currentClient?.getConnectionState() ?? 'pending',
+          });
+          return;
+        }
+
+        if (currentClient && currentClient.getRunId() === runId) {
+          logger.debug('Retrying Tool RPC connect for run after inactive state', {
+            runId,
+            state: currentClient.getConnectionState(),
+          });
+        }
+
+        toolRpcPendingRunIdRef.current = runId;
+        try {
+          const url = await resolveToolRpcUrl();
+
+          currentClient?.disconnect();
+          const client = new ToolRpcClient({
+            executor: ensureToolRpcExecutor(),
+            url,
+            onLifecycleEvent: handleToolRpcLifecycle,
+            onProgress: handleToolProgress,
+            onFinal: handleToolFinal,
+          });
+          toolRpcClientRef.current = client;
+          client.connect(runId);
+        } finally {
+          if (toolRpcPendingRunIdRef.current === runId) {
+            toolRpcPendingRunIdRef.current = undefined;
+          }
+        }
       },
-      [ensureToolRpcExecutor, handleToolFinal, handleToolProgress],
+      [ensureToolRpcExecutor, handleToolFinal, handleToolProgress, handleToolRpcLifecycle, resolveToolRpcUrl],
     );
+
+    const {
+      events: chatStreamEvents,
+      isLoading,
+      runId: currentStreamRunId,
+      error,
+      usage: streamUsage,
+      messages: streamAssistantMessages,
+      start: startBoltChatStream,
+      stop,
+    } = useBoltChatStream({
+      api: '/api/chat',
+      onEvent: (event) => {
+        traceSseEvent(event);
+        const runStartedRunId =
+          event.event === 'run.started' && typeof event.data.runId === 'string' ? event.data.runId : undefined;
+        if (runStartedRunId && currentRunIdRef.current !== runStartedRunId) {
+          currentRunIdRef.current = runStartedRunId;
+          void connectToolRpc(runStartedRunId);
+        }
+        setAgentRunViewState((current) => {
+          const next = reduceAgentRunViewState(current, event);
+          if (next.autoExpanded) {
+            setAgentStepPanelOpen(true);
+          }
+          return next;
+        });
+      },
+      onReset: () => {
+        toolRpcClientRef.current?.disconnect();
+        toolRpcPendingRunIdRef.current = undefined;
+        currentRunIdRef.current = undefined;
+        setAgentRunViewState(createInitialAgentRunViewState());
+        setAgentStepPanelOpen(false);
+      },
+    });
+    const streamAssistantMessageIdsRef = useRef<Set<string>>(new Set());
+
+    useEffect(() => {
+      installToolResultTraceGlobal();
+      void resolveToolRpcUrl().catch((error) => {
+        logger.error('Failed to preload Tool RPC URL', error);
+      });
+    }, [resolveToolRpcUrl]);
 
     useEffect(() => {
       messagesRef.current = messages;
@@ -268,7 +360,7 @@ export const ChatImpl = memo(
 
     useEffect(() => {
       if (streamAssistantMessages.length === 0) {
-        // 新一轮 stream 开始时清空临时 id，避免误删上一轮已落入聊天历史的 assistant 消息。
+        // 新一轮 stream 开始时重置临时 assistant 消息 id 集合。
         streamAssistantMessageIdsRef.current = new Set();
         return;
       }
@@ -384,39 +476,6 @@ export const ChatImpl = memo(
       });
     }, []);
 
-    const appendProjectActionArtifactPlaceholder = useCallback(
-      (effect: ArtifactOpenEffect) => {
-        const messageId = buildProjectActionArtifactMessageId(effect);
-
-        if (projectActionArtifactMessageIdsRef.current.has(messageId)) {
-          return;
-        }
-
-        setMessages((current) => {
-          if (current.some((message) => message.id === messageId)) {
-            projectActionArtifactMessageIdsRef.current.add(messageId);
-            return current;
-          }
-
-          projectActionArtifactMessageIdsRef.current.add(messageId);
-
-          /*
-           * native project.action 只携带结构化事件；这里补一条 assistant 占位消息，
-           * 复用 Markdown -> Artifact 的既有渲染链路，不恢复 legacy parseMessages。
-           */
-          return [
-            ...current,
-            buildArtifactPlaceholderMessage({
-              id: messageId,
-              messageId: effect.runId,
-              artifactId: effect.artifactId,
-            }),
-          ];
-        });
-      },
-      [setMessages],
-    );
-
     const append = useCallback(
       (message: Message | Omit<Message, 'id'>, options?: { experimental_attachments?: Attachment[] }) => {
         const candidate = message as Message;
@@ -458,25 +517,17 @@ export const ChatImpl = memo(
 
     const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
 
-    /*
-     * typed SSE v2 主路径直接消费 project.action.* 事件；legacy data part consumer
-     * 仅保留在隔离兼容代码中，不再参与默认 /api/chat 主路径。
-     */
-    useProjectActionEventsV2(chatStreamEvents, {
-      onArtifactOpened: appendProjectActionArtifactPlaceholder,
-      onEffect: traceProjectActionEffect,
-    });
-
     useEffect(() => {
       if (currentStreamRunId) {
         currentRunIdRef.current = currentStreamRunId;
-        connectToolRpc(currentStreamRunId);
+        void connectToolRpc(currentStreamRunId);
       }
     }, [connectToolRpc, currentStreamRunId]);
 
     useEffect(() => {
       return () => {
         toolRpcClientRef.current?.disconnect();
+        toolRpcPendingRunIdRef.current = undefined;
       };
     }, []);
 

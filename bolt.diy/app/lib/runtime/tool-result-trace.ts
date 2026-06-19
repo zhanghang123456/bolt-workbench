@@ -1,5 +1,4 @@
 import type { BoltChatStreamEvent } from '~/lib/runtime/bolt-chat-stream';
-import type { ProjectActionEffect } from '~/lib/runtime/project-action-event';
 import type { ToolRpcExecutionEvent } from '~/lib/runtime/tool-rpc/runtime-events';
 
 const MAX_RUNS = 20;
@@ -7,8 +6,8 @@ const MAX_EVENTS_PER_RUN = 500;
 
 export type ToolResultTraceEventName =
   | 'sse.event'
-  | 'project_action.effect'
   | 'workbench.execution'
+  | 'tool_rpc.lifecycle'
   | 'tool_rpc.progress'
   | 'tool_rpc.result'
   | 'tool_rpc.error'
@@ -22,7 +21,6 @@ export interface ToolResultTraceEvent {
   stepIndex?: number;
   actionId?: string;
   toolCallId?: string;
-  submissionId?: string;
   data?: Record<string, unknown>;
 }
 
@@ -177,23 +175,6 @@ export function traceSseEvent(event: BoltChatStreamEvent): void {
   });
 }
 
-export function traceProjectActionEffect(effect: ProjectActionEffect): void {
-  toolResultTrace.record({
-    event: 'project_action.effect',
-    runId: effect.runId,
-    actionId: 'actionId' in effect ? effect.actionId : undefined,
-    data: compactRecord({
-      kind: effect.kind,
-      artifactId: effect.artifactId,
-      filePath: 'filePath' in effect ? effect.filePath : undefined,
-      command: 'command' in effect ? effect.command : undefined,
-      code: 'code' in effect ? effect.code : undefined,
-      message: 'message' in effect ? effect.message : undefined,
-      byteLength: 'byteLength' in effect ? effect.byteLength : undefined,
-    }),
-  });
-}
-
 export function traceExecutionEvent(event: ToolRpcExecutionEvent): void {
   toolResultTrace.record({
     event: 'workbench.execution',
@@ -213,6 +194,25 @@ export function traceExecutionEvent(event: ToolRpcExecutionEvent): void {
       stdoutTail: event.commandPreview?.stdoutTail,
       stderrTail: event.commandPreview?.stderrTail,
       truncated: event.commandPreview?.truncated,
+    }),
+  });
+}
+
+export function traceToolRpcLifecycle(input: {
+  runId: string;
+  type: 'preparing' | 'ready_requested' | 'connected' | 'disconnected' | 'reconnecting' | 'error';
+  attempt?: number;
+  reason?: string;
+  message?: string;
+}): void {
+  toolResultTrace.record({
+    event: 'tool_rpc.lifecycle',
+    runId: input.runId,
+    data: compactRecord({
+      type: input.type,
+      attempt: input.attempt,
+      reason: input.reason,
+      message: input.message,
     }),
   });
 }
@@ -289,39 +289,6 @@ export function traceToolRpcError(input: {
 }
 
 // 兼容旧 coordinator 的残留引用；agent 主链已不再使用这些事件。
-export function traceCoordinatorDecision(_input: {
-  runId?: string;
-  stepIndex?: number;
-  actionId?: string;
-  submissionId?: string;
-  reason: string;
-  data?: Record<string, unknown>;
-}): void {}
-
-export function traceToolResultsPostStarted(_submission: {
-  runId: string;
-  body: {
-    stepIndex: number;
-    submissionId: string;
-  };
-}): void {}
-
-export function traceToolResultsPostCompleted(_input: {
-  runId: string;
-  stepIndex: number;
-  submissionId: string;
-  status: number;
-}): void {}
-
-export function traceToolResultsPostFailed(_input: {
-  runId: string;
-  stepIndex: number;
-  submissionId: string;
-  status?: number;
-  responseText?: string;
-  error?: unknown;
-}): void {}
-
 function appendWithLimit<T>(items: T[], next: T, limit: number): T[] {
   const appended = [...items, next];
 
@@ -397,7 +364,6 @@ function printDump(dump: ToolResultTraceDump | ToolResultTraceDump[]): void {
     stepIndex: event.stepIndex,
     actionId: event.actionId,
     toolCallId: event.toolCallId,
-    submissionId: event.submissionId,
     detail: JSON.stringify(event.data ?? {}),
   })));
   console.log('events', dump.events);

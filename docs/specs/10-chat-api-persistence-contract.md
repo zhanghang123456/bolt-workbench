@@ -49,10 +49,10 @@ X-Bolt-Chat-Stream: v2
 
 - v2 主路径不得输出 legacy `x-vercel-ai-data-stream: v1` header，也不得输出 `0:` / `2:` / `8:` / `d:` legacy 前缀行。
 - v2 frame 必须使用 `event: <type>` + `data: <json>` + 空行；`data.protocolVersion` 固定为 `2`。
-- v2 主路径至少覆盖 `run.started`、`message.delta`、`message.completed`、`run.completed`、`run.failed` 与 `project.action.*` 事件。
-- `project.action.file.opened` / `project.action.file.delta` / `project.action.file.closed` 的文件路径主契约固定为 `normalizedFilePath`；前端、运行态摘要、fixture 与测试不得再依赖 `path` / `filePath` 别名。
+- v2 主路径至少覆盖 `run.started`、`message.delta`、`message.completed`、`run.completed`、`run.failed`；`project.action.*` 如继续发出，只能作为 additive 事件。
+- `project.action.file.opened` / `project.action.file.delta` / `project.action.file.closed` 如继续发出，文件路径契约固定为 `normalizedFilePath`；前端、运行态摘要、fixture 与测试不得再依赖 `path` / `filePath` 别名。
 - 若启用 ReAct step additive 事件，只允许输出 `agent.step.started`、`agent.step.waiting_observation`、`agent.step.observed`、`agent.step.completed`，且 `stepStatus` 只能取 `CREATED`、`WAITING_FOR_OBSERVATION`、`COMPLETED`、`FAILED`。
-- `project.action.file.delta` 是 build 模式文件增量写入主路径；前端主路径不得依赖 `useChat.data -> useProjectActionEvents` 或 legacy 文本 `<boltArtifact>` / `<boltAction>` parser。
+- 前端不得再通过 `project.action.*` 驱动 `WorkbenchStore -> ActionRunner` 文件写入、shell 执行或其他副作用；真实执行结果只认 Tool RPC 主链。
 - `/api/chat` build/native 主路径只消费 LangChain4j streaming 结构化事件；provider raw SSE / 自定义 normalizer 不再是主链路组成部分。
 - native ProjectAction 启用时，provider 请求体需要携带 `tools`；`tool_calls[].function.arguments` 只进入后端 accumulator / tool-result 续步装配，不进入前端事件。
 - build/native 模式的 active tools 集合只包含：
@@ -130,6 +130,7 @@ X-Bolt-Chat-Stream: v2
 - continuation 续写段不得重新调用 `ContextPreparationApplicationService`；复用第一次 context preparation 产物。
 - build/native 模式下，当主模型返回 `finishReason=tool_calls` 时，不得直接等价为业务完成。
 - native build 的唯一闭环语义是“assistant(tool calls) -> WebSocket `/api/chat/tool-rpc` 下发 `tool/execute` -> 前端真实执行 -> JSON-RPC `result/error` -> 后端按整批 Tool RPC final result 续步或收口”；不得再以 manifest gate、required files gate 或旧 HTTP `POST /api/chat/runs/{runId}/tool-results` 判定 `run.completed`。
+- `project.action.*` 事件不得作为 Tool RPC 失败时的前端 fallback 执行链路；最多用于加性展示或调试观测。
 - `POST /api/chat/runs/{runId}/tool-results` 在目标态只允许返回 disabled；不得再写入 tool result、不得再推进任何 run，也不得作为 fallback。
 - step state 必须保存 assistant tool-call message、expected `toolCallId` 集合与 `finalCommandIds`；`commandId` 是 Tool RPC 主闭环、日志与去重判定的唯一主关联键，不再使用 `submissionId` 推进主闭环。
 - ReAct 续轮进入 LLM 前必须使用 model-facing tool history 压缩：原始 run state / UI 保留完整最新工具参数与结果，`LlmPrompt` 中较早工具历史的 `project_write_file.content`、长 stdout/stderr 与早期工具历史只保留结构化摘要；最近一组 tool call/result 保持 provider tool-calling 配对且保留原始 `project_write_file.content`。
@@ -164,14 +165,14 @@ X-Bolt-Chat-Stream: v2
 - 旧请求不传 `conversationId` 仍能流式响应，并创建 conversation/user message/run。
 - 新请求传 `conversationId` 时追加 user message、新建 run，不新建 conversation。
 - `/api/chat` 默认返回 typed SSE v2 headers/body，不含 legacy data stream header 或 legacy 前缀行。
-- raw SSE native ProjectAction 请求携带 OpenAI-compatible `tools`，并能产生后端校验后的 `project.action.*`。
+- raw SSE native ProjectAction 请求携带 OpenAI-compatible `tools`；如仍发出 `project.action.*`，它们只能是加性事件，不得驱动前端副作用。
 - `contextOptimization=false` 不触发 summary/file-selection；`contextOptimization=true` 且 files 有效时输出 context progress/annotation。
 - `/api/chat/legacy` 如保留，必须是显式非主路径；旧前端可忽略 `chatRun` additive metadata。
 - 正常完成保存 assistant message、usage，并把 run 标记为 `COMPLETED`。
 - provider/credential 错误进入失败路径，错误结构兼容，partial message 策略正确。
 - cancellation flag 可把 run 标记为 `CANCELLED`，释放 runtime state，并输出取消 metadata/error。
 - `finishReason=length` 续写保持同一 run，不提前 completed，最终 assistant message 只保存一次，usage 累计。
-- build/native 下 WebSocket Tool RPC final result 是续步与收口唯一事实来源；不得再依赖 manifest、required files gate 或旧 `tool-results` POST。
+- build/native 下 WebSocket Tool RPC final result 是续步、收口和前端执行副作用的唯一事实来源；不得再依赖 manifest、required files gate、旧 `tool-results` POST 或 `project.action.* -> ActionRunner` fallback。
 - `/api/chat/runs/{runId}/observations` 不再存在；`/api/chat/runs/{runId}/tool-results` 只允许返回 disabled。
 - 数据库事实链路无孤儿 run、孤儿 message。
 

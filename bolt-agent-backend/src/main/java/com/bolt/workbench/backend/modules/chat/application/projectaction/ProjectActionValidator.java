@@ -14,8 +14,7 @@ import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
 /**
- * ProjectAction v1 唯一校验入口：集中实现路径、字节数、单响应配额与高风险命令判定。
- * Mapper / native adapter 一律调本类，不得在其他模块重复实现限制。
+ * 集中校验 ProjectAction 的路径、大小、数量和高风险命令限制。
  */
 @Component
 public class ProjectActionValidator {
@@ -38,7 +37,7 @@ public class ProjectActionValidator {
     /** 单命令文本上限，避免日志/前端被异常长度拖垮。 */
     public static final int MAX_COMMAND_LENGTH = 4096;
 
-    // 错误码：保持机器可识别短串，message 仅供诊断。
+    // 错误码常量，供调用方按短码识别失败类型。
     public static final String CODE_MISSING_FILE_PATH = "MISSING_FILE_PATH";
     public static final String CODE_PATH_EMPTY = "PATH_EMPTY";
     public static final String CODE_PATH_ABSOLUTE = "PATH_ABSOLUTE";
@@ -56,10 +55,10 @@ public class ProjectActionValidator {
     public static final String CODE_COMMAND_HIGH_RISK = "COMMAND_HIGH_RISK";
     public static final String CODE_UNSUPPORTED_ACTION_TYPE = "UNSUPPORTED_ACTION_TYPE";
 
-    /** T07 第三阶段：native tool descriptors 集合自身在下发前的校验失败码。 */
+    /** tool descriptor 集合校验失败时使用的错误码。 */
     public static final String CODE_TOOL_DESCRIPTOR_INVALID = "TOOL_DESCRIPTOR_INVALID";
 
-    /** T07 第三阶段：LLM 回传 tool-call 的参数 JSON 无法解析或缺必填字段的失败码。 */
+    /** tool call 参数缺失或无法解析时使用的错误码。 */
     public static final String CODE_TOOL_ARGUMENTS_INVALID = "TOOL_ARGUMENTS_INVALID";
 
     private static final Pattern WINDOWS_DRIVE_PATTERN = Pattern.compile("^[A-Za-z]:[\\\\/].*");
@@ -122,8 +121,7 @@ public class ProjectActionValidator {
             Pattern.compile("(?i)cat\\s+[^|]*\\.env[^|]*\\|\\s*(curl|wget|nc)\\b"));
 
     /**
-     * 归一化并校验 file action 的 filePath：集中处理空、绝对、穿越、占位、控制字符、超长与凭证路径。
-     * 这是后续唯一安全边界入口；其他调用点只能消费其结果。
+     * 归一化并校验 file action 的 filePath，处理空值、绝对路径、穿越、控制字符、超长和敏感路径。
      */
     public ProjectActionPathNormalizationResult normalizeFilePath(String filePath) {
         if (filePath == null) {

@@ -10,33 +10,30 @@ import java.util.Map;
 import java.util.Objects;
 
 /**
- * Chat 主链路 native ProjectAction mode 选择结果。
- * enabled 时携带 tool descriptors 与诊断摘要，disabled 时不代表可回退文本协议。
+ * 描述一次 Chat 执行的 native tool mode 选路结果。
  */
 @Value
 public class ChatNativeToolSelection {
 
-    /** native tool calling 是否开启；只由 resolver 根据 build/native flag/descriptor/override 决定。 */
+    /** 是否开启 native tool calling。 */
     boolean nativeEnabled;
 
-    /** 当前阶段冻结的 tool descriptors，不绑定执行器，关闭时为空集合。 */
+    /** 当前选路携带的工具描述集合。 */
     List<ProjectActionToolDescriptor> toolDescriptors;
 
-    /** 选路原因码，用于日志、metadata 和排障。 */
+    /** 选路原因码。 */
     String reasonCode;
 
-    /** strict schema 是否可下发；UNKNOWN/UNSUPPORTED 时为 false 但 validator 仍保留。 */
+    /** 是否使用 strict schema。 */
     boolean strictMode;
 
-    /** 模型能力诊断摘要，不参与安全决策。 */
+    /** 模型能力摘要。 */
     Map<String, String> capabilitySummary;
 
-    /** 当前工具集合的稳定 schema hash，便于跨 prompt/provider 排障。 */
+    /** 当前工具集合的 schema 摘要。 */
     String toolSchemaHash;
 
-    /**
-     * 复用单例的关闭选路结果，避免每次回退路径都新建对象。
-     */
+    /** 复用固定的关闭结果。 */
     private static final ChatNativeToolSelection DISABLED =
             new ChatNativeToolSelection(
                     false,
@@ -47,14 +44,14 @@ public class ChatNativeToolSelection {
                     null);
 
     /**
-     * 关闭 native mode 并返回稳定空结果。
+     * 返回关闭状态的空选路结果。
      */
     public static ChatNativeToolSelection disabled() {
         return DISABLED;
     }
 
     /**
-     * 按指定原因关闭 native mode，保留诊断原因但不携带 descriptors。
+     * 按指定原因关闭 native mode。
      */
     public static ChatNativeToolSelection disabled(String reasonCode, Map<String, String> capabilitySummary) {
         return new ChatNativeToolSelection(
@@ -67,14 +64,14 @@ public class ChatNativeToolSelection {
     }
 
     /**
-     * 开启 native mode，注入当前阶段冻结的 tool descriptors 与 strict/schema 摘要。
+     * 使用默认参数开启 native mode。
      */
     public static ChatNativeToolSelection enabled(List<ProjectActionToolDescriptor> descriptors) {
         return enabled(descriptors, false, Collections.emptyMap(), null);
     }
 
     /**
-     * 开启 native mode 的完整工厂方法，统一复制集合避免调用方后续修改。
+     * 开启 native mode 并复制传入的工具描述和摘要。
      */
     public static ChatNativeToolSelection enabled(
             List<ProjectActionToolDescriptor> descriptors,
@@ -92,7 +89,7 @@ public class ChatNativeToolSelection {
     }
 
     /**
-     * 复制诊断摘要，确保返回对象不可被外部修改。
+     * 复制诊断摘要并返回只读结果。
      */
     private static Map<String, String> safeSummary(Map<String, String> capabilitySummary) {
         if (capabilitySummary == null || capabilitySummary.isEmpty()) {

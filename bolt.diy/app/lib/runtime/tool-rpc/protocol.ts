@@ -1,34 +1,76 @@
-export const TOOL_RPC_JSONRPC_VERSION = '2.0' as const;
+import type {
+  JsonRpcErrorResponse,
+  JsonRpcId,
+  JsonRpcNotification,
+  JsonRpcRequest,
+  JsonRpcSuccessResponse,
+} from '../json-rpc/protocol';
 
-export const TOOL_RPC_METHOD_TOOL_EXECUTE = 'tool/execute' as const;
-export const TOOL_RPC_METHOD_TOOL_PROGRESS = 'tool/progress' as const;
+export const ToolRpcMethod = {
+  ExecutorReady: 'executor/ready',
+  ExecutorHeartbeat: 'executor/heartbeat',
+  ToolExecute: 'tool/execute',
+  ToolProgress: 'tool/progress',
+  ToolCancel: 'tool/cancel',
+} as const;
 
-export type ToolRpcToolName = 'project_write_file' | 'project_run_command';
+export type ToolRpcToolName = 'project_write_file' | 'project_read_file' | 'project_run_command';
+
+export interface ExecutorReadyParams {
+  protocolVersion: 1;
+  runId: string;
+  executorId: string;
+  supportedTools: ToolRpcToolName[];
+  heartbeatIntervalMs: number;
+  clientTimestamp: string;
+  runtime: {
+    kind: 'webcontainer';
+  };
+}
+
+export type ExecutorReadyRequest = JsonRpcRequest<ExecutorReadyParams> & { params: ExecutorReadyParams };
+
+export interface ExecutorReadyResult {
+  status: string;
+  protocolVersion: number;
+  runId: string;
+  executorId: string;
+  serverHeartbeatTimeoutMs: number;
+  registeredAt: string;
+}
+
+export type ExecutorReadySuccessResponse = JsonRpcSuccessResponse<ExecutorReadyResult>;
+
+export interface ExecutorHeartbeatParams {
+  runId: string;
+  executorId: string;
+  sequence: number;
+  clientTimestamp: string;
+}
+
+export type ExecutorHeartbeatNotification = JsonRpcNotification<ExecutorHeartbeatParams> & {
+  params: ExecutorHeartbeatParams;
+};
 
 export interface ToolRpcExecuteArguments {
   [key: string]: unknown;
 }
 
-export interface ToolRpcExecuteParams {
+export interface ToolExecuteParams {
   commandId: string;
   runId: string;
   stepIndex: number;
   toolCallId: string;
-  toolName: string;
+  toolName: ToolRpcToolName | string;
   arguments: ToolRpcExecuteArguments;
   deadlineMs: number;
 }
 
-export interface ToolRpcExecuteRequest {
-  jsonrpc: typeof TOOL_RPC_JSONRPC_VERSION;
-  id: string;
-  method: typeof TOOL_RPC_METHOD_TOOL_EXECUTE;
-  params: ToolRpcExecuteParams;
-}
+export type ToolRpcExecuteRequest = JsonRpcRequest<ToolExecuteParams> & { params: ToolExecuteParams };
 
 export type ToolRpcProgressStream = 'stdout' | 'stderr';
 
-export interface ToolRpcProgressParams {
+export interface ToolProgressParams {
   commandId: string;
   runId: string;
   stepIndex: number;
@@ -39,15 +81,20 @@ export interface ToolRpcProgressParams {
   delta: string;
 }
 
-export interface ToolRpcProgressNotification {
-  jsonrpc: typeof TOOL_RPC_JSONRPC_VERSION;
-  method: typeof TOOL_RPC_METHOD_TOOL_PROGRESS;
-  params: ToolRpcProgressParams;
+export type ToolRpcProgressNotification = JsonRpcNotification<ToolProgressParams> & { params: ToolProgressParams };
+
+export interface ToolCancelParams {
+  runId: string;
+  commandIds: string[];
+  reason?: string;
 }
+
+export type ToolRpcCancelNotification = JsonRpcNotification<ToolCancelParams> & { params: ToolCancelParams };
 
 export interface ToolRpcResultData {
   command?: string;
   filePath?: string;
+  content?: string;
   stdoutTail?: string;
   stderrTail?: string;
   exitCode?: number;
@@ -71,11 +118,7 @@ export interface ToolRpcResultPayload {
   data?: ToolRpcResultData;
 }
 
-export interface ToolRpcResultEnvelope {
-  jsonrpc: typeof TOOL_RPC_JSONRPC_VERSION;
-  id: string;
-  result: ToolRpcResultPayload;
-}
+export type ToolRpcResultEnvelope = JsonRpcSuccessResponse<ToolRpcResultPayload>;
 
 export interface ToolRpcErrorData extends ToolRpcResultData {
   commandId?: string;
@@ -87,26 +130,17 @@ export interface ToolRpcErrorData extends ToolRpcResultData {
   summary?: string;
 }
 
-export interface ToolRpcErrorObject {
-  code: number;
-  message: string;
-  data?: ToolRpcErrorData;
-}
-
-export interface ToolRpcErrorEnvelope {
-  jsonrpc: typeof TOOL_RPC_JSONRPC_VERSION;
-  id: string;
-  error: ToolRpcErrorObject;
-}
-
-export type ToolRpcIncomingMessage = ToolRpcExecuteRequest;
-
-export type ToolRpcOutgoingMessage =
-  | ToolRpcProgressNotification
-  | ToolRpcResultEnvelope
-  | ToolRpcErrorEnvelope;
+export type ToolRpcErrorEnvelope = JsonRpcErrorResponse<ToolRpcErrorData>;
 
 export type ToolRpcFinalEnvelope = ToolRpcResultEnvelope | ToolRpcErrorEnvelope;
+
+export type ToolRpcOutgoingMessage =
+  | ExecutorReadyRequest
+  | ExecutorHeartbeatNotification
+  | ToolRpcProgressNotification
+  | ToolRpcCancelNotification
+  | ToolRpcResultEnvelope
+  | ToolRpcErrorEnvelope;
 
 export interface ToolRpcExecutionContext {
   onProgress: (notification: ToolRpcProgressNotification) => void;
@@ -117,7 +151,19 @@ export interface ToolRpcExecutionResult {
   envelope: ToolRpcFinalEnvelope;
 }
 
+export type ToolRpcClientConnectionState = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+
 export type ToolRpcClientLifecycleEvent =
+  | {
+      type: 'preparing';
+      runId: string;
+      attempt: number;
+    }
+  | {
+      type: 'ready_requested';
+      runId: string;
+      attempt: number;
+    }
   | {
       type: 'connected';
       runId: string;
@@ -154,3 +200,5 @@ export interface ToolRpcClientOptions {
   onProgress?: (notification: ToolRpcProgressNotification) => void;
   onFinal?: (envelope: ToolRpcFinalEnvelope) => void;
 }
+
+export type ToolRpcJsonRpcId = JsonRpcId;

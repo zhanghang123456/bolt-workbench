@@ -5,13 +5,14 @@ import lombok.Builder;
 import lombok.Getter;
 
 @Getter
-@Builder
+@Builder(toBuilder = true)
 public class ToolRpcFinalCommand {
 
     public enum Source {
         ACTUAL,
         SYNTHETIC,
-        TIMED_OUT
+        TIMED_OUT,
+        DISCONNECTED
     }
 
     private String commandId;
@@ -19,10 +20,15 @@ public class ToolRpcFinalCommand {
     private int stepIndex;
     private String toolCallId;
     private String toolName;
+    private String responseId;
     private AgentToolResultItem toolResult;
     private Source source;
 
     public boolean isTimedOut() {
         return source == Source.TIMED_OUT;
+    }
+
+    public boolean isDisconnected() {
+        return source == Source.DISCONNECTED;
     }
 }

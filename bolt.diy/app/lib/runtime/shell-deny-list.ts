@@ -73,7 +73,7 @@ export function splitShellCommand(command: string): string[] {
     .filter(Boolean);
 }
 
-// 返回首个命中的拒绝规则；未命中时返回 null，便于后续 ActionRunner 直接复用。
+// 返回首个命中的拒绝规则；未命中时返回 null。
 export function validateShellCommand(
   command: string,
   rules: ShellDenyRule[] = SHELL_DENY_RULES,

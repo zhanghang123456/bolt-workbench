@@ -5,7 +5,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * 预留工具调用策略承载位，用于后续控制是否允许和最多触发多少次工具调用。
+ * 表示一次聊天运行的工具调用策略。
  */
 @Data
 @NoArgsConstructor

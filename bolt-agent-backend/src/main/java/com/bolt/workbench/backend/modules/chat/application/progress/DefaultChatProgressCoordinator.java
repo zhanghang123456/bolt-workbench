@@ -7,13 +7,13 @@ import java.time.Instant;
 import org.springframework.stereotype.Component;
 
 /**
- * 集中生成 legacy progress 事件，避免阶段标签和顺序号在不同调用点分叉。
+ * 默认的聊天进度事件构造器。
  */
 @Component
 public class DefaultChatProgressCoordinator implements ChatProgressCoordinator {
 
     /**
-     * 这里显式传入 status 与 order，保证假流能严格复现旧协议顺序。
+     * 使用传入的阶段、状态、顺序和文案创建进度事件。
      */
     @Override
     public StreamEventDto createProgressEvent(

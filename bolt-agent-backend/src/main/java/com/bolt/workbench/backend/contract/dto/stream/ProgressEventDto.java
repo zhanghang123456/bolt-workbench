@@ -13,7 +13,7 @@ public class ProgressEventDto extends StreamEventDto {
     private final Integer order;
 
     /**
-     * 新协议显式区分 status 与 order，避免用单个数字字段同时表达两层语义。
+     * 使用显式的 stage、status 和 order 创建进度事件。
      */
     public ProgressEventDto(
             String traceId,
@@ -30,7 +30,7 @@ public class ProgressEventDto extends StreamEventDto {
     }
 
     /**
-     * 保留旧构造方式，避免非本任务范围内的调用点或测试被迫同步改造。
+     * 根据旧式 progress 数值推导 status。
      */
     public ProgressEventDto(String traceId, Instant timestamp, String stage, String message, Integer progress) {
         this(

@@ -117,7 +117,7 @@ export class ImportExportService {
           bolt_tab_configuration: this._safeGetItem('bolt_tab_configuration'),
           tabConfiguration: allCookies.tabConfiguration,
 
-          // 输入框缓存仍保留，退役的 prompt selector 配置不再导入导出。
+          // 输入框缓存仍保留，已停用的 prompt selector 配置会被跳过。
           cachedPrompt: allCookies.cachedPrompt,
         },
 
@@ -302,7 +302,7 @@ export class ImportExportService {
         }
       }
 
-      // 仅恢复 provider 选择与非敏感配置，退役的 apiKeys 不再回流浏览器存储。
+      // 仅恢复 provider 选择与非敏感配置。
       const providerCookies = ['selectedModel', 'selectedProvider', 'providers'];
       providerCookies.forEach((key) => {
         if (data.providers[key]) {
@@ -445,14 +445,11 @@ export class ImportExportService {
   }
 
   /**
-   * Import settings from a legacy format
+   * Import settings from an older flat export format
    * @param data The imported data
    */
   private static async _importLegacyFormat(data: any): Promise<void> {
-    /**
-     * Handle legacy format (v1.0 or earlier)
-     * This is a simplified version that tries to import whatever is available
-     */
+    /** Import any supported key from the older flat export payload. */
 
     // Try to import settings directly
     Object.entries(data).forEach(([key, value]) => {
@@ -612,15 +609,15 @@ export class ImportExportService {
   }
 
   /**
-   * 导入导出链路明确跳过已经退役的本地状态，避免旧字段借助备份文件回流。
+    * 判断 localStorage key 是否应在导入导出时跳过。
    */
   private static _isRetiredLocalStorageKey(key: string): boolean {
     return RETIRED_LOCAL_STORAGE_KEYS.has(key);
   }
 
   /**
-   * 退役 cookie 只在清理阶段删除，不再被新备份或导入流程保留。
-   */
+    * 判断 cookie key 是否应在导入导出时跳过。
+    */
   private static _isRetiredCookieKey(key: string): boolean {
     return RETIRED_COOKIE_KEYS.has(key);
   }

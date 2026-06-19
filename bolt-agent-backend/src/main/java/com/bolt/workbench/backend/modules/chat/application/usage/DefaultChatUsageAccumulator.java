@@ -4,13 +4,13 @@ import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import org.springframework.stereotype.Component;
 
 /**
- * 统一累加 chat 链路各阶段 usage，避免不同服务各自手写 token 求和。
+ * 按 token 字段合并 usage。
  */
 @Component
 public class DefaultChatUsageAccumulator implements ChatUsageAccumulator {
 
     /**
-     * 对已有 usage 与新增 usage 做空值安全聚合，后续阶段可在此基础上继续扩展来源。
+     * 对已有 usage 与新增 usage 做空值安全聚合。
      */
     @Override
     public LlmUsage accumulate(LlmUsage currentUsage, LlmUsage nextUsage) {

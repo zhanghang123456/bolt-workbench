@@ -291,7 +291,7 @@ const getInitialSettings = () => {
   };
 };
 
-// 页面初始化时清理已退役设置，避免旧 prompt/context/api key 持久化继续影响新链路。
+// 页面初始化时清理已停用的本地设置。
 const clearRetiredPersistence = () => {
   if (!isBrowser) {
     return;
@@ -331,7 +331,7 @@ export const updateEventLogs = (enabled: boolean) => {
   localStorage.setItem(SETTINGS_KEYS.EVENT_LOGS, JSON.stringify(enabled));
 };
 
-// 更新 ActionRunner 命令黑名单开关；默认开启，必要时可回退到旧执行行为。
+// 更新 ActionRunner 命令黑名单开关。
 export const updateActionRunnerDenyList = (enabled: boolean) => {
   actionRunnerDenyListEnabled.set(enabled);
   localStorage.setItem(SETTINGS_KEYS.ACTION_RUNNER_DENY_LIST, JSON.stringify(enabled));

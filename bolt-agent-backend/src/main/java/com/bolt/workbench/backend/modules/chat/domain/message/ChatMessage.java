@@ -10,7 +10,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 /**
- * 表达 Chat 领域内的最小消息结构，保留原始内容与扩展字段供后续编排继续消费。
+ * 表示聊天领域中的一条消息。
  */
 @Data
 @NoArgsConstructor
