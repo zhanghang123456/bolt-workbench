@@ -1,7 +1,6 @@
 package com.bolt.workbench.backend.modules.chat.application.react.loop;
 
 import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
 import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolCommandDispatcher;
 import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolResultIngestor;
@@ -34,7 +33,6 @@ public class ReActExecutionContext {
     private Duration observationTimeout;
     private Function<List<ChatMessage>, LlmCallApplicationService.PreparedExecution> preparedExecutionFactory;
     private Function<LlmCallApplicationService.PreparedExecution, Flux<LlmStreamEvent>> llmStreamFactory;
-    private Function<List<ChatMessage>, ChatContinuationOrchestrator.ContinuationPlan> continuationPlanner;
     private Function<LlmStreamEvent, List<ChatStreamEvent>> supplementalEventMapper;
     private Function<LlmStreamEvent, ToolCallFailureResult> autoObservationFailureExtractor;
     private ToolCommandDispatcher toolCommandDispatcher;

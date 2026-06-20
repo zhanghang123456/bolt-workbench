@@ -4,7 +4,6 @@ import com.bolt.workbench.backend.common.constants.ErrorCodes;
 import com.bolt.workbench.backend.common.exception.BizException;
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
 import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
-import com.bolt.workbench.backend.modules.chat.application.continuation.ChatContinuationOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.invocation.ChatLlmInvocationPreparer;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceOrchestrator;
 import com.bolt.workbench.backend.modules.chat.application.persistence.ChatPersistenceSession;
@@ -58,7 +57,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     private final ChatStreamEventMapper chatStreamEventMapper;
     private final ChatStreamV2Mapper chatStreamV2Mapper = new ChatStreamV2Mapper();
     private final ChatProgressCoordinator chatProgressCoordinator;
-    private final ChatContinuationOrchestrator chatContinuationOrchestrator;
     private final ChatPersistenceOrchestrator chatPersistenceOrchestrator;
     private final ChatRunRecorder chatRunRecorder;
     private final ChatRunStateGateway chatRunStateGateway;
@@ -75,7 +73,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             LlmCallApplicationService llmCallApplicationService,
             ChatStreamEventMapper chatStreamEventMapper,
             ChatProgressCoordinator chatProgressCoordinator,
-            ChatContinuationOrchestrator chatContinuationOrchestrator,
             ChatPersistenceOrchestrator chatPersistenceOrchestrator,
             ChatRunRecorder chatRunRecorder,
             ChatRunStateGateway chatRunStateGateway,
@@ -89,7 +86,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         this.llmCallApplicationService = llmCallApplicationService;
         this.chatStreamEventMapper = chatStreamEventMapper;
         this.chatProgressCoordinator = chatProgressCoordinator;
-        this.chatContinuationOrchestrator = chatContinuationOrchestrator;
         this.chatPersistenceOrchestrator = chatPersistenceOrchestrator;
         this.chatRunRecorder = chatRunRecorder;
         this.chatRunStateGateway = chatRunStateGateway;
@@ -188,12 +184,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                         executionState,
                         nextMessages))
                 .llmStreamFactory(llmCallApplicationService::streamPreparedEvents)
-                .continuationPlanner(nextMessages -> chatContinuationOrchestrator.planNextSegment(
-                        command,
-                        executionState,
-                        command == null ? null : command.getContinuationPolicy(),
-                        nextMessages,
-                        executionState.getAssistantContent()))
                 .cancellationSignalSupplier(() -> createCancellationPollingSignal(executionState))
                 .build();
         return reActAgent.run(request);
@@ -383,13 +373,7 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         return tokenFlux
                 .map(token -> mapTokenEvent(traceId, token, executionState, assistantResponse))
                 .takeUntilOther(cancellationSignal)
-                .concatWith(Flux.defer(() -> continueIfNecessary(
-                        traceId,
-                        command,
-                        contextOutput,
-                        executionState,
-                        messages,
-                        assistantResponse.toString())));
+                .concatWith(Flux.defer(() -> ensureNativeToolResponse(executionState)));
     }
 
     /**
@@ -578,45 +562,14 @@ public class DefaultChatApplicationService implements ChatApplicationService {
     }
 
     /**
-     * 根据 finish reason 决定是否续写当前响应。
+     * native tool mode 仍要求 provider 至少返回一条 tool call，避免静默按普通文本成功收口。
      */
-    private Flux<StreamEventDto> continueIfNecessary(
-            String traceId,
-            ChatExecutionCommand command,
-            ContextOutput contextOutput,
-            ChatExecutionState executionState,
-            List<ChatMessage> messages,
-            String assistantResponse) {
-        ChatContinuationOrchestrator.ContinuationPlan continuationPlan = chatContinuationOrchestrator.planNextSegment(
-                command,
-                executionState,
-                command == null ? null : command.getContinuationPolicy(),
-                messages,
-                assistantResponse);
-        if (continuationPlan.maxSegmentsReached()) {
-            return Flux.error(new BizException(
-                    ErrorCodes.INVALID_REQUEST,
-                    "Cannot continue message: Maximum segments reached"));
+    private Flux<StreamEventDto> ensureNativeToolResponse(ChatExecutionState executionState) {
+        if (isNativeToolModeEnabled(executionState) && executionState.getNativeToolCallCount() <= 0) {
+            executionState.recordNativeFailureCode("native_tool_no_call");
+            return Flux.error(nativeToolFailure("native_tool_no_call", "Provider did not return native project tool calls"));
         }
-        if (!continuationPlan.shouldContinue()) {
-            if (isNativeToolModeEnabled(executionState) && executionState.getNativeToolCallCount() <= 0) {
-                executionState.recordNativeFailureCode("native_tool_no_call");
-                return Flux.error(nativeToolFailure("native_tool_no_call", "Provider did not return native project tool calls"));
-            }
-            return Flux.empty();
-        }
-        LlmCallApplicationService.PreparedExecution continuationExecution = chatLlmInvocationPreparer.prepareStreamingExecution(
-                command,
-                contextOutput.contextBuffer(),
-                executionState,
-                continuationPlan.nextMessages());
-        return streamResponseSegments(
-                traceId,
-                command,
-                contextOutput,
-                executionState,
-                continuationPlan.nextMessages(),
-                continuationExecution);
+        return Flux.empty();
     }
 
     /**

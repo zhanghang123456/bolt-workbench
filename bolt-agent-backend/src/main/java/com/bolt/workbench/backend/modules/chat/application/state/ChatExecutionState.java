@@ -71,7 +71,7 @@ public class ChatExecutionState {
     }
 
     /**
-     * 每个 llm response 段完成后递增，用于 continuation 上限判断而不污染 token 计数。
+     * 每个 llm response 段完成后递增，供运行态统计使用而不污染 token 计数。
      */
     public void recordResponseSegment() {
         this.responseSegmentCount = (this.responseSegmentCount == null ? 0 : this.responseSegmentCount) + 1;

@@ -341,8 +341,6 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         Map<String, Object> options = new LinkedHashMap<>();
         if (command != null) {
             putIfPresent(options, "maxLlmSteps", command.getMaxLlmSteps());
-            putIfPresent(options, "maxResponseSegments", command.getMaxResponseSegments());
-            putIfPresent(options, "enableContinuation", command.getEnableContinuation());
             putIfPresent(options, "enableToolCalls", command.getEnableToolCalls());
         }
         return options;

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-固定 `/api/chat` typed SSE v2 主路径、ChatRun/Conversation/Message/Usage 事实链路、异常终态与 continuation 的跨阶段稳定契约。
+固定 `/api/chat` typed SSE v2 主路径、ChatRun/Conversation/Message/Usage 事实链路，以及异常终态与完成事实的跨阶段稳定契约。
 
 ## Scope
 
@@ -12,7 +12,7 @@
 - `/api/chat` request / response / stream event 兼容行为
 - ChatRun / Conversation / ChatMessage / ChatRunUsage 事实链路
 - Chat persistence orchestration begin / complete / fail / cancel / timeout
-- Chat 主链路接入 usage、run state、continuation 的任务
+- Chat 主链路接入 usage、run state、finish reason 的任务
 
 不适用于：
 
@@ -61,7 +61,7 @@ X-Bolt-Chat-Stream: v2
 
 ### ChatRun lifecycle
 
-- 一个 `/api/chat` 请求默认对应一个 ChatRun；continuation segment 不单独创建新的 Conversation 或 ChatRun。
+- 一个 `/api/chat` 请求默认对应一个 ChatRun；主链路不会因 `finishReason=length` 隐式创建新的 Conversation 或 ChatRun。
 - Context 模块可以引用 `ChatRunId` / `ChatConversationId` / `ChatMessageId` 值对象，但不得调用 Chat 应用服务，也不得直接变更 ChatRun 状态。
 - ChatRun 状态集合固定为：
   - `CREATED`
@@ -118,12 +118,11 @@ X-Bolt-Chat-Stream: v2
 - streaming cancellation 轮询应顺序 offload，并收敛成单次终止信号；不要用可堆积的并发 interval 错误流表示取消。
 - Redis 不可用时，不得导致已创建 PostgreSQL run 永远无法进入终态。
 
-### Continuation and Tool RPC
+### FinishReason and Tool RPC
 
-- 当主模型返回 `finishReason=length` 时，不得过早输出 final usage / done 并标记 completed。
-- 应按 continuation 策略继续生成，直到非 length 或达到最大 segment 限制。
-- continuation 续写必须复用同一 ChatRun，并累计 usage。
-- continuation 续写段不得重新调用 `ContextPreparationApplicationService`；复用第一次 context preparation 产物。
+- 当主模型返回 `finishReason=length` 时，`length` 仍作为本次 provider 完成事实输出到 stream 终态并持久化到 ChatRun。
+- `/api/chat` 主链路不再基于 `finishReason=length` 自动发起 continuation 续写；一次请求只消费本次 provider 响应并收口。
+- `finishReason=length` 不得被改写成其他 finish reason，也不得单独触发新的 ChatRun 或 Conversation。
 - build/native 模式下，当主模型返回 `finishReason=tool_calls` 时，不得直接等价为业务完成。
 - native build 的唯一闭环语义是“assistant(tool calls) -> WebSocket `/api/chat/tool-rpc` 下发 `tool/execute` -> 前端真实执行 -> JSON-RPC `result/error` -> 后端按整批 Tool RPC final result 续步或收口”。
 - `project.action.*` 事件不得作为 Tool RPC 失败时的前端 fallback 执行链路；最多用于加性展示或调试观测。
@@ -165,7 +164,7 @@ X-Bolt-Chat-Stream: v2
 - 正常完成保存 assistant message、usage，并把 run 标记为 `COMPLETED`。
 - provider/credential 错误进入失败路径，错误结构兼容，partial message 策略正确。
 - cancellation flag 可把 run 标记为 `CANCELLED`，释放 runtime state，并输出取消 metadata/error。
-- `finishReason=length` 续写保持同一 run，不提前 completed，最终 assistant message 只保存一次，usage 累计。
+- `finishReason=length` 不再自动续写；当前响应仍正常 completed，并把原始 finish reason 写入终态事件与持久化。
 - build/native 下 WebSocket Tool RPC final result 是续步与收口的唯一事实来源。
 - 数据库事实链路无孤儿 run、孤儿 message。
 

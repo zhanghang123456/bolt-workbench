@@ -44,7 +44,7 @@ public class ChatController {
     private final ChatRunStateGateway chatRunStateGateway;
 
     /**
-     * 保持 controller 仅做接线，不在这里展开 summary、provider 或 continuation 细节。
+     * 保持 controller 仅做接线，不在这里展开 summary、provider 或 finish-reason 收口细节。
      */
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Mono<Void> chat(@RequestBody Mono<ChatRequestDto> requestBody, ServerWebExchange exchange) {

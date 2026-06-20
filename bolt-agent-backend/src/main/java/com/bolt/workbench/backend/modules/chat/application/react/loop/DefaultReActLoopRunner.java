@@ -97,8 +97,7 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
         return context.getLlmStreamFactory()
                 .apply(budgetedExecution)
                 .takeUntilOther(cancellationSignal(context))
-                .concatMap(event -> mapLlmEvent(context, accumulator, event))
-                .concatWith(Flux.defer(() -> continuePlanningIfNecessary(context, messages, accumulator)));
+                .concatMap(event -> mapLlmEvent(context, accumulator, event));
     }
 
     private LlmCallApplicationService.PreparedExecution applyContextBudget(
@@ -180,30 +179,6 @@ public class DefaultReActLoopRunner implements ReActLoopRunner {
             return;
         }
         executionState.setUsage(chatUsageAccumulator.accumulate(executionState.getUsage(), nextUsage));
-    }
-
-    private Flux<ChatStreamEvent> continuePlanningIfNecessary(
-            ReActExecutionContext context,
-            List<ChatMessage> messages,
-            StepAccumulator accumulator) {
-        if (accumulator.hasToolCalls()) {
-            return Flux.empty();
-        }
-        if (context.getContinuationPlanner() == null) {
-            return Flux.empty();
-        }
-        var continuationPlan = context.getContinuationPlanner().apply(messages);
-        if (continuationPlan == null || !continuationPlan.shouldContinue()) {
-            return Flux.empty();
-        }
-        if (continuationPlan.maxSegmentsReached()) {
-            return Flux.error(new BizException(ErrorCodes.INVALID_REQUEST, "Cannot continue message: Maximum segments reached"));
-        }
-        return streamPlanningSegments(
-                context,
-                continuationPlan.nextMessages(),
-                accumulator,
-                context.getPreparedExecutionFactory().apply(continuationPlan.nextMessages()));
     }
 
     private Mono<Flux<ChatStreamEvent>> finalizeStep(

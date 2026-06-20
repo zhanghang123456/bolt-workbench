@@ -53,7 +53,6 @@ public class DefaultReActAgent implements ReActAgent {
                 .observationTimeout(DEFAULT_OBSERVATION_TIMEOUT)
                 .preparedExecutionFactory(request.getPreparedExecutionFactory())
                 .llmStreamFactory(request.getLlmStreamFactory())
-                .continuationPlanner(request.getContinuationPlanner())
                 .supplementalEventMapper(projectActionSession::onLlmStreamEvent)
                 .autoObservationFailureExtractor(event -> {
                     var failure = projectActionSession.takeAutoObservationFailure(event);

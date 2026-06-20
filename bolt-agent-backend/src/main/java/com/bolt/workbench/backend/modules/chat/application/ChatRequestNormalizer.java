@@ -8,7 +8,6 @@ import com.bolt.workbench.backend.modules.chat.api.dto.ChatDesignSchemeDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessageDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatMessagePartDto;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatRequestDto;
-import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessagePart;
 import com.bolt.workbench.backend.modules.chat.domain.role.ChatMessageRole;
@@ -27,8 +26,6 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class ChatRequestNormalizer {
-
-    static final int DEFAULT_MAX_RESPONSE_SEGMENTS = 2;
 
     private final ProviderApplicationService providerApplicationService;
 
@@ -60,10 +57,7 @@ public class ChatRequestNormalizer {
                 .designScheme(toDesignScheme(request.getDesignScheme()))
                 .supabaseConnection(request.getSupabase())
                 .maxLlmSteps(request.getMaxLLMSteps())
-                .maxResponseSegments(DEFAULT_MAX_RESPONSE_SEGMENTS)
-                .enableContinuation(Boolean.TRUE)
                 .enableToolCalls(hasToolInvocation(messages))
-                .continuationPolicy(new ChatContinuationPolicy(true, DEFAULT_MAX_RESPONSE_SEGMENTS))
                 .build();
     }
 

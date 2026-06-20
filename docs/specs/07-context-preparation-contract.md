@@ -65,7 +65,6 @@ ContextPreparationResult prepare(ContextPreparationCommand command, ContextProgr
 - 消费方应把 `contextBuffer` 作为最终 LLM prompt 的上游输入之一；不要要求 Context 模块自己拼最终 chat system prompt。
 - 消费方应把 `chatSummaryAnnotation` / `codeContextAnnotation` 映射到自己的 message annotation 事件通道，而不是把它们改写进 assistant 正文。
 - `ContextUsage.totalUsage` 应作为 chat 全局 usage 累加的一个来源，由上游单一 usage accumulator 合并。
-- continuation 续写段不得重新调用 `ContextPreparationApplicationService`，只能复用第一次 context preparation 的产物与结果。
 - 若消费方需要持久化 context snapshot，应优先把 `runId` 传给 snapshot recorder；若当前分支拿不到 `runId`，必须显式降级并留下可追踪信号，而不是静默跳过。
 - 消费方不得从 `ContextPreparationResult` 读取 trace、完整 metadata 或 PO；需要诊断时应通过 snapshot query 能力读取审计视图。
 
@@ -202,6 +201,5 @@ ContextPreparationResult prepare(ContextPreparationCommand command, ContextProgr
 - 在 Context 模块里直接写 SSE / stream event
 - 让不存在文件进入 annotation 或 context buffer
 - 绕过 `ContextPreparationApplicationService` 分散调用 summary / selection 子服务
-- 在 continuation 续写时重新跑 summary / file selection
 - 让 `ContextPreparationResult` 承载持久化审计大对象
 - 从 query service 向 application/controller 泄漏 PO 或文件正文

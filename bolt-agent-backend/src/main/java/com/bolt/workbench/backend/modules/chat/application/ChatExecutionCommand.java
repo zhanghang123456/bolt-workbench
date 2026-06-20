@@ -3,7 +3,6 @@ package com.bolt.workbench.backend.modules.chat.application;
 import com.bolt.workbench.backend.common.dto.ProviderConfigRefDto;
 import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.modules.chat.api.dto.ChatSupabaseConnectionDto;
-import com.bolt.workbench.backend.modules.chat.domain.continuation.ChatContinuationPolicy;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
 import java.util.List;
@@ -29,10 +28,7 @@ public class ChatExecutionCommand {
     private Object designScheme;
     private ChatSupabaseConnectionDto supabaseConnection;
     private Integer maxLlmSteps;
-    private Integer maxResponseSegments;
-    private Boolean enableContinuation;
     private Boolean enableToolCalls;
     private String summary;
     private String messageSliceId;
-    private ChatContinuationPolicy continuationPolicy;
 }
