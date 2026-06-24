@@ -18,14 +18,14 @@ class ProjectActionToolDescriptorsTest {
      */
     @Test
     void shouldExposeStrictWriteFileSchema() throws Exception {
-        JsonNode root = objectMapper.readTree(ProjectActionToolDescriptors.WRITE_FILE.getParameterSchemaJson());
+        JsonNode root = objectMapper.readTree(ProjectActionToolDescriptors.WRITE.getParameterSchemaJson());
 
         assertEquals("object", root.get("type").asText());
         assertFalse(root.get("additionalProperties").asBoolean());
         assertEquals(
                 "[\"filePath\",\"content\"]",
                 root.get("required").toString());
-        assertNotNull(ProjectActionToolDescriptors.WRITE_FILE.getSchemaHash());
+        assertNotNull(ProjectActionToolDescriptors.WRITE.getSchemaHash());
     }
 
     /**
@@ -33,7 +33,7 @@ class ProjectActionToolDescriptorsTest {
      */
     @Test
     void shouldExposeStrictRunCommandSchemaWithoutApprovalParameter() throws Exception {
-        JsonNode root = objectMapper.readTree(ProjectActionToolDescriptors.RUN_COMMAND.getParameterSchemaJson());
+        JsonNode root = objectMapper.readTree(ProjectActionToolDescriptors.RUN.getParameterSchemaJson());
 
         assertFalse(root.get("additionalProperties").asBoolean());
         assertEquals("[\"command\"]", root.get("required").toString());

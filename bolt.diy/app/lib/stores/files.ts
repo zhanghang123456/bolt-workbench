@@ -30,6 +30,7 @@ export interface File {
   type: 'file';
   content: string;
   isBinary: boolean;
+  isContentLoaded?: boolean;
   isLocked?: boolean;
   lockedByFolder?: string; // Path of the folder that locked this file
 }
@@ -505,6 +506,12 @@ export class FilesStore {
     }
 
     return dirent;
+  }
+
+  replaceFiles(files: FileMap) {
+    this.#size = Object.values(files).filter((dirent) => dirent?.type === 'file').length;
+    this.files.set(files);
+    this.#modifiedFiles.clear();
   }
 
   /**

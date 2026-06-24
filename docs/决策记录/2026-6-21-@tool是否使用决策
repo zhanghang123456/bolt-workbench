@@ -1,0 +1,100 @@
+我的结论是：**这次重构不建议把工具体系整体改成 LangChain4j 的 `@Tool` 注解模式，继续走你现在的自定义 `ToolSpecification` 路线更合适。**
+
+原因不是“`@Tool` 不行”，而是**它更适合高层 `AiServices` / object tools` 的简单接法**，而你现在这个项目已经明显走的是**低层、强控制、流式 ReAct 主循环**路线。
+
+官方证据是这样的：
+
+- LangChain4j 官方文档把 `@Tool` 介绍成“最简单的附加工具方式”，即把带 `@Tool` 的对象传给 AI Service/Skill 使用，[LangChain4j Tools](https://docs.langchain4j.dev/tutorials/tools/), [LangChain4j Skills](https://docs.langchain4j.dev/tutorials/skills/)
+- 但官方也明确保留了 **`Map<ToolSpecification, ToolExecutor>`** 这种“for full control”的方式，[LangChain4j Skills](https://docs.langchain4j.dev/tutorials/skills/)
+- `AiServices.tools(Map<ToolSpecification, ToolExecutor>)` 的 Javadoc 也说明：这种方式适合**工具必须程序化配置**的场景，[AiServices Javadoc](https://docs.langchain4j.dev/apidocs/dev/langchain4j/service/AiServices.html)
+- 你项目当前实际使用的也是低层 `ChatRequest.toolSpecifications` 路线，而不是 `AiServices + @Tool`，这在 LangChain4j 的 `ChatRequest` API 上就是合法主路径，[ChatRequest Javadoc](https://docs.langchain4j.dev/apidocs/dev/langchain4j/model/chat/request/ChatRequest.html)
+
+结合你项目本地代码，更不建议切 `@Tool`：
+
+1. **你已经有稳定的模型侧工具规格装配层**
+现在是：
+- [ProjectActionToolSpecificationMapper.java](</D:/Java Project/ai_project/bolt-workbench/bolt-agent-backend/src/main/java/com/bolt/workbench/backend/modules/chat/application/tool/descriptor/ProjectActionToolSpecificationMapper.java:19>)
+- [DefaultChatLlmInvocationPreparer.java](</D:/Java Project/ai_project/bolt-workbench/bolt-agent-backend/src/main/java/com/bolt/workbench/backend/modules/chat/application/invocation/DefaultChatLlmInvocationPreparer.java:76>)
+- [LangChain4jMessageMapper.java](</D:/Java Project/ai_project/bolt-workbench/bolt-agent-backend/src/main/java/com/bolt/workbench/backend/modules/llm/infrastructure/langchain4j/LangChain4jMessageMapper.java:74>)
+
+这套已经把：
+- tool name
+- schema
+- schema hash
+- provider 差异
+- native tool mode
+都控制住了。
+
+如果现在切成 `@Tool`，你不是“简化”，而是**把模型侧 schema 控制权交回给注解反射推导**，反而会损失你现在最在意的稳定性。
+
+2. **你这次要重构的是执行器，不是模型侧工具声明方式**
+这次真正变化的是：
+- 原来工具由前端执行
+- 现在工具改成后端执行
+
+这只要求你把：
+`tool call -> executor -> tool result`
+这一段换掉。
+
+**不要求**你把：
+`tool descriptor -> ToolSpecification -> ChatRequest`
+这一段也重做。
+
+也就是说，**执行位置从前端换到后端，并不自动推出要改成 `@Tool`。**
+
+3. **你现在需要的是“强约束工具协议”，不是“方便定义 Java 方法”**
+你现在的需求有这些特点：
+
+- 工具名要固定
+- schema 要固定
+- 有 schema hash
+- 要做 provider 差异处理
+- 要和 step-state、tool_result、SSE 事件精确对齐
+- 后续还可能做命令策略、审计、安全边界
+
+这类场景下，**手写 descriptor/spec 更合适**。
+
+`@Tool` 更适合这种工具：
+- `getWeather(city)`
+- `validateOrder(orderId)`
+- `searchFlights(...)`
+
+而你这里是：
+- `read_file`
+- `write_file`
+- `run_command`
+
+它们本质是**平台协议工具**，不是普通业务方法工具。
+
+4. **如果以后要用，也更适合局部用，不适合整体切**
+如果你后面非常想利用 `@Tool` 减少样板代码，我只建议在**后端内部叶子执行器**里局部尝试，而不是替换主工具协议层。
+
+例如可以有这种思路：
+- 对外仍然保持你自己的 `ProjectActionToolDescriptor` / `ToolSpecification`
+- 对内某些简单执行方法可以是普通 service method，甚至带 `@Tool`
+- 但**不要让注解直接决定模型看到的最终 schema**
+
+否则会出现两套真相：
+- 注解推导出来一套
+- 你当前 prompt / state / validator 假设另一套
+
+这很危险。
+
+**所以我的推荐是：**
+
+- **模型侧**：继续自定义  
+  保留 `ProjectActionToolDescriptor -> ToolSpecification` 这条线
+- **执行侧**：重构  
+  把前端 executor 换成后端 `BackendToolExecutor`
+- **不要**因为执行迁到后端，就顺手切到 LangChain4j `@Tool`
+
+一句话总结：
+
+**你当前项目适合“自定义 tool 协议 + 后端自定义执行器”，不适合在这次重构里整体切 `@Tool`。**
+
+如果你愿意，我下一步可以把这个结论正式补进：
+[后端沙箱重构需求与Bolt-MVP说明.md](</D:/Java Project/ai_project/bolt-workbench/docs/6.20/后端沙箱重构需求与Bolt-MVP说明.md:1>)
+和
+[01-共享契约.md](</D:/Java Project/ai_project/bolt-workbench/docs/6.20/后端沙箱重构任务包/01-共享契约.md:1>)
+
+让后续执行时不再有人把“迁到后端执行”误读成“应该切 `@Tool`”。

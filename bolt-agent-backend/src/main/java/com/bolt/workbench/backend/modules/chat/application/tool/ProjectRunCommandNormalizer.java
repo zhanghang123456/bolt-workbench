@@ -12,8 +12,7 @@ import java.util.List;
 @UtilityClass
 public class ProjectRunCommandNormalizer {
 
-    public static final String DEFAULT_PROJECT_ROOT = "/home/project";
-    public static final String LEGACY_PROJECT_ROOT = "/project";
+    public static final String DEFAULT_PROJECT_ROOT = "/workspace";
     public static final String CODE_COMMAND_EMPTY_AFTER_NORMALIZATION = "COMMAND_EMPTY_AFTER_NORMALIZATION";
     public static final String CODE_COMMAND_CWD_TRAVERSAL = "COMMAND_CWD_TRAVERSAL";
     public static final String CODE_COMMAND_CWD_ABSOLUTE_FORBIDDEN = "COMMAND_CWD_ABSOLUTE_FORBIDDEN";
@@ -158,10 +157,8 @@ public class ProjectRunCommandNormalizer {
 
         String normalizedTarget = target.replace('\\', '/');
         String relativeCwd;
-        if (normalizedTarget.equals(LEGACY_PROJECT_ROOT) || normalizedTarget.equals(DEFAULT_PROJECT_ROOT)) {
+        if (normalizedTarget.equals(DEFAULT_PROJECT_ROOT)) {
             relativeCwd = "";
-        } else if (normalizedTarget.startsWith(LEGACY_PROJECT_ROOT + "/")) {
-            relativeCwd = normalizedTarget.substring((LEGACY_PROJECT_ROOT + "/").length());
         } else if (normalizedTarget.startsWith(DEFAULT_PROJECT_ROOT + "/")) {
             relativeCwd = normalizedTarget.substring((DEFAULT_PROJECT_ROOT + "/").length());
         } else if (normalizedTarget.startsWith("/")) {

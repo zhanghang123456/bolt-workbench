@@ -1,5 +1,5 @@
 import type { BoltChatStreamEvent } from '~/lib/runtime/bolt-chat-stream';
-import type { ToolRpcExecutionEvent } from '~/lib/runtime/tool-rpc/runtime-events';
+import type { ToolExecutionEvent } from '~/lib/runtime/react-step-state';
 
 const MAX_RUNS = 20;
 const MAX_EVENTS_PER_RUN = 500;
@@ -7,10 +7,10 @@ const MAX_EVENTS_PER_RUN = 500;
 export type ToolResultTraceEventName =
   | 'sse.event'
   | 'workbench.execution'
-  | 'tool_rpc.lifecycle'
-  | 'tool_rpc.progress'
-  | 'tool_rpc.result'
-  | 'tool_rpc.error'
+  | 'backend_tool.lifecycle'
+  | 'backend_tool.progress'
+  | 'backend_tool.result'
+  | 'backend_tool.error'
   | 'run.reset';
 
 export interface ToolResultTraceEvent {
@@ -175,7 +175,7 @@ export function traceSseEvent(event: BoltChatStreamEvent): void {
   });
 }
 
-export function traceExecutionEvent(event: ToolRpcExecutionEvent): void {
+export function traceExecutionEvent(event: ToolExecutionEvent): void {
   toolResultTrace.record({
     event: 'workbench.execution',
     runId: event.runId,
@@ -198,7 +198,7 @@ export function traceExecutionEvent(event: ToolRpcExecutionEvent): void {
   });
 }
 
-export function traceToolRpcLifecycle(input: {
+export function traceBackendToolLifecycle(input: {
   runId: string;
   type: 'preparing' | 'ready_requested' | 'connected' | 'disconnected' | 'reconnecting' | 'error';
   attempt?: number;
@@ -206,7 +206,7 @@ export function traceToolRpcLifecycle(input: {
   message?: string;
 }): void {
   toolResultTrace.record({
-    event: 'tool_rpc.lifecycle',
+    event: 'backend_tool.lifecycle',
     runId: input.runId,
     data: compactRecord({
       type: input.type,
@@ -217,7 +217,7 @@ export function traceToolRpcLifecycle(input: {
   });
 }
 
-export function traceToolRpcProgress(input: {
+export function traceBackendToolProgress(input: {
   runId: string;
   stepIndex: number;
   commandId: string;
@@ -228,7 +228,7 @@ export function traceToolRpcProgress(input: {
   delta: string;
 }): void {
   toolResultTrace.record({
-    event: 'tool_rpc.progress',
+    event: 'backend_tool.progress',
     runId: input.runId,
     stepIndex: input.stepIndex,
     actionId: input.commandId,
@@ -242,7 +242,7 @@ export function traceToolRpcProgress(input: {
   });
 }
 
-export function traceToolRpcResult(input: {
+export function traceBackendToolResult(input: {
   runId: string;
   stepIndex: number;
   commandId: string;
@@ -252,7 +252,7 @@ export function traceToolRpcResult(input: {
   summary: string;
 }): void {
   toolResultTrace.record({
-    event: 'tool_rpc.result',
+    event: 'backend_tool.result',
     runId: input.runId,
     stepIndex: input.stepIndex,
     actionId: input.commandId,
@@ -265,7 +265,7 @@ export function traceToolRpcResult(input: {
   });
 }
 
-export function traceToolRpcError(input: {
+export function traceBackendToolError(input: {
   runId: string;
   stepIndex: number;
   commandId: string;
@@ -275,7 +275,7 @@ export function traceToolRpcError(input: {
   message: string;
 }): void {
   toolResultTrace.record({
-    event: 'tool_rpc.error',
+    event: 'backend_tool.error',
     runId: input.runId,
     stepIndex: input.stepIndex,
     actionId: input.commandId,
@@ -310,15 +310,8 @@ function summarizeEvents(events: ToolResultTraceEvent[]): Record<string, unknown
       .filter((item) => item.event === 'sse.event')
       .map((item) => String(item.data?.event ?? 'unknown')),
   );
-  const projectActionErrors = events
-    .filter((item) => item.event === 'sse.event' && item.data?.event === 'project.action.action.error')
-    .map((item) => compactRecord({
-      actionId: item.actionId,
-      code: item.data?.code,
-      message: item.data?.message,
-    }));
-  const toolRpcErrors = events
-    .filter((item) => item.event === 'tool_rpc.error')
+  const backendToolErrors = events
+    .filter((item) => item.event === 'backend_tool.error')
     .map((item) => compactRecord({
       stepIndex: item.stepIndex,
       commandId: item.actionId,
@@ -331,8 +324,7 @@ function summarizeEvents(events: ToolResultTraceEvent[]): Record<string, unknown
     eventCount: events.length,
     byName,
     sseByName,
-    projectActionErrors,
-    toolRpcErrors,
+    backendToolErrors,
     firstEventAt: events[0]?.isoTime,
     lastEventAt: events.at(-1)?.isoTime,
   });

@@ -31,9 +31,9 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class LlmToolHistoryCompactor {
 
-    private static final String PROJECT_WRITE_FILE = "project_write_file";
-    private static final String PROJECT_READ_FILE = "project_read_file";
-    private static final String PROJECT_RUN_COMMAND = "project_run_command";
+    private static final String WRITE_FILE = "write_file";
+    private static final String READ_FILE = "read_file";
+    private static final String RUN_COMMAND = "run_command";
     private static final String CONTENT = "content";
     private static final List<String> DIAGNOSTIC_KEYWORDS = List.of(
             "error",
@@ -139,10 +139,10 @@ public class LlmToolHistoryCompactor {
             JsonNode root,
             boolean recentStep,
             ToolHistoryCompactionOptions options) {
-        if (PROJECT_WRITE_FILE.equals(toolName) && root != null && root.isObject()) {
+        if (WRITE_FILE.equals(toolName) && root != null && root.isObject()) {
             return sanitizeFileContentNode((ObjectNode) root, CONTENT, recentStep, options, "wrote file content");
         }
-        if (PROJECT_RUN_COMMAND.equals(toolName)) {
+        if (RUN_COMMAND.equals(toolName)) {
             return sanitizeUnknownNode(root, options.recentToolArgsMaxBytes());
         }
         return sanitizeUnknownNode(root, options.recentToolArgsMaxBytes());
@@ -185,13 +185,13 @@ public class LlmToolHistoryCompactor {
             JsonNode root,
             boolean recentStep,
             ToolHistoryCompactionOptions options) {
-        if (PROJECT_RUN_COMMAND.equals(toolName) && root != null && root.isObject()) {
+        if (RUN_COMMAND.equals(toolName) && root != null && root.isObject()) {
             return sanitizeRunCommandResult((ObjectNode) root, options.recentToolArgsMaxBytes());
         }
-        if (PROJECT_WRITE_FILE.equals(toolName) && root != null && root.isObject()) {
+        if (WRITE_FILE.equals(toolName) && root != null && root.isObject()) {
             return sanitizeWriteFileResult((ObjectNode) root);
         }
-        if (PROJECT_READ_FILE.equals(toolName) && root != null && root.isObject()) {
+        if (READ_FILE.equals(toolName) && root != null && root.isObject()) {
             return sanitizeReadFileResult((ObjectNode) root, recentStep, options);
         }
         return sanitizeUnknownNode(root, options.recentToolArgsMaxBytes());
@@ -507,13 +507,13 @@ public class LlmToolHistoryCompactor {
 
     private String summarizeActivity(ToolActivity activity) {
         String status = activity.resultText == null ? "result missing" : activity.error ? "failed" : statusFromResult(activity.resultText);
-        if (PROJECT_WRITE_FILE.equals(activity.toolName)) {
+        if (WRITE_FILE.equals(activity.toolName)) {
             return activity.toolName + " " + activity.toolCallId + " " + status + ": " + writeFileSummary(activity);
         }
-        if (PROJECT_READ_FILE.equals(activity.toolName)) {
+        if (READ_FILE.equals(activity.toolName)) {
             return activity.toolName + " " + activity.toolCallId + " " + status + ": " + readFileSummary(activity);
         }
-        if (PROJECT_RUN_COMMAND.equals(activity.toolName)) {
+        if (RUN_COMMAND.equals(activity.toolName)) {
             return activity.toolName + " " + activity.toolCallId + " " + status + ": " + commandSummary(activity);
         }
         return firstNonBlank(activity.toolName, "unknown_tool")

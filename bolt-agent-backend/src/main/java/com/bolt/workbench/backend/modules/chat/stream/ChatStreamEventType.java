@@ -22,14 +22,7 @@ public enum ChatStreamEventType {
     MESSAGE_COMPLETED("message.completed"),
     TOOL_CALL_STARTED("tool.call.started"),
     TOOL_CALL_DELTA("tool.call.delta"),
-    TOOL_CALL_COMPLETED("tool.call.completed"),
-    PROJECT_ACTION_ARTIFACT_OPENED("project.action.artifact.opened"),
-    PROJECT_ACTION_FILE_OPENED("project.action.file.opened"),
-    PROJECT_ACTION_FILE_DELTA("project.action.file.delta"),
-    PROJECT_ACTION_FILE_CLOSED("project.action.file.closed"),
-    PROJECT_ACTION_COMMAND_REQUESTED("project.action.command.requested"),
-    PROJECT_ACTION_ACTION_ERROR("project.action.action.error"),
-    REASONING_DELTA("reasoning.delta");
+    TOOL_CALL_COMPLETED("tool.call.completed");
 
     private final String wireName;
 

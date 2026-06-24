@@ -35,6 +35,7 @@ public class MyBatisChatConversationRepository implements ChatConversationReposi
                     .title(conversation.getTitle())
                     .status(conversation.getStatus() == null ? ChatConversationStatus.ACTIVE.name() : conversation.getStatus())
                     .source(conversation.getSource())
+                    .workspaceId(conversation.getWorkspaceId())
                     .createdAt(now)
                     .updatedAt(conversation.getUpdatedAt() == null ? now : conversation.getUpdatedAt())
                     .archivedAt(conversation.getArchivedAt())
@@ -57,6 +58,14 @@ public class MyBatisChatConversationRepository implements ChatConversationReposi
         } catch (Exception ex) {
             throw new PersistenceInfrastructureException("Failed to load chat conversation", ex);
         }
+    }
+
+    @Override
+    public void bindWorkspace(Long conversationId, Long workspaceId, OffsetDateTime updatedAt) {
+        mutate(conversationId, po -> {
+            po.setWorkspaceId(workspaceId);
+            po.setUpdatedAt(updatedAt);
+        }, "Failed to bind workspace to chat conversation");
     }
 
     @Override

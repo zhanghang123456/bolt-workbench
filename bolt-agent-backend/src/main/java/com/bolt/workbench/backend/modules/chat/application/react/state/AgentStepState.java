@@ -1,6 +1,5 @@
 package com.bolt.workbench.backend.modules.chat.application.react.state;
 
-import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.PendingToolCommandRegistry;
 import com.bolt.workbench.backend.modules.chat.domain.message.ChatMessage;
 import java.util.ArrayList;
 import java.util.List;
@@ -32,18 +31,12 @@ public class AgentStepState {
     private AgentStopReason stopReason;
     private String failureCode;
     private String failureMessage;
-    private PendingToolCommandRegistry pendingToolCommandRegistry;
-
-    /**
-     * step 创建时立即落到 CREATED，避免出现未初始化状态。
-     */
     public static AgentStepState created(
             int stepIndex,
             ChatMessage assistantToolCallMessage,
             List<AgentToolCallSnapshot> toolCalls,
             Set<String> expectedToolCallIds,
-            List<String> finalCommandIds,
-            PendingToolCommandRegistry pendingToolCommandRegistry) {
+            List<String> finalCommandIds) {
         return AgentStepState.builder()
                 .stepIndex(stepIndex)
                 .status(AgentStepStatus.CREATED)
@@ -51,7 +44,6 @@ public class AgentStepState {
                 .toolCalls(toolCalls == null ? List.of() : List.copyOf(toolCalls))
                 .expectedToolCallIds(expectedToolCallIds == null ? Set.of() : Set.copyOf(expectedToolCallIds))
                 .finalCommandIds(finalCommandIds == null ? List.of() : List.copyOf(finalCommandIds))
-                .pendingToolCommandRegistry(pendingToolCommandRegistry)
                 .build();
     }
 

@@ -73,6 +73,9 @@ bolt:
       enabled: true
       data-source-timeout: 1s
       redis-timeout: 1s
+  workspace:
+    storage:
+      root: ${BOLT_WORKSPACE_ROOT:.bolt/workspaces/default}
   cache:
     redis:
       key-prefix: bolt

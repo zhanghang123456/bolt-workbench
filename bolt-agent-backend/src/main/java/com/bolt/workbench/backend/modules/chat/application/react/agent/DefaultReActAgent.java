@@ -3,17 +3,12 @@ package com.bolt.workbench.backend.modules.chat.application.react.agent;
 import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.react.loop.ReActExecutionContext;
 import com.bolt.workbench.backend.modules.chat.application.react.loop.ReActLoopRunner;
-import com.bolt.workbench.backend.modules.chat.application.react.projectaction.ReActProjectActionBridge;
-import com.bolt.workbench.backend.modules.chat.application.react.projectaction.ReActProjectActionSession;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSession;
 import com.bolt.workbench.backend.modules.chat.application.react.state.AgentRunSessionRegistry;
-import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolCommandDispatcher;
-import com.bolt.workbench.backend.modules.chat.application.react.toolrpc.ToolResultIngestor;
+import com.bolt.workbench.backend.modules.chat.application.react.toolexec.BackendToolExecutor;
 import com.bolt.workbench.backend.modules.chat.application.state.ChatExecutionState;
 import com.bolt.workbench.backend.modules.chat.stream.ChatStreamEvent;
 import java.time.Duration;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
@@ -27,9 +22,7 @@ public class DefaultReActAgent implements ReActAgent {
 
     private final ReActLoopRunner reActLoopRunner;
     private final AgentRunSessionRegistry agentRunSessionRegistry;
-    private final ReActProjectActionBridge reActProjectActionBridge;
-    private final ToolCommandDispatcher toolCommandDispatcher;
-    private final ToolResultIngestor toolResultIngestor;
+    private final BackendToolExecutor backendToolExecutor;
 
     @Override
     public Flux<ChatStreamEvent> run(ReActAgentRequest request) {
@@ -37,15 +30,10 @@ public class DefaultReActAgent implements ReActAgent {
         String runKey = runId == null ? request.getTraceId() : runId;
         int maxSteps = resolveReactMaxSteps(request.getCommand());
         AgentRunSession session = agentRunSessionRegistry.create(runKey, maxSteps);
-        ReActProjectActionSession projectActionSession = reActProjectActionBridge.open(
-                request.getTraceId(),
-                runId,
-                request.getExecutionState());
-        Map<String, com.bolt.workbench.backend.modules.chat.application.tool.ToolCallFailureResult> syntheticFailuresByToolCallId =
-                new LinkedHashMap<>();
         ReActExecutionContext reactExecutionContext = ReActExecutionContext.builder()
                 .traceId(request.getTraceId())
                 .command(request.getCommand())
+                .workspaceId(request.getWorkspaceId())
                 .executionState(request.getExecutionState())
                 .runSession(session)
                 .initialMessages(request.getInitialMessages())
@@ -53,22 +41,9 @@ public class DefaultReActAgent implements ReActAgent {
                 .observationTimeout(DEFAULT_OBSERVATION_TIMEOUT)
                 .preparedExecutionFactory(request.getPreparedExecutionFactory())
                 .llmStreamFactory(request.getLlmStreamFactory())
-                .supplementalEventMapper(projectActionSession::onLlmStreamEvent)
-                .autoObservationFailureExtractor(event -> {
-                    var failure = projectActionSession.takeAutoObservationFailure(event);
-                    if (failure != null) {
-                        String toolCallId = failure.getToolCallId() == null ? failure.getActionId() : failure.getToolCallId();
-                        if (toolCallId != null) {
-                            syntheticFailuresByToolCallId.put(toolCallId, failure);
-                        }
-                    }
-                    return failure;
-                })
-                .toolCommandDispatcher(toolCommandDispatcher)
-                .toolResultIngestor(toolResultIngestor)
+                .backendToolExecutor(backendToolExecutor)
                 .stopReasonRecorder(request.getExecutionState()::setReactStopReason)
                 .cancellationSignalSupplier(request.getCancellationSignalSupplier())
-                .syntheticFailuresByToolCallId(syntheticFailuresByToolCallId)
                 .build();
         return reActLoopRunner.run(reactExecutionContext)
                 .doFinally(signalType -> agentRunSessionRegistry.remove(runKey));

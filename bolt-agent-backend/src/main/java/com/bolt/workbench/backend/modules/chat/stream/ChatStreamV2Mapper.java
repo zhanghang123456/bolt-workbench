@@ -45,33 +45,30 @@ public class ChatStreamV2Mapper {
         return event(ChatStreamEventType.MESSAGE_COMPLETED, data);
     }
 
-    /**
-     * tool.call.started 只暴露 tool id/name/status，不包含 arguments delta。
-     */
-    public ChatStreamEvent toolCallStarted(String toolCallId, String toolName) {
+    public ChatStreamEvent toolCallStarted(String runId, int stepIndex, String toolCallId, String toolName) {
         Map<String, Object> data = new LinkedHashMap<>();
+        putIfPresent(data, "runId", runId);
+        data.put("stepIndex", stepIndex);
         putIfPresent(data, "toolCallId", toolCallId);
         putIfPresent(data, "toolName", toolName);
         data.put("status", "started");
         return event(ChatStreamEventType.TOOL_CALL_STARTED, data);
     }
 
-    /**
-     * tool.call.delta 只用于状态展示，不输出完整 arguments 或 provider 原始 delta。
-     */
-    public ChatStreamEvent toolCallDelta(String toolCallId, String toolName, String status) {
+    public ChatStreamEvent toolCallDelta(String runId, int stepIndex, String toolCallId, String toolName, String status) {
         Map<String, Object> data = new LinkedHashMap<>();
+        putIfPresent(data, "runId", runId);
+        data.put("stepIndex", stepIndex);
         putIfPresent(data, "toolCallId", toolCallId);
         putIfPresent(data, "toolName", toolName);
         putIfPresent(data, "status", status);
         return event(ChatStreamEventType.TOOL_CALL_DELTA, data);
     }
 
-    /**
-     * tool.call.completed 表示 provider 已结束 tool call，不向前端透出完整 arguments。
-     */
-    public ChatStreamEvent toolCallCompleted(String toolCallId, String toolName) {
+    public ChatStreamEvent toolCallCompleted(String runId, int stepIndex, String toolCallId, String toolName) {
         Map<String, Object> data = new LinkedHashMap<>();
+        putIfPresent(data, "runId", runId);
+        data.put("stepIndex", stepIndex);
         putIfPresent(data, "toolCallId", toolCallId);
         putIfPresent(data, "toolName", toolName);
         data.put("status", "completed");
@@ -90,9 +87,6 @@ public class ChatStreamV2Mapper {
         return event(ChatStreamEventType.RUN_FAILED, data);
     }
 
-    /**
-     * step 创建后立即输出 started 事件，让前端只围绕四态渲染当前 step。
-     */
     public ChatStreamEvent agentStepCreated(String runId, int stepIndex) {
         Map<String, Object> data = new LinkedHashMap<>();
         putIfPresent(data, "runId", runId);
@@ -101,9 +95,6 @@ public class ChatStreamV2Mapper {
         return event(ChatStreamEventType.AGENT_STEP_STARTED, data);
     }
 
-    /**
-     * tool batch 下发后只进入 waiting_tool_results 事件，不暴露额外中间态名称。
-     */
     public ChatStreamEvent agentStepWaitingForToolResults(String runId, int stepIndex, int toolCallCount) {
         Map<String, Object> data = new LinkedHashMap<>();
         putIfPresent(data, "runId", runId);
@@ -113,9 +104,6 @@ public class ChatStreamV2Mapper {
         return event(ChatStreamEventType.AGENT_STEP_WAITING_TOOL_RESULTS, data);
     }
 
-    /**
-     * Tool RPC final batch 到达后显式发出 tool_results_received 事件，但 stepStatus 仍只允许四态中的 COMPLETED。
-     */
     public ChatStreamEvent agentStepToolResultsReceived(String runId, int stepIndex) {
         Map<String, Object> data = new LinkedHashMap<>();
         putIfPresent(data, "runId", runId);
@@ -124,9 +112,6 @@ public class ChatStreamV2Mapper {
         return event(ChatStreamEventType.AGENT_STEP_TOOL_RESULTS_RECEIVED, data);
     }
 
-    /**
-     * step 收口事件固定回传四态结果，并在需要时携带 stop reason。
-     */
     public ChatStreamEvent agentStepCompleted(String runId, int stepIndex, String stopReason) {
         Map<String, Object> data = new LinkedHashMap<>();
         putIfPresent(data, "runId", runId);
@@ -136,9 +121,6 @@ public class ChatStreamV2Mapper {
         return event(ChatStreamEventType.AGENT_STEP_COMPLETED, data);
     }
 
-    /**
-     * step 失败仍通过同一个 completed 事件类型收口，但 `stepStatus` 固定写 FAILED。
-     */
     public ChatStreamEvent agentStepFailed(String runId, int stepIndex, String stopReason, String failureCode) {
         Map<String, Object> data = new LinkedHashMap<>();
         putIfPresent(data, "runId", runId);

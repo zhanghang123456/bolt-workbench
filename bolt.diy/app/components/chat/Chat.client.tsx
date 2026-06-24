@@ -5,27 +5,14 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'react-toastify';
 import { usePromptEnhancer, useShortcuts } from '~/lib/hooks';
 import { useBoltChatStream } from '~/lib/hooks/useBoltChatStream';
-import { description, useChatHistory } from '~/lib/persistence';
+import { chatMetadata, description, useChatHistory } from '~/lib/persistence';
 import { importStarterTemplate } from '~/lib/runtime/starter-template-importer';
 import {
   applyExecutionEventToAgentRunViewState,
-  applyToolErrorToAgentRunViewState,
-  applyToolProgressToAgentRunViewState,
-  applyToolResultToAgentRunViewState,
   createInitialAgentRunViewState,
   reduceAgentRunViewState,
   type AgentRunViewState,
 } from '~/lib/runtime/react-step-state';
-import { saveAllFilesWithChecks } from '~/lib/runtime/tool-rpc/unsaved-file-auto-saver';
-import { ToolRpcClient } from '~/lib/runtime/tool-rpc/tool-rpc-client';
-import { WebContainerExecutor } from '~/lib/runtime/tool-rpc/webcontainer-executor';
-import type {
-  ToolRpcClientLifecycleEvent,
-  ToolRpcErrorEnvelope,
-  ToolRpcFinalEnvelope,
-  ToolRpcProgressNotification,
-} from '~/lib/runtime/tool-rpc/protocol';
-import { AutoSaveError } from '~/lib/runtime/tool-rpc/types';
 import { chatStore } from '~/lib/stores/chat';
 import { workbenchStore } from '~/lib/stores/workbench';
 import { DEFAULT_MODEL, DEFAULT_PROVIDER, PROMPT_COOKIE_KEY, PROVIDER_LIST } from '~/utils/constants';
@@ -49,22 +36,15 @@ import type { TextUIPart, FileUIPart, Attachment } from '@ai-sdk/ui-utils';
 import type { LlmErrorAlertType } from '~/types/actions';
 import { AgentStepPanel } from './agent-step-panel/AgentStepPanel';
 import { buildChatRequestPayload, buildUserMessageContent } from './chatRequest';
-import {
-  installToolResultTraceGlobal,
-  traceExecutionEvent,
-  traceSseEvent,
-  traceToolRpcError,
-  traceToolRpcLifecycle,
-  traceToolRpcProgress,
-  traceToolRpcResult,
-} from '~/lib/runtime/tool-result-trace';
+import { installToolResultTraceGlobal, traceExecutionEvent, traceSseEvent } from '~/lib/runtime/tool-result-trace';
+import { SaveBeforeActionDialog } from '~/components/workbench/SaveBeforeActionDialog';
 
 const logger = createScopedLogger('Chat');
 
 export function Chat() {
   renderLogger.trace('Chat');
 
-  const { ready, initialMessages, storeMessageHistory, importChat, exportChat } = useChatHistory();
+  const { ready, initialMessages, storeMessageHistory, importChat, exportChat, updateChatMestaData } = useChatHistory();
   const title = useStore(description);
   useEffect(() => {
     workbenchStore.setReloadedMessages(initialMessages.map((m) => m.id));
@@ -79,6 +59,7 @@ export function Chat() {
           exportChat={exportChat}
           storeMessageHistory={storeMessageHistory}
           importChat={importChat}
+          updateChatMestaData={updateChatMestaData}
         />
       )}
     </>
@@ -107,20 +88,17 @@ interface ChatProps {
   initialMessages: Message[];
   storeMessageHistory: (messages: Message[]) => Promise<void>;
   importChat: (description: string, messages: Message[]) => Promise<void>;
+  updateChatMestaData: (metadata: {
+    conversationId?: string;
+    workspaceId?: string;
+    currentRevision?: string | number;
+  }) => Promise<void>;
   exportChat: () => void;
   description?: string;
 }
 
-function describeToolRpcLifecycleError(error: Event | Error): string {
-  if (error instanceof Error) {
-    return error.message;
-  }
-
-  return error.type || 'unknown_event';
-}
-
 export const ChatImpl = memo(
-  ({ description, initialMessages, storeMessageHistory, importChat, exportChat }: ChatProps) => {
+  ({ description, initialMessages, storeMessageHistory, importChat, updateChatMestaData, exportChat }: ChatProps) => {
     useShortcuts();
 
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -152,168 +130,23 @@ export const ChatImpl = memo(
     const [selectedElement, setSelectedElement] = useState<ElementInfo | null>(null);
     const currentRunIdRef = useRef<string | undefined>(undefined);
     const cancelledRunIdsRef = useRef<Set<string>>(new Set());
-    const toolRpcClientRef = useRef<ToolRpcClient | null>(null);
-    const toolRpcExecutorRef = useRef<WebContainerExecutor | null>(null);
-    const toolRpcPendingRunIdRef = useRef<string | undefined>(undefined);
-    const toolRpcUrlPromiseRef = useRef<Promise<string> | null>(null);
-    const [agentRunViewState, setAgentRunViewState] = useState<AgentRunViewState>(() => createInitialAgentRunViewState());
+    const [agentRunViewState, setAgentRunViewState] = useState<AgentRunViewState>(() =>
+      createInitialAgentRunViewState(),
+    );
     const [agentStepPanelOpen, setAgentStepPanelOpen] = useState(false);
+    const dirtyFiles = useStore(workbenchStore.dirtyFiles);
+    const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+    const [saveDialogSaving, setSaveDialogSaving] = useState(false);
+    const saveDecisionRef = useRef<((decision: 'save' | 'discard' | 'cancel') => void) | null>(null);
+    const persistedChatMetadata = useStore(chatMetadata);
+    const currentWorkspaceId = useStore(workbenchStore.workspaceId);
 
     const [messages, setMessagesState] = useState<Message[]>(initialMessages);
     const messagesRef = useRef<Message[]>(initialMessages);
     const [input, setInput] = useState(() => Cookies.get(PROMPT_COOKIE_KEY) || '');
-    const ensureToolRpcExecutor = useCallback(() => {
-      if (toolRpcExecutorRef.current == null) {
-        toolRpcExecutorRef.current = new WebContainerExecutor();
-      }
-
-      return toolRpcExecutorRef.current;
-    }, []);
-    const handleToolProgress = useCallback((notification: ToolRpcProgressNotification) => {
-      traceToolRpcProgress({
-        runId: notification.params.runId,
-        stepIndex: notification.params.stepIndex,
-        commandId: notification.params.commandId,
-        toolCallId: notification.params.toolCallId,
-        toolName: notification.params.toolName,
-        stream: notification.params.stream,
-        sequence: notification.params.sequence,
-        delta: notification.params.delta,
-      });
-      setAgentRunViewState((current) => applyToolProgressToAgentRunViewState(current, notification));
-    }, []);
-
-    const handleToolFinal = useCallback((envelope: ToolRpcFinalEnvelope) => {
-      if ('result' in envelope) {
-        traceToolRpcResult({
-          runId: envelope.result.runId,
-          stepIndex: envelope.result.stepIndex,
-          commandId: envelope.result.commandId,
-          toolCallId: envelope.result.toolCallId,
-          toolName: envelope.result.toolName,
-          status: envelope.result.status,
-          summary: envelope.result.summary,
-        });
-        setAgentRunViewState((current) => applyToolResultToAgentRunViewState(current, envelope));
-      } else {
-        const errorEnvelope = envelope as ToolRpcErrorEnvelope;
-        const data = errorEnvelope.error.data;
-
-        if (data?.commandId && data.runId && typeof data.stepIndex === 'number' && data.toolCallId && data.toolName) {
-          traceToolRpcError({
-            runId: data.runId,
-            stepIndex: data.stepIndex,
-            commandId: data.commandId,
-            toolCallId: data.toolCallId,
-            toolName: data.toolName,
-            errorCode: data.errorCode,
-            message: errorEnvelope.error.message,
-          });
-        }
-
-        setAgentRunViewState((current) => applyToolErrorToAgentRunViewState(current, errorEnvelope));
-      }
-    }, []);
-
-    const handleToolRpcLifecycle = useCallback((event: ToolRpcClientLifecycleEvent) => {
-      const message = event.type === 'error' ? describeToolRpcLifecycleError(event.error) : undefined;
-
-      traceToolRpcLifecycle({
-        runId: event.runId,
-        type: event.type,
-        attempt: 'attempt' in event ? event.attempt : undefined,
-        reason: 'reason' in event ? event.reason : undefined,
-        message,
-      });
-
-      if (event.type === 'error') {
-        logger.error('Tool RPC lifecycle error', { runId: event.runId, message });
-        return;
-      }
-
-      logger.debug('Tool RPC lifecycle', {
-        runId: event.runId,
-        type: event.type,
-        attempt: 'attempt' in event ? event.attempt : undefined,
-        reason: 'reason' in event ? event.reason : undefined,
-      });
-    }, []);
-
-    const resolveToolRpcUrl = useCallback(() => {
-      if (toolRpcUrlPromiseRef.current) {
-        return toolRpcUrlPromiseRef.current;
-      }
-
-      toolRpcUrlPromiseRef.current = fetch('/api/chat/tool-rpc/config')
-        .then(async (response) => {
-          if (!response.ok) {
-            throw new Error(`Failed to resolve Tool RPC URL: HTTP ${response.status}`);
-          }
-
-          const data = (await response.json()) as { toolRpcUrl?: string };
-          if (!data.toolRpcUrl) {
-            throw new Error('Tool RPC URL is missing from config response');
-          }
-
-          return data.toolRpcUrl;
-        })
-        .catch((error) => {
-          toolRpcUrlPromiseRef.current = null;
-          throw error;
-        });
-
-      return toolRpcUrlPromiseRef.current;
-    }, []);
-
-    const connectToolRpc = useCallback(
-      async (runId: string) => {
-        if (!runId) {
-          return;
-        }
-
-        const currentClient = toolRpcClientRef.current;
-        if (toolRpcPendingRunIdRef.current === runId || currentClient?.isActiveForRun(runId)) {
-          logger.debug('Skipping duplicate Tool RPC connect for active run', {
-            runId,
-            state: currentClient?.getConnectionState() ?? 'pending',
-          });
-          return;
-        }
-
-        if (currentClient && currentClient.getRunId() === runId) {
-          logger.debug('Retrying Tool RPC connect for run after inactive state', {
-            runId,
-            state: currentClient.getConnectionState(),
-          });
-        }
-
-        toolRpcPendingRunIdRef.current = runId;
-        try {
-          const url = await resolveToolRpcUrl();
-
-          currentClient?.disconnect();
-          const client = new ToolRpcClient({
-            executor: ensureToolRpcExecutor(),
-            url,
-            onLifecycleEvent: handleToolRpcLifecycle,
-            onProgress: handleToolProgress,
-            onFinal: handleToolFinal,
-          });
-          toolRpcClientRef.current = client;
-          client.connect(runId);
-        } finally {
-          if (toolRpcPendingRunIdRef.current === runId) {
-            toolRpcPendingRunIdRef.current = undefined;
-          }
-        }
-      },
-      [ensureToolRpcExecutor, handleToolFinal, handleToolProgress, handleToolRpcLifecycle, resolveToolRpcUrl],
-    );
 
     const {
-      events: chatStreamEvents,
       isLoading,
-      runId: currentStreamRunId,
       error,
       usage: streamUsage,
       messages: streamAssistantMessages,
@@ -323,23 +156,48 @@ export const ChatImpl = memo(
       api: '/api/chat',
       onEvent: (event) => {
         traceSseEvent(event);
+
         const runStartedRunId =
           event.event === 'run.started' && typeof event.data.runId === 'string' ? event.data.runId : undefined;
+
         if (runStartedRunId && currentRunIdRef.current !== runStartedRunId) {
           currentRunIdRef.current = runStartedRunId;
-          void connectToolRpc(runStartedRunId);
         }
+
+        if (event.event === 'run.started') {
+          const workspaceId = getOptionalString(event.data.workspaceId);
+          const conversationId = getOptionalString(event.data.conversationId);
+          const currentRevision = getOptionalRevision(event.data.currentRevision);
+
+          if (workspaceId) {
+            void updateChatMestaData({
+              conversationId,
+              workspaceId,
+              currentRevision,
+            });
+            void workbenchStore
+              .openWorkspace({
+                workspaceId,
+                currentRevision,
+              })
+              .catch((workspaceError) => {
+                logger.error('Failed to load workspace from run.started event', workspaceError);
+                toast.error('Failed to load workspace');
+              });
+          }
+        }
+
         setAgentRunViewState((current) => {
           const next = reduceAgentRunViewState(current, event);
+
           if (next.autoExpanded) {
             setAgentStepPanelOpen(true);
           }
+
           return next;
         });
       },
       onReset: () => {
-        toolRpcClientRef.current?.disconnect();
-        toolRpcPendingRunIdRef.current = undefined;
         currentRunIdRef.current = undefined;
         setAgentRunViewState(createInitialAgentRunViewState());
         setAgentStepPanelOpen(false);
@@ -349,10 +207,7 @@ export const ChatImpl = memo(
 
     useEffect(() => {
       installToolResultTraceGlobal();
-      void resolveToolRpcUrl().catch((error) => {
-        logger.error('Failed to preload Tool RPC URL', error);
-      });
-    }, [resolveToolRpcUrl]);
+    }, []);
 
     useEffect(() => {
       messagesRef.current = messages;
@@ -390,6 +245,7 @@ export const ChatImpl = memo(
         }
 
         messagesRef.current = nextMessages;
+
         return nextMessages;
       });
     }, [streamAssistantMessages]);
@@ -418,51 +274,85 @@ export const ChatImpl = memo(
             },
           },
         }),
-      [
-        designScheme,
-        supabaseConn,
-        selectedProject,
-        model,
-        provider.name,
-      ],
+      [designScheme, supabaseConn, selectedProject, model, provider.name],
     );
 
     const startTypedChat = useCallback(
       async (nextMessages: Message[]) => {
         setLlmErrorAlert(undefined);
-        await startBoltChatStream({ body: buildChatRequestBody(nextMessages) });
+        await startBoltChatStream({
+          body: buildChatRequestBody(nextMessages),
+          headers: buildChatRequestHeaders({
+            conversationId: persistedChatMetadata?.conversationId,
+            workspaceId: currentWorkspaceId ?? persistedChatMetadata?.workspaceId,
+          }),
+        });
         logger.debug('Finished typed SSE v2 streaming');
       },
-      [buildChatRequestBody, startBoltChatStream],
+      [
+        buildChatRequestBody,
+        currentWorkspaceId,
+        persistedChatMetadata?.conversationId,
+        persistedChatMetadata?.workspaceId,
+        startBoltChatStream,
+      ],
     );
 
-    const ensureRunReady = useCallback(async () => {
-      try {
-        await saveAllFilesWithChecks({ reason: 'before-run' });
-        return true;
-      } catch (saveError) {
-        if (saveError instanceof AutoSaveError) {
-          workbenchStore.actionAlert.set({
-            type: 'error',
-            title: 'Auto Save Failed',
-            description: 'Unable to save files before starting the agent run.',
-            content: `reason=${saveError.details.reason}\nfailedFiles=${(saveError.details.failedFiles ?? []).join(', ')}`,
-          });
-          setFakeLoading(false);
-          return false;
-        }
+    const requestSaveDecision = useCallback(() => {
+      setSaveDialogOpen(true);
 
-        throw saveError;
-      }
+      return new Promise<'save' | 'discard' | 'cancel'>((resolve) => {
+        saveDecisionRef.current = resolve;
+      });
     }, []);
 
+    const resolveSaveDecision = useCallback((decision: 'save' | 'discard' | 'cancel') => {
+      saveDecisionRef.current?.(decision);
+      saveDecisionRef.current = null;
+      setSaveDialogOpen(false);
+    }, []);
+
+    const handleSaveAndContinue = useCallback(async () => {
+      setSaveDialogSaving(true);
+
+      try {
+        await workbenchStore.saveAllFiles();
+        resolveSaveDecision('save');
+      } catch (saveError) {
+        logger.error('Failed to save files before action', saveError);
+        toast.error('Failed to save files');
+      } finally {
+        setSaveDialogSaving(false);
+      }
+    }, [resolveSaveDecision]);
+
+    const ensureRunReady = useCallback(async () => {
+      if (workbenchStore.dirtyFileCount === 0) {
+        return true;
+      }
+
+      const decision = await requestSaveDecision();
+
+      if (decision === 'cancel') {
+        setFakeLoading(false);
+        return false;
+      }
+
+      return true;
+    }, [requestSaveDecision]);
+
     const startChatRun = useCallback(
-      async (nextMessages: Message[]) => {
-        const ready = await ensureRunReady();
-        if (!ready) {
-          return false;
+      async (nextMessages: Message[], options?: { skipRunReady?: boolean }) => {
+        if (!options?.skipRunReady) {
+          const ready = await ensureRunReady();
+
+          if (!ready) {
+            return false;
+          }
         }
+
         await startTypedChat(nextMessages);
+
         return true;
       },
       [ensureRunReady, startTypedChat],
@@ -472,12 +362,16 @@ export const ChatImpl = memo(
       setMessagesState((current) => {
         const resolved = typeof next === 'function' ? next(current) : next;
         messagesRef.current = resolved;
+
         return resolved;
       });
     }, []);
 
     const append = useCallback(
-      (message: Message | Omit<Message, 'id'>, options?: { experimental_attachments?: Attachment[] }) => {
+      (
+        message: Message | Omit<Message, 'id'>,
+        options?: { experimental_attachments?: Attachment[]; skipRunReady?: boolean },
+      ) => {
         const candidate = message as Message;
         const nextMessage: Message = {
           ...candidate,
@@ -487,7 +381,7 @@ export const ChatImpl = memo(
         };
         const nextMessages = [...messagesRef.current, nextMessage];
         setMessages(nextMessages);
-        void startChatRun(nextMessages).catch((streamError) => {
+        void startChatRun(nextMessages, { skipRunReady: options?.skipRunReady }).catch((streamError) => {
           logger.error('typed SSE v2 chat stream failed', streamError);
           setFakeLoading(false);
         });
@@ -501,35 +395,21 @@ export const ChatImpl = memo(
 
       if (prompt) {
         setSearchParams({});
+
         void (async () => {
-          const ready = await ensureRunReady();
-          if (!ready) {
-            return;
-          }
           runAnimation();
-          append({
-            role: 'user',
-            content: buildUserMessageContent(prompt),
-          });
+          append(
+            {
+              role: 'user',
+              content: buildUserMessageContent(prompt),
+            },
+            { skipRunReady: true },
+          );
         })();
       }
     }, [append, ensureRunReady, model, provider, searchParams, setSearchParams]);
 
     const { enhancingPrompt, promptEnhanced, enhancePrompt, resetEnhancer } = usePromptEnhancer();
-
-    useEffect(() => {
-      if (currentStreamRunId) {
-        currentRunIdRef.current = currentStreamRunId;
-        void connectToolRpc(currentStreamRunId);
-      }
-    }, [connectToolRpc, currentStreamRunId]);
-
-    useEffect(() => {
-      return () => {
-        toolRpcClientRef.current?.disconnect();
-        toolRpcPendingRunIdRef.current = undefined;
-      };
-    }, []);
 
     useEffect(() => {
       const unsubscribe = workbenchStore.subscribeExecution((event) => {
@@ -577,6 +457,23 @@ export const ChatImpl = memo(
     }, []);
 
     useEffect(() => {
+      const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+        if (workbenchStore.dirtyFileCount === 0) {
+          return;
+        }
+
+        event.preventDefault();
+        event.returnValue = '';
+      };
+
+      window.addEventListener('beforeunload', handleBeforeUnload);
+
+      return () => {
+        window.removeEventListener('beforeunload', handleBeforeUnload);
+      };
+    }, [dirtyFiles]);
+
+    useEffect(() => {
       processSampledMessages({
         messages,
         initialMessages,
@@ -618,75 +515,6 @@ export const ChatImpl = memo(
         provider: provider.name,
       });
     };
-
-    const handleError = useCallback(
-      (error: any, context: 'chat' | 'template' | 'llmcall' = 'chat') => {
-        logger.error(`${context} request failed`, error);
-
-        stop();
-        setFakeLoading(false);
-
-        let errorInfo = {
-          message: 'An unexpected error occurred',
-          isRetryable: true,
-          statusCode: 500,
-          provider: provider.name,
-          type: 'unknown' as const,
-          retryDelay: 0,
-        };
-
-        if (error.message) {
-          try {
-            const parsed = JSON.parse(error.message);
-
-            if (parsed.error || parsed.message) {
-              errorInfo = { ...errorInfo, ...parsed };
-            } else {
-              errorInfo.message = error.message;
-            }
-          } catch {
-            errorInfo.message = error.message;
-          }
-        }
-
-        let errorType: LlmErrorAlertType['errorType'] = 'unknown';
-        let title = 'Request Failed';
-
-        if (errorInfo.statusCode === 401 || errorInfo.message.toLowerCase().includes('api key')) {
-          errorType = 'authentication';
-          title = 'Authentication Error';
-        } else if (errorInfo.statusCode === 429 || errorInfo.message.toLowerCase().includes('rate limit')) {
-          errorType = 'rate_limit';
-          title = 'Rate Limit Exceeded';
-        } else if (errorInfo.message.toLowerCase().includes('quota')) {
-          errorType = 'quota';
-          title = 'Quota Exceeded';
-        } else if (errorInfo.statusCode >= 500) {
-          errorType = 'network';
-          title = 'Server Error';
-        }
-
-        logStore.logError(`${context} request failed`, error, {
-          component: 'Chat',
-          action: 'request',
-          error: errorInfo.message,
-          context,
-          retryable: errorInfo.isRetryable,
-          errorType,
-          provider: provider.name,
-        });
-
-        // Create API error alert
-        setLlmErrorAlert({
-          type: 'error',
-          title,
-          description: errorInfo.message,
-          provider: provider.name,
-          errorType,
-        });
-      },
-      [provider.name, stop],
-    );
 
     const clearApiErrorAlert = useCallback(() => {
       setLlmErrorAlert(undefined);
@@ -797,6 +625,7 @@ export const ChatImpl = memo(
       }
 
       const ready = await ensureRunReady();
+
       if (!ready) {
         return;
       }
@@ -928,7 +757,7 @@ export const ChatImpl = memo(
             content: messageText,
             parts: createMessageParts(messageText, imageDataList),
           },
-          attachmentOptions,
+          { ...attachmentOptions, skipRunReady: true },
         );
 
         workbenchStore.resetAllFileModifications();
@@ -944,7 +773,7 @@ export const ChatImpl = memo(
             content: messageText,
             parts: createMessageParts(messageText, imageDataList),
           },
-          attachmentOptions,
+          { ...attachmentOptions, skipRunReady: true },
         );
       }
 
@@ -1004,67 +833,104 @@ export const ChatImpl = memo(
     );
 
     return (
-      <BaseChat
-        ref={animationScope}
-        textareaRef={textareaRef}
-        input={input}
-        showChat={showChat}
-        chatStarted={chatStarted}
-        isStreaming={isLoading || fakeLoading}
-        onStreamingChange={(streaming) => {
-          streamingState.set(streaming);
-        }}
-        enhancingPrompt={enhancingPrompt}
-        promptEnhanced={promptEnhanced}
-        sendMessage={sendMessage}
-        model={model}
-        setModel={handleModelChange}
-        provider={provider}
-        setProvider={handleProviderChange}
-        providerList={activeProviders}
-        handleInputChange={(e) => {
-          onTextareaChange(e);
-          debouncedCachePrompt(e);
-        }}
-        handleStop={abort}
-        description={description}
-        importChat={importChat}
-        exportChat={exportChat}
-        messages={messages}
-        enhancePrompt={() =>
-          enhancePrompt(input, (input) => {
-            setInput(input);
-            scrollTextArea();
-          }, model, provider)
-        }
-        uploadedFiles={uploadedFiles}
-        setUploadedFiles={setUploadedFiles}
-        imageDataList={imageDataList}
-        setImageDataList={setImageDataList}
-        actionAlert={actionAlert}
-        clearAlert={() => workbenchStore.clearAlert()}
-        supabaseAlert={supabaseAlert}
-        clearSupabaseAlert={() => workbenchStore.clearSupabaseAlert()}
-        deployAlert={deployAlert}
-        clearDeployAlert={() => workbenchStore.clearDeployAlert()}
-        llmErrorAlert={llmErrorAlert}
-        clearLlmErrorAlert={clearApiErrorAlert}
-        data={undefined}
-        append={append}
-        agentStepPanel={
-          <AgentStepPanel
-            state={agentRunViewState}
-            open={agentStepPanelOpen}
-            onOpenChange={setAgentStepPanelOpen}
-          />
-        }
-        designScheme={designScheme}
-        setDesignScheme={setDesignScheme}
-        selectedElement={selectedElement}
-        setSelectedElement={setSelectedElement}
-        addToolResult={addToolResult}
-        onWebSearchResult={handleWebSearchResult}
-      />
+      <>
+        <BaseChat
+          ref={animationScope}
+          textareaRef={textareaRef}
+          input={input}
+          showChat={showChat}
+          chatStarted={chatStarted}
+          isStreaming={isLoading || fakeLoading}
+          onStreamingChange={(streaming) => {
+            streamingState.set(streaming);
+          }}
+          enhancingPrompt={enhancingPrompt}
+          promptEnhanced={promptEnhanced}
+          sendMessage={sendMessage}
+          model={model}
+          setModel={handleModelChange}
+          provider={provider}
+          setProvider={handleProviderChange}
+          providerList={activeProviders}
+          handleInputChange={(e) => {
+            onTextareaChange(e);
+            debouncedCachePrompt(e);
+          }}
+          handleStop={abort}
+          description={description}
+          importChat={importChat}
+          exportChat={exportChat}
+          messages={messages}
+          enhancePrompt={() =>
+            enhancePrompt(
+              input,
+              (input) => {
+                setInput(input);
+                scrollTextArea();
+              },
+              model,
+              provider,
+            )
+          }
+          uploadedFiles={uploadedFiles}
+          setUploadedFiles={setUploadedFiles}
+          imageDataList={imageDataList}
+          setImageDataList={setImageDataList}
+          actionAlert={actionAlert}
+          clearAlert={() => workbenchStore.clearAlert()}
+          supabaseAlert={supabaseAlert}
+          clearSupabaseAlert={() => workbenchStore.clearSupabaseAlert()}
+          deployAlert={deployAlert}
+          clearDeployAlert={() => workbenchStore.clearDeployAlert()}
+          llmErrorAlert={llmErrorAlert}
+          clearLlmErrorAlert={clearApiErrorAlert}
+          data={undefined}
+          append={append}
+          agentStepPanel={
+            <AgentStepPanel state={agentRunViewState} open={agentStepPanelOpen} onOpenChange={setAgentStepPanelOpen} />
+          }
+          designScheme={designScheme}
+          setDesignScheme={setDesignScheme}
+          selectedElement={selectedElement}
+          setSelectedElement={setSelectedElement}
+          addToolResult={addToolResult}
+          onWebSearchResult={handleWebSearchResult}
+        />
+        <SaveBeforeActionDialog
+          open={saveDialogOpen}
+          dirtyCount={dirtyFiles.size}
+          actionLabel="run the agent"
+          isSaving={saveDialogSaving}
+          onSaveAndContinue={handleSaveAndContinue}
+          onContinueWithoutSaving={() => resolveSaveDecision('discard')}
+          onCancel={() => resolveSaveDecision('cancel')}
+        />
+      </>
     );
   },
 );
+
+function getOptionalString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+function getOptionalRevision(value: unknown): string | number | undefined {
+  return typeof value === 'string' || typeof value === 'number' ? value : undefined;
+}
+
+function buildChatRequestHeaders(input: {
+  conversationId?: string;
+  workspaceId?: string;
+}): Record<string, string> | undefined {
+  const headers: Record<string, string> = {};
+
+  if (input.conversationId) {
+    headers['X-Conversation-Id'] = input.conversationId;
+  }
+
+  if (input.workspaceId) {
+    headers['X-Workspace-Id'] = input.workspaceId;
+  }
+
+  return Object.keys(headers).length > 0 ? headers : undefined;
+}

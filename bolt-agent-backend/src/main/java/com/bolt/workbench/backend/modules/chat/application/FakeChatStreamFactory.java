@@ -1,9 +1,7 @@
 package com.bolt.workbench.backend.modules.chat.application;
 
 import com.bolt.workbench.backend.contract.dto.stream.StreamEventDto;
-import com.bolt.workbench.backend.modules.chat.application.ChatExecutionCommand;
 import com.bolt.workbench.backend.modules.chat.application.progress.ChatProgressCoordinator;
-import com.bolt.workbench.backend.modules.chat.application.projectaction.ProjectActionStreamEventMapper;
 import com.bolt.workbench.backend.modules.chat.domain.streamphase.ChatStreamPhase;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -11,7 +9,7 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
 
 /**
- * 生成本地协议回放所需的固定假流，专门用于验证 structured ProjectAction wire format。
+ * 生成本地协议回放所需的固定假流。
  */
 @Component
 @RequiredArgsConstructor
@@ -21,31 +19,21 @@ public class FakeChatStreamFactory {
     private static final String RESPONSE_IN_PROGRESS = "Generating Response";
     private static final String RESPONSE_COMPLETE = "Response Generated";
 
-    private static final String FAKE_RUN_ID = "fake-run";
-    private static final String FAKE_ARTIFACT_ID = "fake-artifact";
-    private static final String FAKE_ACTION_ID = "fake-action";
-    private static final String FAKE_FILE_PATH = "src/App.tsx";
-    private static final String FAKE_FILE_CONTENT = "Fake protocol replay content";
+    private static final String FAKE_MESSAGE = "Fake protocol replay content";
 
     private final ChatStreamEventMapper chatStreamEventMapper;
     private final ChatProgressCoordinator chatProgressCoordinator;
-    private final ProjectActionStreamEventMapper projectActionStreamEventMapper;
 
     /**
-     * 输出最小必需事件序列：ProjectAction v1 结构化事件（artifact.open → file.open → file.delta → file.close → artifact.close）。
+     * 输出最小必需事件序列；假流只保留当前 typed SSE v2 最小事件集。
      */
     public Flux<StreamEventDto> create(ChatExecutionCommand command) {
         String traceId = command == null || command.getRequestContext() == null
                 ? null
                 : command.getRequestContext().getTraceId();
-        long byteLength = FAKE_FILE_CONTENT.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         List<StreamEventDto> events = List.of(
                 chatProgressCoordinator.createProgressEvent(traceId, RESPONSE_PHASE, "in-progress", 5, RESPONSE_IN_PROGRESS),
-                projectActionStreamEventMapper.artifactOpen(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, 1, "Fake Replay"),
-                projectActionStreamEventMapper.fileOpen(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 2, FAKE_FILE_PATH),
-                projectActionStreamEventMapper.fileDelta(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 3, FAKE_FILE_CONTENT),
-                projectActionStreamEventMapper.fileClose(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, FAKE_ACTION_ID, 4, byteLength, null),
-                projectActionStreamEventMapper.artifactClose(traceId, FAKE_RUN_ID, FAKE_ARTIFACT_ID, 5),
+                chatStreamEventMapper.token(traceId, FAKE_MESSAGE),
                 chatStreamEventMapper.usage(traceId, 24, 42, 66),
                 chatProgressCoordinator.createProgressEvent(traceId, RESPONSE_PHASE, "complete", 6, RESPONSE_COMPLETE),
                 chatStreamEventMapper.done(traceId, "stop", 24, 42, 66));

@@ -12,6 +12,8 @@ public interface ChatConversationRepository {
 
     Optional<ChatConversation> findById(Long conversationId);
 
+    void bindWorkspace(Long conversationId, Long workspaceId, OffsetDateTime updatedAt);
+
     void touch(Long conversationId, OffsetDateTime updatedAt);
 
     void archive(Long conversationId, OffsetDateTime archivedAt);

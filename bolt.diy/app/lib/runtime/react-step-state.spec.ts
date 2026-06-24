@@ -15,7 +15,10 @@ describe('react-step-state', () => {
       createInitialAgentRunViewState(),
       stepEvent('agent.step.started', 'run-1', 1, 'CREATED'),
     );
-    const waiting = reduceAgentRunViewState(started, stepEvent('agent.step.waiting_tool_results', 'run-1', 1, 'WAITING_FOR_OBSERVATION'));
+    const waiting = reduceAgentRunViewState(
+      started,
+      stepEvent('agent.step.waiting_tool_results', 'run-1', 1, 'WAITING_FOR_OBSERVATION'),
+    );
     const completed = reduceAgentRunViewState(waiting, stepEvent('agent.step.completed', 'run-1', 1, 'COMPLETED'));
 
     expect(started.autoExpanded).toBe(true);
@@ -60,8 +63,6 @@ describe('react-step-state', () => {
     );
 
     const withProgress = applyToolProgressToAgentRunViewState(base, {
-      jsonrpc: '2.0',
-      method: 'tool/progress',
       params: {
         commandId: 'command-3',
         runId: 'run-3',
@@ -75,8 +76,6 @@ describe('react-step-state', () => {
     });
 
     const withResult = applyToolResultToAgentRunViewState(withProgress, {
-      jsonrpc: '2.0',
-      id: 'command-3',
       result: {
         commandId: 'command-3',
         runId: 'run-3',
@@ -89,10 +88,7 @@ describe('react-step-state', () => {
     });
 
     const withError = applyToolErrorToAgentRunViewState(withResult, {
-      jsonrpc: '2.0',
-      id: 'command-4',
       error: {
-        code: -32010,
         message: 'Command exited with non-zero code',
         data: {
           commandId: 'command-4',

@@ -1,6 +1,5 @@
 # Model Runtime Capability Contract
 
-
 ## Scope
 
 适用于：

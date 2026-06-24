@@ -28,10 +28,10 @@ class ProjectActionToolSpecificationMapperTest {
 
     @Test
     void shouldMapWriteFileDescriptor() {
-        ToolSpecification spec = mapper.toSpecification(ProjectActionToolDescriptors.WRITE_FILE);
+        ToolSpecification spec = mapper.toSpecification(ProjectActionToolDescriptors.WRITE);
 
         assertNotNull(spec);
-        assertEquals(ProjectActionToolDescriptors.WRITE_FILE.getName(), spec.name());
+        assertEquals(ProjectActionToolDescriptors.WRITE.getName(), spec.name());
         assertTrue(spec.description() != null && !spec.description().isBlank(),
                 "description must be present (schema description or fallback prefix)");
         JsonObjectSchema params = (JsonObjectSchema) spec.parameters();
@@ -40,15 +40,15 @@ class ProjectActionToolSpecificationMapperTest {
         assertTrue(params.properties().containsKey("content"));
         assertEquals(List.of("filePath", "content"), params.required());
         assertEquals(false, params.additionalProperties());
-        assertEquals(ProjectActionToolDescriptors.WRITE_FILE.getSchemaHash(), spec.metadata().get("schemaHash"));
+        assertEquals(ProjectActionToolDescriptors.WRITE.getSchemaHash(), spec.metadata().get("schemaHash"));
         assertTrue(!spec.metadata().containsKey("strict") && !spec.metadata().containsKey("strictMode"));
     }
 
     @Test
     void shouldMapRunCommandDescriptor() {
-        ToolSpecification spec = mapper.toSpecification(ProjectActionToolDescriptors.RUN_COMMAND);
+        ToolSpecification spec = mapper.toSpecification(ProjectActionToolDescriptors.RUN);
 
-        assertEquals(ProjectActionToolDescriptors.RUN_COMMAND.getName(), spec.name());
+        assertEquals(ProjectActionToolDescriptors.RUN.getName(), spec.name());
         JsonObjectSchema params = (JsonObjectSchema) spec.parameters();
         assertNotNull(params);
         assertTrue(params.properties().containsKey("command"));

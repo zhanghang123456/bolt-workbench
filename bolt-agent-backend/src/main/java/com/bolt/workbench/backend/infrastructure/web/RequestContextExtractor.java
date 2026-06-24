@@ -5,6 +5,7 @@ import com.bolt.workbench.backend.common.dto.RequestContext;
 import com.bolt.workbench.backend.common.trace.TraceContext;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeMap;
 import org.springframework.http.HttpCookie;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ServerWebExchange;
@@ -30,7 +31,7 @@ public class RequestContextExtractor {
     }
 
     private Map<String, String> extractHeaders(ServerWebExchange exchange) {
-        Map<String, String> headers = new LinkedHashMap<>();
+        Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         exchange.getRequest().getHeaders().forEach((key, values) -> headers.put(key, values.isEmpty() ? null : values.get(0)));
         return headers;
     }

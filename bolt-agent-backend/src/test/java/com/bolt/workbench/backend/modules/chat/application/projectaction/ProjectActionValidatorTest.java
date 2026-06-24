@@ -246,18 +246,18 @@ class ProjectActionValidatorTest {
     @Test
     void shouldRejectMissingRunCommandDescriptor() {
         ProjectActionValidationResult result = validator.validateMinimalToolDescriptorSet(
-                List.of(ProjectActionToolDescriptors.WRITE_FILE));
+                List.of(ProjectActionToolDescriptors.READ, ProjectActionToolDescriptors.WRITE));
         assertEquals(ProjectActionValidator.CODE_TOOL_DESCRIPTOR_INVALID, result.getCode());
     }
 
     @Test
     void shouldRejectWriteFileDescriptorWithIncompleteSchema() {
         ProjectActionToolDescriptor brokenWriteFile = ProjectActionToolDescriptor.builder()
-                .name(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
+                .name(ProjectActionToolDescriptors.WRITE_FILE)
                 .parameterSchemaJson("{\"type\":\"object\",\"properties\":{\"filePath\":{\"type\":\"string\"}}}")
                 .build();
         ProjectActionValidationResult result = validator.validateMinimalToolDescriptorSet(
-                List.of(brokenWriteFile, ProjectActionToolDescriptors.RUN_COMMAND));
+                List.of(ProjectActionToolDescriptors.READ, brokenWriteFile, ProjectActionToolDescriptors.RUN));
         assertEquals(ProjectActionValidator.CODE_TOOL_DESCRIPTOR_INVALID, result.getCode());
     }
 
@@ -268,16 +268,16 @@ class ProjectActionValidatorTest {
                 .parameterSchemaJson("{\"type\":\"object\"}")
                 .build();
         ProjectActionValidationResult result = validator.validateMinimalToolDescriptorSet(
-                List.of(unknown, ProjectActionToolDescriptors.WRITE_FILE, ProjectActionToolDescriptors.RUN_COMMAND));
+                List.of(unknown, ProjectActionToolDescriptors.WRITE, ProjectActionToolDescriptors.RUN));
         assertEquals(ProjectActionValidator.CODE_TOOL_DESCRIPTOR_INVALID, result.getCode());
     }
 
     @Test
     void shouldRejectDuplicateDescriptorName() {
         ProjectActionValidationResult result = validator.validateMinimalToolDescriptorSet(
-                List.of(ProjectActionToolDescriptors.WRITE_FILE,
-                        ProjectActionToolDescriptors.WRITE_FILE,
-                        ProjectActionToolDescriptors.RUN_COMMAND));
+                List.of(ProjectActionToolDescriptors.READ,
+                        ProjectActionToolDescriptors.WRITE,
+                        ProjectActionToolDescriptors.WRITE));
         assertEquals(ProjectActionValidator.CODE_TOOL_DESCRIPTOR_INVALID, result.getCode());
     }
 }

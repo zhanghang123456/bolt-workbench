@@ -1,6 +1,66 @@
 import type { BoltChatAgentStepData, BoltChatAgentStepEvent, BoltChatStreamEvent } from '~/lib/runtime/bolt-chat-stream';
-import type { ToolRpcErrorEnvelope, ToolRpcProgressNotification, ToolRpcResultEnvelope } from '~/lib/runtime/tool-rpc/protocol';
-import type { ToolRpcExecutionEvent } from '~/lib/runtime/tool-rpc/runtime-events';
+
+export interface ToolExecutionCommandPreview {
+  stdoutTail?: string;
+  stderrTail?: string;
+  truncated?: boolean;
+  exitCode?: number;
+}
+
+export interface ToolExecutionEvent {
+  runId: string;
+  stepIndex: number;
+  commandId: string;
+  toolCallId: string;
+  toolName: string;
+  status: 'pending' | 'running' | 'complete' | 'failed' | 'aborted';
+  filePath?: string;
+  byteLength?: number;
+  sha256?: string;
+  command?: string;
+  error?: string;
+  commandPreview?: ToolExecutionCommandPreview;
+}
+
+export interface ToolProgressNotification {
+  params: {
+    commandId: string;
+    runId: string;
+    stepIndex: number;
+    toolCallId: string;
+    toolName: string;
+    stream: string;
+    sequence: number;
+    delta?: string;
+  };
+}
+
+export interface ToolResultEnvelope {
+  result: {
+    commandId: string;
+    runId: string;
+    stepIndex: number;
+    toolCallId: string;
+    toolName: string;
+    status: string;
+    summary?: string;
+  };
+}
+
+export interface ToolErrorEnvelope {
+  error: {
+    message: string;
+    data?: {
+      commandId?: string;
+      runId?: string;
+      stepIndex?: number;
+      toolCallId?: string;
+      toolName?: string;
+      errorCode?: string;
+      summary?: string;
+    };
+  };
+}
 
 export interface AgentToolExecutionLine {
   commandId: string;
@@ -105,7 +165,7 @@ export function createInitialAgentRunViewState(): AgentRunViewState {
 
 export function applyExecutionEventToAgentRunViewState(
   current: AgentRunViewState,
-  event: ToolRpcExecutionEvent,
+  event: ToolExecutionEvent,
 ): AgentRunViewState {
   const activeStep = [...current.steps]
     .reverse()
@@ -137,7 +197,7 @@ export function applyExecutionEventToAgentRunViewState(
 
 export function applyToolProgressToAgentRunViewState(
   current: AgentRunViewState,
-  progress: ToolRpcProgressNotification,
+  progress: ToolProgressNotification,
 ): AgentRunViewState {
   return {
     ...current,
@@ -163,7 +223,7 @@ export function applyToolProgressToAgentRunViewState(
 
 export function applyToolResultToAgentRunViewState(
   current: AgentRunViewState,
-  envelope: ToolRpcResultEnvelope,
+  envelope: ToolResultEnvelope,
 ): AgentRunViewState {
   return {
     ...current,
@@ -186,7 +246,7 @@ export function applyToolResultToAgentRunViewState(
 
 export function applyToolErrorToAgentRunViewState(
   current: AgentRunViewState,
-  envelope: ToolRpcErrorEnvelope,
+  envelope: ToolErrorEnvelope,
 ): AgentRunViewState {
   const data = envelope.error.data;
 
@@ -242,7 +302,7 @@ function upsertTool(tools: AgentToolExecutionLine[], tool: AgentToolExecutionLin
   return tools.map((item) => (item.commandId === tool.commandId ? { ...item, ...tool } : item));
 }
 
-function mapExecutionStatus(status: ToolRpcExecutionEvent['status']): AgentToolExecutionLine['status'] {
+function mapExecutionStatus(status: ToolExecutionEvent['status']): AgentToolExecutionLine['status'] {
   switch (status) {
     case 'complete':
       return 'complete';
@@ -258,7 +318,7 @@ function mapExecutionStatus(status: ToolRpcExecutionEvent['status']): AgentToolE
   }
 }
 
-function buildExecutionSummary(event: ToolRpcExecutionEvent): string | undefined {
+function buildExecutionSummary(event: ToolExecutionEvent): string | undefined {
   if (event.toolName === 'project_write_file') {
     return event.filePath
       ? `写入 ${event.filePath}${typeof event.byteLength === 'number' ? ` (${event.byteLength} bytes)` : ''}`

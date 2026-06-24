@@ -29,6 +29,9 @@ spring:
       connect-timeout: ${BOLT_TEST_REDIS_CONNECT_TIMEOUT:${BOLT_REDIS_CONNECT_TIMEOUT:2s}}
 
 bolt:
+  workspace:
+    storage:
+      root: ${BOLT_TEST_WORKSPACE_ROOT:.bolt/workspaces/test}
   persistence:
     startup-check:
       enabled: false

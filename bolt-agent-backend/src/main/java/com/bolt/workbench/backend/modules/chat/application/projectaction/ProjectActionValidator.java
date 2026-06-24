@@ -20,8 +20,6 @@ import org.springframework.stereotype.Component;
 public class ProjectActionValidator {
 
     private static final String PROJECT_ROOT = "/home/project";
-    private static final String LEGACY_PROJECT_ROOT = "/project";
-
     /** 单条相对路径上限，避免 path explosion。 */
     public static final int MAX_PATH_LENGTH = 512;
 
@@ -317,21 +315,29 @@ public class ProjectActionValidator {
                         "tool descriptor schema must not be blank: " + name);
             }
             switch (name) {
-                case ProjectActionToolDescriptors.PROJECT_WRITE_FILE -> {
+                case ProjectActionToolDescriptors.READ_FILE -> {
+                    if (!schema.contains("\"filePath\"")
+                            || !schema.contains("\"additionalProperties\"")) {
+                        return ProjectActionValidationResult.rejected(
+                                CODE_TOOL_DESCRIPTOR_INVALID,
+                                "read_file schema must declare strict read-file fields");
+                    }
+                }
+                case ProjectActionToolDescriptors.WRITE_FILE -> {
                     if (!schema.contains("\"filePath\"")
                             || !schema.contains("\"content\"")
                             || !schema.contains("\"additionalProperties\"")) {
                         return ProjectActionValidationResult.rejected(
                                 CODE_TOOL_DESCRIPTOR_INVALID,
-                                "project_write_file schema must declare strict write-file fields");
+                                "write_file schema must declare strict write-file fields");
                     }
                 }
-                case ProjectActionToolDescriptors.PROJECT_RUN_COMMAND -> {
+                case ProjectActionToolDescriptors.RUN_COMMAND -> {
                     if (!schema.contains("\"command\"")
                             || !schema.contains("\"additionalProperties\"")) {
                         return ProjectActionValidationResult.rejected(
                                 CODE_TOOL_DESCRIPTOR_INVALID,
-                                "project_run_command schema must declare strict command fields");
+                                "run_command schema must declare strict command fields");
                     }
                 }
                 default -> {
@@ -341,24 +347,22 @@ public class ProjectActionValidator {
                 }
             }
         }
-        if (!seen.contains(ProjectActionToolDescriptors.PROJECT_WRITE_FILE)
-                || !seen.contains(ProjectActionToolDescriptors.PROJECT_RUN_COMMAND)) {
+        if (!seen.contains(ProjectActionToolDescriptors.READ_FILE)
+                || !seen.contains(ProjectActionToolDescriptors.WRITE_FILE)
+                || !seen.contains(ProjectActionToolDescriptors.RUN_COMMAND)) {
             return ProjectActionValidationResult.rejected(
                     CODE_TOOL_DESCRIPTOR_INVALID,
-                    "ACTIVE_SET must contain project_write_file and project_run_command");
+                    "ACTIVE_SET must contain read_file, write_file, and run_command");
         }
         return ProjectActionValidationResult.accepted();
     }
 
     private String stripProjectRootPrefix(String normalizedInput) {
-        if (PROJECT_ROOT.equals(normalizedInput) || LEGACY_PROJECT_ROOT.equals(normalizedInput)) {
+        if (PROJECT_ROOT.equals(normalizedInput)) {
             return "";
         }
         if (normalizedInput.startsWith(PROJECT_ROOT + "/")) {
             return normalizedInput.substring(PROJECT_ROOT.length() + 1);
-        }
-        if (normalizedInput.startsWith(LEGACY_PROJECT_ROOT + "/")) {
-            return normalizedInput.substring(LEGACY_PROJECT_ROOT.length() + 1);
         }
         if (normalizedInput.startsWith("/")) {
             return null;

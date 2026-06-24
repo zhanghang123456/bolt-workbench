@@ -36,6 +36,9 @@ management:
       enabled: false
 
 bolt:
+  workspace:
+    storage:
+      root: ${BOLT_WORKSPACE_ROOT:.bolt/workspaces/local}
   chat:
     fake-stream:
       enabled: false

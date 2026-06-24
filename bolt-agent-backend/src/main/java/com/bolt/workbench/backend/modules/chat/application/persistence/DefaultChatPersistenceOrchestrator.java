@@ -17,6 +17,8 @@ import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunRecord;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunStatus;
 import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunUsageRecord;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
+import com.bolt.workbench.backend.modules.workspace.domain.Workspace;
+import com.bolt.workbench.backend.modules.workspace.domain.WorkspaceRepository;
 import java.time.OffsetDateTime;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -38,16 +40,19 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
     private final ChatRunRepository chatRunRepository;
     private final ChatRunUsageRepository chatRunUsageRepository;
     private final ChatConversationRepository conversationRepository;
+    private final WorkspaceRepository workspaceRepository;
     private final DbTimeProvider dbTimeProvider;
 
     @Override
     @Transactional
     public ChatPersistenceSession begin(ChatExecutionCommand command) {
         ChatConversation conversation = conversationResolver.resolve(command);
+        ensureWorkspaceBound(conversation);
         ChatMessageRecord userMessage = messageRecorder.recordUserMessage(command, conversation);
         ChatRunRecord run = createRun(command, conversation, userMessage);
         return ChatPersistenceSession.builder()
                 .conversation(conversation)
+                .currentRevision(resolveCurrentRevision(conversation))
                 .userMessage(userMessage)
                 .run(run)
                 .build();
@@ -69,7 +74,7 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         ChatRunRecord run = chatRunRepository.findById(runId)
                 .orElseThrow(() -> new BizException(ErrorCodes.INTERNAL_ERROR, "Chat run not found"));
         if (isTerminal(run)) {
-            return ChatPersistenceSession.builder().run(run).build();
+            return sessionForRun(run, null);
         }
         Long conversationId = run.getConversationId();
         OffsetDateTime now = dbTimeProvider.now();
@@ -94,6 +99,8 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         run.setStatus(ChatRunStatus.COMPLETED.name());
         run.setFinishedAt(now);
         return ChatPersistenceSession.builder()
+                .conversation(resolveConversation(conversationId))
+                .currentRevision(resolveCurrentRevision(conversationId))
                 .run(run)
                 .assistantMessage(assistantMessage)
                 .build();
@@ -171,7 +178,7 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         ChatRunRecord run = chatRunRepository.findById(runId)
                 .orElseThrow(() -> new BizException(ErrorCodes.INTERNAL_ERROR, "Chat run not found"));
         if (isTerminal(run)) {
-            return ChatPersistenceSession.builder().run(run).build();
+            return sessionForRun(run, null);
         }
         Long conversationId = run.getConversationId();
         OffsetDateTime now = dbTimeProvider.now();
@@ -198,6 +205,8 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         run.setErrorDetail(errorDetail);
         run.setFinishedAt(now);
         return ChatPersistenceSession.builder()
+                .conversation(resolveConversation(conversationId))
+                .currentRevision(resolveCurrentRevision(conversationId))
                 .run(run)
                 .assistantMessage(assistantMessage)
                 .build();
@@ -257,6 +266,36 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
                 .rawUsage(Map.of())
                 .createdAt(now)
                 .build());
+    }
+
+    private ChatPersistenceSession sessionForRun(ChatRunRecord run, ChatMessageRecord assistantMessage) {
+        Long conversationId = run == null ? null : run.getConversationId();
+        return ChatPersistenceSession.builder()
+                .conversation(resolveConversation(conversationId))
+                .currentRevision(resolveCurrentRevision(conversationId))
+                .run(run)
+                .assistantMessage(assistantMessage)
+                .build();
+    }
+
+    private ChatConversation resolveConversation(Long conversationId) {
+        if (conversationId == null) {
+            return null;
+        }
+        return conversationRepository.findById(conversationId).orElse(null);
+    }
+
+    private Long resolveCurrentRevision(Long conversationId) {
+        return resolveCurrentRevision(resolveConversation(conversationId));
+    }
+
+    private Long resolveCurrentRevision(ChatConversation conversation) {
+        if (conversation == null || conversation.getWorkspaceId() == null) {
+            return null;
+        }
+        return workspaceRepository.findById(conversation.getWorkspaceId())
+                .map(workspace -> workspace.getCurrentRevisionNo() == null ? 0L : workspace.getCurrentRevisionNo())
+                .orElse(null);
     }
 
     private int safeToken(Integer token) {
@@ -328,11 +367,12 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         RequestContext context = command == null ? null : command.getRequestContext();
         if (context != null) {
             putIfPresent(metadata, "requestId", context.getRequestId());
-            putIfPresent(metadata, "workspaceId", context.getWorkspaceId());
+            putIfPresent(metadata, "requestWorkspaceId", context.getWorkspaceId());
             putIfPresent(metadata, "conversationId", context.getConversationId());
             putIfPresent(metadata, "clientVersion", context.getClientVersion());
         }
         putIfPresent(metadata, "resolvedConversationId", conversation == null ? null : conversation.getId());
+        putIfPresent(metadata, "workspaceId", conversation == null ? null : conversation.getWorkspaceId());
         putIfPresent(metadata, "userMessageId", userMessage == null ? null : userMessage.getId());
         return metadata;
     }
@@ -350,5 +390,26 @@ public class DefaultChatPersistenceOrchestrator implements ChatPersistenceOrches
         if (value != null) {
             target.put(key, value);
         }
+    }
+
+    private void ensureWorkspaceBound(ChatConversation conversation) {
+        if (conversation == null || conversation.getId() == null) {
+            return;
+        }
+        if (conversation.getWorkspaceId() != null) {
+            return;
+        }
+        OffsetDateTime now = dbTimeProvider.now();
+        Workspace workspace = workspaceRepository.findByConversationId(conversation.getId())
+                .orElseGet(() -> workspaceRepository.create(Workspace.builder()
+                        .conversationId(conversation.getId())
+                        .currentRevisionNo(0L)
+                        .createdAt(now)
+                        .updatedAt(now)
+                        .metadata(Map.of())
+                        .build()));
+        conversationRepository.bindWorkspace(conversation.getId(), workspace.getId(), now);
+        conversation.setWorkspaceId(workspace.getId());
+        conversation.setUpdatedAt(now);
     }
 }

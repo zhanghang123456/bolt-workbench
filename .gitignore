@@ -30,6 +30,7 @@ logs/
 .vscode/
 .codex/
 .agents/
+.bolt/
 
 # OS files
 .DS_Store

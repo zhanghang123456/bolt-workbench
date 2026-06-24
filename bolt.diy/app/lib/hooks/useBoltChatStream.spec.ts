@@ -147,15 +147,15 @@ describe('BoltChatSseParser', () => {
             { event: 'run.started', data: { protocolVersion: 2, runId: 'run-tool', assistantMessageId: 'm-tool' } },
             {
               event: 'tool.call.started',
-              data: { protocolVersion: 2, runId: 'run-tool', toolCallId: 'tool-1', toolName: 'project_write_file', status: 'started' },
+              data: { protocolVersion: 2, runId: 'run-tool', toolCallId: 'tool-1', toolName: 'write_file', status: 'started' },
             },
             {
               event: 'tool.call.delta',
-              data: { protocolVersion: 2, runId: 'run-tool', toolCallId: 'tool-1', toolName: 'project_write_file', status: 'delta' },
+              data: { protocolVersion: 2, runId: 'run-tool', toolCallId: 'tool-1', toolName: 'write_file', status: 'delta' },
             },
             {
               event: 'tool.call.completed',
-              data: { protocolVersion: 2, runId: 'run-tool', toolCallId: 'tool-1', toolName: 'project_write_file', status: 'completed' },
+              data: { protocolVersion: 2, runId: 'run-tool', toolCallId: 'tool-1', toolName: 'write_file', status: 'completed' },
             },
             { event: 'run.completed', data: { protocolVersion: 2, runId: 'run-tool', finishReason: 'tool_calls' } },
           ]),
@@ -188,6 +188,26 @@ describe('BoltChatSseParser', () => {
     ]);
     expect(onEvent.mock.calls.map(([event]) => event.event)).toContain('tool.call.delta');
     expect(result.current.isLoading).toBe(false);
+  });
+
+  it('treats legacy unknown events as display-only leftovers', () => {
+    const events = parseBoltChatSseText(
+      toSseText([
+        { event: 'run.started', data: { protocolVersion: 2, runId: 'run-legacy', assistantMessageId: 'm-legacy' } },
+        {
+          event: 'legacy.file.delta',
+          data: { protocolVersion: 2, runId: 'run-legacy', artifactId: 'artifact-1', actionId: 'action-1', sequence: 1 },
+        },
+        { event: 'message.delta', data: { protocolVersion: 2, runId: 'run-legacy', messageId: 'm-legacy', delta: 'ok' } },
+        { event: 'run.completed', data: { protocolVersion: 2, runId: 'run-legacy', finishReason: 'stop' } },
+      ]),
+    );
+
+    const state = reduceBoltChatStreamEvents(events);
+
+    expect(events[1]).toMatchObject({ event: 'legacy.file.delta', unknown: true });
+    expect(state.ignoredUnknownEvents).toEqual(['legacy.file.delta']);
+    expect(state.messages[0]?.content).toBe('ok');
   });
 
   it('ignores unknown events without breaking later message flow', () => {

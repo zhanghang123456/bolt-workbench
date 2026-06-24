@@ -16,28 +16,48 @@ import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 /**
- * ProjectAction native tool calling 冻结的基础工具集合。
+ * ReAct backend tool calling 冻结的基础工具集合。
  * Schema 与契约索引保持一致，运行时仍必须经过 ProjectActionValidator。
  */
 public final class ProjectActionToolDescriptors {
 
+    /** 文件读取工具名。 */
+    public static final String READ_FILE = "read_file";
+
     /** 文件写入工具名。 */
-    public static final String PROJECT_WRITE_FILE = "project_write_file";
+    public static final String WRITE_FILE = "write_file";
 
     /** 命令执行工具名。 */
-    public static final String PROJECT_RUN_COMMAND = "project_run_command";
+    public static final String RUN_COMMAND = "run_command";
 
-    /** 文件写入工具严格参数 schema：只允许写完整文件内容，不允许 append/patch。 */
-    public static final String PROJECT_WRITE_FILE_SCHEMA_JSON =
+    /** 文件读取工具严格参数 schema：只允许 workspace 内相对路径。 */
+    public static final String READ_FILE_SCHEMA_JSON =
             """
             {
               "type": "object",
-              "description": "Create or replace a project file with complete text content. The filePath must be project-relative, for example src/App.tsx. ",
+              "description": "Read a UTF-8 text file from the backend workspace. filePath must be workspace-relative, for example src/App.tsx.",
               "additionalProperties": false,
               "properties": {
                 "filePath": {
                   "type": "string",
-                  "description": "Project-relative file path inside the workspace root."
+                  "description": "Workspace-relative file path inside the backend workspace root."
+                }
+              },
+              "required": ["filePath"]
+            }
+            """;
+
+    /** 文件写入工具严格参数 schema：只允许写完整文件内容，不允许 append/patch。 */
+    public static final String WRITE_FILE_SCHEMA_JSON =
+            """
+            {
+              "type": "object",
+              "description": "Create or replace a workspace file with complete UTF-8 text content. filePath must be workspace-relative, for example src/App.tsx.",
+              "additionalProperties": false,
+              "properties": {
+                "filePath": {
+                  "type": "string",
+                  "description": "Workspace-relative file path inside the backend workspace root."
                 },
                 "content": {
                   "type": "string",
@@ -48,41 +68,49 @@ public final class ProjectActionToolDescriptors {
             }
             """;
 
-    /** 命令建议工具严格参数 schema：审批策略由后端决定，不由模型参数决定。 */
-    public static final String PROJECT_RUN_COMMAND_SCHEMA_JSON =
+    /** 命令执行工具严格参数 schema：审批与网络策略由后端决定，不由模型参数决定。 */
+    public static final String RUN_COMMAND_SCHEMA_JSON =
             """
             {
               "type": "object",
-              "description": "Suggest a project workspace command for the user to run.",
+              "description": "Run a short-lived backend workspace command such as build, test, install, or validation.",
               "additionalProperties": false,
               "properties": {
                 "command": {
                   "type": "string",
-                  "description": "Project workspace command suggestion."
+                  "description": "Workspace command to execute from the backend workspace root."
                 }
               },
               "required": ["command"]
             }
             """;
 
-    /** project_write_file 工具描述符实例，包含稳定 schema hash。 */
-    public static final ProjectActionToolDescriptor WRITE_FILE = ProjectActionToolDescriptor.builder()
-            .name(PROJECT_WRITE_FILE)
-            .description("Create or replace a project file with complete text content. filePath must be project-relative, for example src/App.tsx, not /home/project/package.json.")
-            .parameterSchemaJson(PROJECT_WRITE_FILE_SCHEMA_JSON)
-            .schemaHash(schemaHash(PROJECT_WRITE_FILE_SCHEMA_JSON))
+    /** read_file 工具描述符实例，包含稳定 schema hash。 */
+    public static final ProjectActionToolDescriptor READ = ProjectActionToolDescriptor.builder()
+            .name(READ_FILE)
+            .description("Read a UTF-8 text file from the backend workspace using a workspace-relative filePath.")
+            .parameterSchemaJson(READ_FILE_SCHEMA_JSON)
+            .schemaHash(schemaHash(READ_FILE_SCHEMA_JSON))
             .build();
 
-    /** project_run_command 工具描述符实例，包含稳定 schema hash。 */
-    public static final ProjectActionToolDescriptor RUN_COMMAND = ProjectActionToolDescriptor.builder()
-            .name(PROJECT_RUN_COMMAND)
-            .description("Suggest a project workspace command for the user to run.")
-            .parameterSchemaJson(PROJECT_RUN_COMMAND_SCHEMA_JSON)
-            .schemaHash(schemaHash(PROJECT_RUN_COMMAND_SCHEMA_JSON))
+    /** write_file 工具描述符实例，包含稳定 schema hash。 */
+    public static final ProjectActionToolDescriptor WRITE = ProjectActionToolDescriptor.builder()
+            .name(WRITE_FILE)
+            .description("Create or replace a backend workspace file with complete UTF-8 text content.")
+            .parameterSchemaJson(WRITE_FILE_SCHEMA_JSON)
+            .schemaHash(schemaHash(WRITE_FILE_SCHEMA_JSON))
+            .build();
+
+    /** run_command 工具描述符实例，包含稳定 schema hash。 */
+    public static final ProjectActionToolDescriptor RUN = ProjectActionToolDescriptor.builder()
+            .name(RUN_COMMAND)
+            .description("Run a short-lived backend workspace command such as build, test, install, or validation.")
+            .parameterSchemaJson(RUN_COMMAND_SCHEMA_JSON)
+            .schemaHash(schemaHash(RUN_COMMAND_SCHEMA_JSON))
             .build();
 
     /** 当前 ReAct 闭环主路径只保留真实执行工具。 */
-    public static final List<ProjectActionToolDescriptor> ACTIVE_SET = List.of(WRITE_FILE, RUN_COMMAND);
+    public static final List<ProjectActionToolDescriptor> ACTIVE_SET = List.of(READ, WRITE, RUN);
 
     /** 与 `ACTIVE_SET` 相同的最小工具集合别名。 */
     @Deprecated

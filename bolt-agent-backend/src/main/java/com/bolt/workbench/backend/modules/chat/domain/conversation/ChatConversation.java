@@ -22,6 +22,7 @@ public class ChatConversation {
     private String title;
     private String status;
     private String source;
+    private Long workspaceId;
     private OffsetDateTime createdAt;
     private OffsetDateTime updatedAt;
     private OffsetDateTime archivedAt;

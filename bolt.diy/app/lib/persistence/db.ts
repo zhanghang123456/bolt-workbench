@@ -1,12 +1,14 @@
 import type { Message } from 'ai';
 import { createScopedLogger } from '~/utils/logger';
 import type { ChatHistoryItem } from './useChatHistory';
-import type { Snapshot } from './types'; // Import Snapshot type
 
 export interface IChatMetadata {
-  gitUrl: string;
+  gitUrl?: string;
   gitBranch?: string;
   netlifySiteId?: string;
+  conversationId?: string;
+  workspaceId?: string;
+  currentRevision?: string | number;
 }
 
 const logger = createScopedLogger('ChatHistory');
@@ -33,11 +35,7 @@ export async function openDatabase(): Promise<IDBDatabase | undefined> {
         }
       }
 
-      if (oldVersion < 2) {
-        if (!db.objectStoreNames.contains('snapshots')) {
-          db.createObjectStore('snapshots', { keyPath: 'chatId' });
-        }
-      }
+      // v2 used to create a local workspace snapshot store. Workspace files now restore from backend workspace.
     };
 
     request.onsuccess = (event: Event) => {
@@ -123,45 +121,14 @@ export async function getMessagesById(db: IDBDatabase, id: string): Promise<Chat
 
 export async function deleteById(db: IDBDatabase, id: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(['chats', 'snapshots'], 'readwrite'); // Add snapshots store to transaction
+    const transaction = db.transaction('chats', 'readwrite');
     const chatStore = transaction.objectStore('chats');
-    const snapshotStore = transaction.objectStore('snapshots');
-
     const deleteChatRequest = chatStore.delete(id);
-    const deleteSnapshotRequest = snapshotStore.delete(id); // Also delete snapshot
-
-    let chatDeleted = false;
-    let snapshotDeleted = false;
-
-    const checkCompletion = () => {
-      if (chatDeleted && snapshotDeleted) {
-        resolve(undefined);
-      }
-    };
 
     deleteChatRequest.onsuccess = () => {
-      chatDeleted = true;
-      checkCompletion();
+      resolve(undefined);
     };
     deleteChatRequest.onerror = () => reject(deleteChatRequest.error);
-
-    deleteSnapshotRequest.onsuccess = () => {
-      snapshotDeleted = true;
-      checkCompletion();
-    };
-
-    deleteSnapshotRequest.onerror = (event) => {
-      if ((event.target as IDBRequest).error?.name === 'NotFoundError') {
-        snapshotDeleted = true;
-        checkCompletion();
-      } else {
-        reject(deleteSnapshotRequest.error);
-      }
-    };
-
-    transaction.oncomplete = () => {
-      // This might resolve before checkCompletion if one operation finishes much faster
-    };
     transaction.onerror = () => reject(transaction.error);
   });
 }
@@ -300,44 +267,4 @@ export async function updateChatMetadata(
   }
 
   await setMessages(db, id, chat.messages, chat.urlId, chat.description, chat.timestamp, metadata);
-}
-
-export async function getSnapshot(db: IDBDatabase, chatId: string): Promise<Snapshot | undefined> {
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction('snapshots', 'readonly');
-    const store = transaction.objectStore('snapshots');
-    const request = store.get(chatId);
-
-    request.onsuccess = () => resolve(request.result?.snapshot as Snapshot | undefined);
-    request.onerror = () => reject(request.error);
-  });
-}
-
-export async function setSnapshot(db: IDBDatabase, chatId: string, snapshot: Snapshot): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction('snapshots', 'readwrite');
-    const store = transaction.objectStore('snapshots');
-    const request = store.put({ chatId, snapshot });
-
-    request.onsuccess = () => resolve();
-    request.onerror = () => reject(request.error);
-  });
-}
-
-export async function deleteSnapshot(db: IDBDatabase, chatId: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const transaction = db.transaction('snapshots', 'readwrite');
-    const store = transaction.objectStore('snapshots');
-    const request = store.delete(chatId);
-
-    request.onsuccess = () => resolve();
-
-    request.onerror = (event) => {
-      if ((event.target as IDBRequest).error?.name === 'NotFoundError') {
-        resolve();
-      } else {
-        reject(request.error);
-      }
-    };
-  });
 }

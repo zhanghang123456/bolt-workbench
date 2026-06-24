@@ -91,15 +91,15 @@ describe('starter-template-importer', () => {
     });
   });
 
-  it('buildArtifactPlaceholderMessage 为 native project.action 生成聊天区 assistant 占位', () => {
+  it('buildArtifactPlaceholderMessage 生成聊天区 assistant 占位', () => {
     const message = buildArtifactPlaceholderMessage({
-      id: 'project-action-artifact-run-1-artifact-1',
+      id: 'artifact-placeholder-run-1-artifact-1',
       messageId: 'run-1',
       artifactId: 'artifact-1',
     });
 
     expect(message).toEqual({
-      id: 'project-action-artifact-run-1-artifact-1',
+      id: 'artifact-placeholder-run-1-artifact-1',
       role: 'assistant',
       content: buildStarterTemplatePlaceholder('run-1', 'artifact-1'),
     });

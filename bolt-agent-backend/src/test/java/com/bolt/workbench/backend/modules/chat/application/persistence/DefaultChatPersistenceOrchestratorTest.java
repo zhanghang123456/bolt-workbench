@@ -28,6 +28,7 @@ import com.bolt.workbench.backend.modules.chat.domain.run.ChatRunUsageRecord;
 import com.bolt.workbench.backend.modules.chat.domain.runid.ChatRunId;
 import com.bolt.workbench.backend.modules.llm.domain.LlmUsage;
 import com.bolt.workbench.backend.modules.model.domain.ModelSelection;
+import com.bolt.workbench.backend.modules.workspace.domain.WorkspaceRepository;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,7 @@ class DefaultChatPersistenceOrchestratorTest {
     private final ChatRunRepository runRepository = Mockito.mock(ChatRunRepository.class);
     private final ChatRunUsageRepository usageRepository = Mockito.mock(ChatRunUsageRepository.class);
     private final ChatConversationRepository conversationRepository = Mockito.mock(ChatConversationRepository.class);
+    private final WorkspaceRepository workspaceRepository = Mockito.mock(WorkspaceRepository.class);
     private final DbTimeProvider dbTimeProvider = () -> OffsetDateTime.parse("2026-05-04T12:00:00Z");
     private final DefaultChatPersistenceOrchestrator orchestrator = new DefaultChatPersistenceOrchestrator(
             conversationResolver,
@@ -49,6 +51,7 @@ class DefaultChatPersistenceOrchestratorTest {
             runRepository,
             usageRepository,
             conversationRepository,
+            workspaceRepository,
             dbTimeProvider);
 
     @Test

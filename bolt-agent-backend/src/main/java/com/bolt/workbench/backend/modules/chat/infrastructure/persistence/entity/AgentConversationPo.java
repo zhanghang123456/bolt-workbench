@@ -29,6 +29,8 @@ public class AgentConversationPo {
     private String title;
     private String status;
     private String source;
+    @Column("workspace_id")
+    private Long workspaceId;
     @Column("created_at")
     private OffsetDateTime createdAt;
     @Column("updated_at")

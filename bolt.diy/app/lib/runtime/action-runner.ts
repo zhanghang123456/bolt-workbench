@@ -202,6 +202,14 @@ export class ActionRunner {
     this.#updateAction(actionId, { diffBaseline });
   }
 
+  markDisplayOnlyAction(actionId: string, action: BoltAction) {
+    this.#updateAction(actionId, {
+      ...action,
+      status: 'complete',
+      executed: true,
+    });
+  }
+
   /**
    * 暴露最近一次执行结果快照，供 observation 汇总器读取命令退出码与裁剪输出。
    */
@@ -241,7 +249,7 @@ export class ActionRunner {
           break;
         }
         case 'file': {
-          await this.#runFileAction(action);
+          this.markDisplayOnlyAction(actionId, action);
           break;
         }
         case 'supabase': {
@@ -432,36 +440,6 @@ export class ActionRunner {
     return resp;
   }
 
-  async #runFileAction(action: ActionState) {
-    if (action.type !== 'file') {
-      unreachable('Expected file action');
-    }
-
-    const webcontainer = await this.#webcontainer;
-    const { relativePath } = resolveFileActionPath(webcontainer.workdir, action.filePath);
-
-    let folder = nodePath.dirname(relativePath);
-
-    // remove trailing slashes
-    folder = folder.replace(/\/+$/g, '');
-
-    if (folder !== '.') {
-      try {
-        await webcontainer.fs.mkdir(folder, { recursive: true });
-        logger.debug('Created folder', folder);
-      } catch (error) {
-        logger.error('Failed to create folder\n\n', error);
-      }
-    }
-
-    try {
-      await webcontainer.fs.writeFile(relativePath, action.content);
-      logger.debug(`File written ${relativePath}`);
-    } catch (error) {
-      logger.error('Failed to write file\n\n', error);
-    }
-  }
-
   #updateAction(id: string, newState: ActionStateUpdate) {
     const actions = this.actions.get();
 
@@ -482,15 +460,7 @@ export class ActionRunner {
   }
 
   async saveFileHistory(filePath: string, history: FileHistory) {
-    const webcontainer = await this.#webcontainer;
-    const historyPath = this.#getHistoryPath(webcontainer.workdir, filePath);
-
-    await this.#runFileAction({
-      type: 'file',
-      filePath: historyPath,
-      content: JSON.stringify(history),
-      changeSource: 'auto-save',
-    } as any);
+    logger.debug('Ignoring legacy file history write for display-only action runner', { filePath, history });
   }
 
   #getHistoryPath(webcontainerWorkdir: string, filePath: string) {
@@ -620,13 +590,7 @@ export class ActionRunner {
           source: 'supabase',
         });
 
-        // Only create the migration file
-        await this.#runFileAction({
-          type: 'file',
-          filePath,
-          content,
-          changeSource: 'supabase',
-        } as any);
+        logger.debug('Ignoring legacy Supabase migration file write in display-only action runner', { filePath });
         return { success: true };
 
       case 'query': {

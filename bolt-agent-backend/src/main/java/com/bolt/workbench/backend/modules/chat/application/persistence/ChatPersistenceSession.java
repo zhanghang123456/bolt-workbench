@@ -18,6 +18,7 @@ import lombok.NoArgsConstructor;
 public class ChatPersistenceSession {
 
     private ChatConversation conversation;
+    private Long currentRevision;
     private ChatMessageRecord userMessage;
     private ChatMessageRecord assistantMessage;
     private ChatRunRecord run;

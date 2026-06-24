@@ -1,7 +1,9 @@
 import { atom, map, type MapStore, type ReadableAtom, type WritableAtom } from 'nanostores';
 import type { EditorDocument, ScrollPosition } from '~/components/editor/codemirror/CodeMirrorEditor';
-import { ActionRunner, resolveFileActionPath, type ActionState } from '~/lib/runtime/action-runner';
+import { ActionRunner, resolveFileActionPath } from '~/lib/runtime/action-runner';
 import type { ActionCallbackData, ArtifactCallbackData } from '~/lib/runtime/message-parser';
+import { workspaceApiService, type WorkspaceRevision } from '~/lib/services/workspaceApiService';
+import { syncSavedWorkspaceToWebContainer } from '~/lib/runtime/workspace-sync';
 import { webcontainer } from '~/lib/webcontainer';
 import type { ITerminal } from '~/types/terminal';
 import { unreachable } from '~/utils/unreachable';
@@ -17,8 +19,8 @@ import { description } from '~/lib/persistence';
 import Cookies from 'js-cookie';
 import { createSampler } from '~/utils/sampler';
 import type { ActionAlert, DeployAlert, SupabaseAlert } from '~/types/actions';
-import { createCommandOutputTail } from '~/lib/runtime/tool-rpc/command-output';
-import type { ToolRpcExecutionEvent } from '~/lib/runtime/tool-rpc/runtime-events';
+import { WORK_DIR } from '~/utils/constants';
+import type { ToolExecutionEvent } from '~/lib/runtime/react-step-state';
 
 const { saveAs } = fileSaver;
 
@@ -37,8 +39,6 @@ type Artifacts = MapStore<Record<string, ArtifactState>>;
 
 export type WorkbenchViewType = 'code' | 'diff' | 'preview';
 
-export type WorkbenchExecutionListener = (event: ToolRpcExecutionEvent) => void;
-
 export class WorkbenchStore {
   #previewsStore = new PreviewsStore(webcontainer);
   #filesStore = new FilesStore(webcontainer);
@@ -51,7 +51,12 @@ export class WorkbenchStore {
 
   showWorkbench: WritableAtom<boolean> = import.meta.hot?.data.showWorkbench ?? atom(false);
   currentView: WritableAtom<WorkbenchViewType> = import.meta.hot?.data.currentView ?? atom('code');
-  unsavedFiles: WritableAtom<Set<string>> = import.meta.hot?.data.unsavedFiles ?? atom(new Set<string>());
+  dirtyFiles: WritableAtom<Set<string>> = import.meta.hot?.data.dirtyFiles ?? atom(new Set<string>());
+  savedFiles: MapStore<FileMap> = import.meta.hot?.data.savedFiles ?? map({});
+  workspaceId: WritableAtom<string | undefined> = import.meta.hot?.data.workspaceId ?? atom<string | undefined>();
+  currentRevision: WritableAtom<WorkspaceRevision | undefined> =
+    import.meta.hot?.data.currentRevision ?? atom<WorkspaceRevision | undefined>();
+  unsavedFiles = this.dirtyFiles;
   actionAlert: WritableAtom<ActionAlert | undefined> =
     import.meta.hot?.data.actionAlert ?? atom<ActionAlert | undefined>(undefined);
   supabaseAlert: WritableAtom<SupabaseAlert | undefined> =
@@ -62,11 +67,14 @@ export class WorkbenchStore {
   artifactIdList: string[] = [];
   #globalExecutionQueue = Promise.resolve();
   #actionStreamSamplers = new Map<string, (data: ActionCallbackData, isStreaming?: boolean) => void>();
-  #executionListeners = new Set<WorkbenchExecutionListener>();
+  #executionSubscribers = new Set<(event: ToolExecutionEvent) => void>();
   constructor() {
     if (import.meta.hot) {
       import.meta.hot.data.artifacts = this.artifacts;
-      import.meta.hot.data.unsavedFiles = this.unsavedFiles;
+      import.meta.hot.data.dirtyFiles = this.dirtyFiles;
+      import.meta.hot.data.savedFiles = this.savedFiles;
+      import.meta.hot.data.workspaceId = this.workspaceId;
+      import.meta.hot.data.currentRevision = this.currentRevision;
       import.meta.hot.data.showWorkbench = this.showWorkbench;
       import.meta.hot.data.currentView = this.currentView;
       import.meta.hot.data.actionAlert = this.actionAlert;
@@ -111,6 +119,14 @@ export class WorkbenchStore {
 
   get filesCount(): number {
     return this.#filesStore.filesCount;
+  }
+
+  get hasDirtyFiles() {
+    return this.dirtyFiles.get().size > 0;
+  }
+
+  get dirtyFileCount() {
+    return this.dirtyFiles.get().size;
   }
 
   get showTerminal() {
@@ -190,7 +206,9 @@ export class WorkbenchStore {
       return;
     }
 
-    const originalContent = this.#filesStore.getFile(filePath)?.content;
+    const savedFile = this.savedFiles.get()[filePath];
+    const fileStoreFile = this.#filesStore.getFile(filePath);
+    const originalContent = savedFile?.type === 'file' ? savedFile.content : fileStoreFile?.content;
     const unsavedChanges = originalContent !== undefined && originalContent !== newContent;
 
     this.#editorStore.updateFile(filePath, newContent);
@@ -198,7 +216,7 @@ export class WorkbenchStore {
     const currentDocument = this.currentDocument.get();
 
     if (currentDocument) {
-      const previousUnsavedFiles = this.unsavedFiles.get();
+      const previousUnsavedFiles = this.dirtyFiles.get();
 
       if (unsavedChanges && previousUnsavedFiles.has(currentDocument.filePath)) {
         return;
@@ -212,7 +230,7 @@ export class WorkbenchStore {
         newUnsavedFiles.delete(currentDocument.filePath);
       }
 
-      this.unsavedFiles.set(newUnsavedFiles);
+      this.dirtyFiles.set(newUnsavedFiles);
     }
   }
 
@@ -230,6 +248,66 @@ export class WorkbenchStore {
 
   setSelectedFile(filePath: string | undefined) {
     this.#editorStore.setSelectedFile(filePath);
+  }
+
+  async openWorkspace(input: { workspaceId?: string | number; currentRevision?: WorkspaceRevision }) {
+    if (!input.workspaceId) {
+      return;
+    }
+
+    const workspace = await workspaceApiService.getWorkspace(input.workspaceId);
+    const nextWorkspaceId = workspace.workspaceId;
+    const nextRevision = workspace.currentRevision ?? input.currentRevision;
+    const nextFiles = normalizeWorkspaceFiles(workspace.savedFiles ?? workspace.fileTree ?? {});
+
+    this.workspaceId.set(nextWorkspaceId);
+    this.currentRevision.set(nextRevision);
+    this.savedFiles.set(nextFiles);
+    this.dirtyFiles.set(new Set());
+    this.#filesStore.replaceFiles(nextFiles);
+    this.#editorStore.setDocuments(nextFiles);
+    await this.selectFirstFileIfNeeded(nextFiles);
+  }
+
+  async ensureWorkspaceFile(filePath: string) {
+    const workspaceId = this.workspaceId.get();
+
+    if (!workspaceId) {
+      return;
+    }
+
+    const savedFile = this.savedFiles.get()[filePath];
+
+    if ((savedFile?.type === 'file' && savedFile.isContentLoaded) || this.dirtyFiles.get().has(filePath)) {
+      return;
+    }
+
+    const response = await workspaceApiService.getWorkspaceFile(workspaceId, toWorkspaceRelativePath(filePath));
+    const file = {
+      type: 'file' as const,
+      content: response.content,
+      isBinary: !!response.isBinary,
+      isContentLoaded: true,
+    };
+
+    this.savedFiles.setKey(filePath, file);
+    this.#filesStore.files.setKey(filePath, file);
+    this.#editorStore.setDocuments(this.#filesStore.files.get());
+    this.currentRevision.set(response.currentRevision ?? this.currentRevision.get());
+  }
+
+  async setSelectedFileFromWorkspace(filePath: string | undefined) {
+    if (!filePath) {
+      this.setSelectedFile(undefined);
+      return;
+    }
+
+    await this.ensureWorkspaceFile(filePath);
+    this.setSelectedFile(filePath);
+  }
+
+  getDirtyFilePaths() {
+    return Array.from(this.dirtyFiles.get());
   }
 
   getDocumentValue(filePath: string): string | undefined {
@@ -250,12 +328,41 @@ export class WorkbenchStore {
      * This is a more complex feature that would be implemented in a future update
      */
 
-    await this.#filesStore.saveFile(filePath, document.value);
+    const workspaceId = this.workspaceId.get();
 
-    const newUnsavedFiles = new Set(this.unsavedFiles.get());
+    if (workspaceId) {
+      const response = await workspaceApiService.saveWorkspaceFile(
+        workspaceId,
+        toWorkspaceRelativePath(filePath),
+        document.value,
+        this.currentRevision.get(),
+      );
+      const nextRevision = response.currentRevision ?? response.revision ?? this.currentRevision.get();
+      const nextFile = {
+        type: 'file' as const,
+        content: response.content ?? document.value,
+        isBinary: false,
+        isContentLoaded: true,
+      };
+
+      this.currentRevision.set(nextRevision);
+      this.savedFiles.setKey(filePath, nextFile);
+      this.#filesStore.files.setKey(filePath, nextFile);
+      this.#editorStore.setDocuments(this.#filesStore.files.get());
+    } else {
+      await this.#filesStore.saveFile(filePath, document.value);
+      this.savedFiles.setKey(filePath, {
+        type: 'file',
+        content: document.value,
+        isBinary: false,
+        isContentLoaded: true,
+      });
+    }
+
+    const newUnsavedFiles = new Set(this.dirtyFiles.get());
     newUnsavedFiles.delete(filePath);
 
-    this.unsavedFiles.set(newUnsavedFiles);
+    this.dirtyFiles.set(newUnsavedFiles);
   }
 
   async saveCurrentDocument() {
@@ -276,39 +383,70 @@ export class WorkbenchStore {
     }
 
     const { filePath } = currentDocument;
-    const file = this.#filesStore.getFile(filePath);
+    const savedFile = this.savedFiles.get()[filePath];
+    const file = savedFile?.type === 'file' ? savedFile : this.#filesStore.getFile(filePath);
 
     if (!file) {
       return;
     }
 
-    this.setCurrentDocumentContent(file.content);
+    this.#editorStore.updateFile(filePath, file.content);
+
+    const nextDirtyFiles = new Set(this.dirtyFiles.get());
+    nextDirtyFiles.delete(filePath);
+    this.dirtyFiles.set(nextDirtyFiles);
   }
 
   async saveAllFiles() {
-    for (const filePath of this.unsavedFiles.get()) {
+    for (const filePath of Array.from(this.dirtyFiles.get())) {
       await this.saveFile(filePath);
+    }
+  }
+
+  async syncSavedWorkspaceToWebContainer() {
+    const workspaceId = this.workspaceId.get();
+
+    if (!workspaceId) {
+      return;
+    }
+
+    const wc = await webcontainer;
+    const snapshot = await syncSavedWorkspaceToWebContainer(wc, workspaceId);
+    const savedFiles = normalizeWorkspaceFiles(snapshot.savedFiles);
+
+    this.currentRevision.set(snapshot.currentRevision ?? this.currentRevision.get());
+    this.savedFiles.set(savedFiles);
+    this.#filesStore.replaceFiles(
+      mergeDirtyFiles(savedFiles, this.#editorStore.documents.get(), this.dirtyFiles.get()),
+    );
+    this.#editorStore.setDocuments(this.#filesStore.files.get());
+    await this.selectFirstFileIfNeeded(savedFiles);
+  }
+
+  async selectFirstFileIfNeeded(files: FileMap) {
+    if (this.currentDocument.get() !== undefined) {
+      return;
+    }
+
+    for (const [filePath, dirent] of Object.entries(files)) {
+      if (dirent?.type === 'file') {
+        await this.setSelectedFileFromWorkspace(filePath);
+        break;
+      }
     }
   }
 
   async writeFileFromTool(filePath: string, content: string) {
     const wc = await webcontainer;
     const { fullPath } = resolveFileActionPath(wc.workdir, filePath);
-    const existingFile = this.#filesStore.getFile(fullPath);
-
-    if (existingFile) {
-      await this.#filesStore.saveFile(fullPath, content);
-    } else {
-      await this.#filesStore.createFile(fullPath, content);
-    }
-
-    this.#editorStore.setDocuments(this.files.get());
-    this.#editorStore.updateFile(fullPath, content);
-
-    const nextUnsavedFiles = new Set(this.unsavedFiles.get());
-    nextUnsavedFiles.delete(fullPath);
-    this.unsavedFiles.set(nextUnsavedFiles);
-    this.resetAllFileModifications();
+    this.#emitDisplayOnlyExecutionEvent({
+      commandId: fullPath,
+      toolCallId: fullPath,
+      toolName: 'legacy.project_write_file',
+      status: 'complete',
+      filePath: fullPath,
+      byteLength: content.length,
+    });
 
     return fullPath;
   }
@@ -503,17 +641,6 @@ export class WorkbenchStore {
     }
   }
 
-  /**
-   * 向订阅方广播 file、shell 和 start 动作的执行结果。
-   */
-  subscribeExecution(listener: WorkbenchExecutionListener): () => void {
-    this.#executionListeners.add(listener);
-
-    return () => {
-      this.#executionListeners.delete(listener);
-    };
-  }
-
   setReloadedMessages(messages: string[]) {
     this.#reloadedMessages = new Set(messages);
   }
@@ -624,12 +751,7 @@ export class WorkbenchStore {
       try {
         fullPath = resolveFileActionPath(wc.workdir, data.action.filePath).fullPath;
       } catch {
-        await artifact.runner.runAction(data, isStreaming);
-
-        if (!isStreaming) {
-          this.#emitExecutionEvent(artifact, data, artifact.runner.actions.get()[data.actionId], artifact.runner.getExecutionResult(data.actionId));
-        }
-
+        artifact.runner.markDisplayOnlyAction(data.actionId, data.action);
         return;
       }
 
@@ -647,7 +769,6 @@ export class WorkbenchStore {
        * This is a more complex feature that would be implemented in a future update
        */
 
-      // 增量写入只更新文件内容与 action 状态，不抢占用户当前正在查看的文件。
       if (!isStreaming && this.selectedFile.value !== fullPath) {
         this.setSelectedFile(fullPath);
       }
@@ -656,15 +777,10 @@ export class WorkbenchStore {
         this.currentView.set('code');
       }
 
-      const doc = this.#editorStore.documents.get()[fullPath];
       const previousFile = this.#filesStore.getFile(fullPath);
-      const previousContent = previousFile?.content ?? doc?.value;
+      const previousContent = previousFile?.content;
 
       if (!isStreaming && previousContent !== undefined && previousContent !== normalizedData.action.content) {
-        /*
-         * 全量 write 保持原写入语义，只把写入前后的内容挂到 action 状态，
-         * 供 Artifact/Workbench 以 old vs new 方式解释覆盖。
-         */
         artifact.runner.setFileDiffBaseline(data.actionId, {
           filePath: fullPath,
           oldContent: previousContent,
@@ -672,24 +788,17 @@ export class WorkbenchStore {
         });
       }
 
-      if (isStreaming || !doc) {
-        await artifact.runner.runAction(normalizedData, isStreaming);
-      }
-
-      this.#editorStore.updateFile(fullPath, normalizedData.action.content);
-
-      if (!isStreaming && normalizedData.action.content) {
-        await this.saveFile(fullPath);
-      }
-
-      if (!isStreaming) {
-        await artifact.runner.runAction(normalizedData);
-        this.#emitExecutionEvent(artifact, normalizedData, artifact.runner.actions.get()[data.actionId], artifact.runner.getExecutionResult(data.actionId));
-        this.resetAllFileModifications();
-      }
+      artifact.runner.markDisplayOnlyAction(data.actionId, normalizedData.action);
+      this.#emitDisplayOnlyExecutionEvent({
+        commandId: data.actionId,
+        toolCallId: data.actionId,
+        toolName: 'legacy.project_action.file',
+        status: 'complete',
+        filePath: fullPath,
+        byteLength: normalizedData.action.content.length,
+      });
     } else {
       await artifact.runner.runAction(data);
-      this.#emitExecutionEvent(artifact, data, artifact.runner.actions.get()[data.actionId], artifact.runner.getExecutionResult(data.actionId));
     }
   }
 
@@ -711,58 +820,24 @@ export class WorkbenchStore {
     return artifacts[id];
   }
 
-  /**
-   * 广播 file、shell 和 start 动作的执行事件。
-   */
-  #emitExecutionEvent(
-    artifact: ArtifactState,
-    data: ActionCallbackData,
-    actionState: ActionState | undefined,
-    executionResult?: { output: string; exitCode: number },
-  ) {
-    if (!actionState) {
-      return;
-    }
+  subscribeExecution(callback: (event: ToolExecutionEvent) => void) {
+    this.#executionSubscribers.add(callback);
 
-    const status = actionState.status;
-    if (status === 'pending' || status === 'running') {
-      return;
-    }
+    return () => {
+      this.#executionSubscribers.delete(callback);
+    };
+  }
 
-    const baseEvent: ToolRpcExecutionEvent = {
-      runId: artifact.messageId,
-      stepIndex: -1,
-      commandId: data.actionId,
-      toolCallId: data.actionId,
-      toolName: actionState.type === 'file' ? 'project_write_file' : 'project_run_command',
-      status,
-      error: 'error' in actionState ? actionState.error : undefined,
+  #emitDisplayOnlyExecutionEvent(input: Omit<ToolExecutionEvent, 'runId' | 'stepIndex'>) {
+    const event: ToolExecutionEvent = {
+      runId: 'display-only',
+      stepIndex: 0,
+      ...input,
     };
 
-    if (actionState.type === 'file') {
-      const content = typeof actionState.content === 'string' ? actionState.content : '';
-      const sha256 = data.action && 'sha256' in data.action ? (data.action as { sha256?: string }).sha256 : undefined;
-      const event: ToolRpcExecutionEvent = {
-        ...baseEvent,
-        filePath: actionState.filePath,
-        byteLength: new TextEncoder().encode(content).length,
-        sha256,
-      };
-      this.#executionListeners.forEach((listener) => listener(event));
-      return;
+    for (const subscriber of this.#executionSubscribers) {
+      subscriber(event);
     }
-
-    const preview = createCommandOutputTail(executionResult?.output);
-    const event: ToolRpcExecutionEvent = {
-      ...baseEvent,
-      command: actionState.content,
-      commandPreview: {
-        stdoutTail: preview.text,
-        truncated: preview.truncated,
-        exitCode: executionResult?.exitCode,
-      },
-    };
-    this.#executionListeners.forEach((listener) => listener(event));
   }
 
   async downloadZip() {
@@ -1098,3 +1173,70 @@ export class WorkbenchStore {
 }
 
 export const workbenchStore = new WorkbenchStore();
+
+function toWorkspaceRelativePath(filePath: string): string {
+  return filePath.startsWith(`${WORK_DIR}/`) ? filePath.slice(WORK_DIR.length + 1) : filePath.replace(/^\/+/, '');
+}
+
+function toWorkbenchPath(filePath: string): string {
+  if (filePath.startsWith(WORK_DIR)) {
+    return filePath;
+  }
+
+  return `${WORK_DIR}/${filePath.replace(/^\/+/, '')}`;
+}
+
+function normalizeWorkspaceFiles(input: FileMap | any[] | undefined): FileMap {
+  if (!input) {
+    return {};
+  }
+
+  if (!Array.isArray(input)) {
+    return Object.fromEntries(
+      Object.entries(input).map(([filePath, dirent]) => [toWorkbenchPath(filePath), dirent]),
+    ) as FileMap;
+  }
+
+  const files: FileMap = {};
+
+  for (const entry of input) {
+    if (!entry || typeof entry.path !== 'string') {
+      continue;
+    }
+
+    const filePath = toWorkbenchPath(entry.path);
+    files[filePath] =
+      entry.type === 'folder'
+        ? { type: 'folder' }
+        : {
+            type: 'file',
+            content: typeof entry.content === 'string' ? entry.content : '',
+            isBinary: !!entry.isBinary,
+            isContentLoaded: typeof entry.content === 'string',
+          };
+  }
+
+  return files;
+}
+
+function mergeDirtyFiles(
+  savedFiles: FileMap,
+  documents: Record<string, EditorDocument>,
+  dirtyFiles: Set<string>,
+): FileMap {
+  const merged = { ...savedFiles };
+
+  for (const filePath of dirtyFiles) {
+    const document = documents[filePath];
+
+    if (document) {
+      merged[filePath] = {
+        type: 'file',
+        content: document.value,
+        isBinary: document.isBinary,
+      };
+    }
+  }
+
+  return merged;
+}

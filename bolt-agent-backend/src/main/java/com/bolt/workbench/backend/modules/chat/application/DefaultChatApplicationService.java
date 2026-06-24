@@ -175,6 +175,10 @@ public class DefaultChatApplicationService implements ChatApplicationService {
         ReActAgentRequest request = ReActAgentRequest.builder()
                 .traceId(traceId)
                 .command(command)
+                .workspaceId(contextOutput == null || contextOutput.persistenceSession() == null
+                        || contextOutput.persistenceSession().getConversation() == null
+                        ? null
+                        : contextOutput.persistenceSession().getConversation().getWorkspaceId())
                 .executionState(executionState)
                 .initialMessages(messages)
                 .initialPreparedExecution(preparedExecution)
@@ -464,7 +468,8 @@ public class DefaultChatApplicationService implements ChatApplicationService {
                 safeMessages(command == null ? null : command.getMessages()),
                 null,
                 List.of(),
-                null);
+                null,
+                persistenceSession);
     }
 
     private boolean shouldPrepareContext(ChatExecutionCommand command) {
@@ -738,6 +743,8 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             return metadata;
         }
         putIfPresent(metadata, "conversationId", session.getConversation() == null ? null : session.getConversation().getId());
+        putIfPresent(metadata, "workspaceId", session.getConversation() == null ? null : session.getConversation().getWorkspaceId());
+        putIfPresent(metadata, "currentRevision", session.getCurrentRevision());
         putIfPresent(metadata, "runId", session.getRun() == null ? null : session.getRun().getId());
         putIfPresent(metadata, "requestMessageId", session.getUserMessage() == null ? null : session.getUserMessage().getId());
         putIfPresent(metadata, "assistantMessageId", resolveAssistantMessageId(session));
@@ -824,5 +831,6 @@ public class DefaultChatApplicationService implements ChatApplicationService {
             List<ChatMessage> messages,
             String contextBuffer,
             List<StreamEventDto> prefixEvents,
-            LlmUsage accumulatedUsage) {}
+            LlmUsage accumulatedUsage,
+            ChatPersistenceSession persistenceSession) {}
 }

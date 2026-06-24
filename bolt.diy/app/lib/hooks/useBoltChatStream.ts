@@ -15,6 +15,7 @@ export interface UseBoltChatStreamOptions {
 
 export interface StartBoltChatStreamOptions {
   body: unknown;
+  headers?: Record<string, string>;
 }
 
 export function useBoltChatStream(options: UseBoltChatStreamOptions = {}) {
@@ -49,7 +50,7 @@ export function useBoltChatStream(options: UseBoltChatStreamOptions = {}) {
   }, []);
 
   const start = useCallback(
-    async ({ body }: StartBoltChatStreamOptions) => {
+    async ({ body, headers }: StartBoltChatStreamOptions) => {
       stop();
 
       const abortController = new AbortController();
@@ -62,7 +63,10 @@ export function useBoltChatStream(options: UseBoltChatStreamOptions = {}) {
 
       const response = await fetch(api, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...headers,
+        },
         body: JSON.stringify(body),
         signal: abortController.signal,
       });

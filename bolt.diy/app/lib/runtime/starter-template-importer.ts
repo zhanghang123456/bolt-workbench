@@ -40,7 +40,7 @@ export function buildStarterTemplateFileMap(files: StarterTemplateImportFile[]):
 }
 
 /**
- * 生成给 Markdown 占位链路使用的 artifact 节点，统一 starter template 与 native project.action 的 Artifact UI 入口。
+ * 生成给 Markdown 占位链路使用的 artifact 节点，统一 starter template 与 artifact UI 入口。
  */
 export function buildArtifactPlaceholder(messageId: string, artifactId: string): string {
   return `<div class="__boltArtifact__" data-message-id="${messageId}" data-artifact-id="${artifactId}"></div>`;
@@ -54,7 +54,7 @@ export function buildStarterTemplatePlaceholder(messageId: string, artifactId: s
 }
 
 /**
- * 构造聊天消息列表可直接渲染的 assistant artifact 占位消息，供 native project.action 复用。
+ * 构造聊天消息列表可直接渲染的 assistant artifact 占位消息。
  */
 export function buildArtifactPlaceholderMessage(options: {
   id: string;

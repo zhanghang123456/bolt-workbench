@@ -65,8 +65,7 @@ public final class PromptTemplates {
             - Call project_write_file for every source or config file with complete file content.
             - project_write_file.filePath must be project-relative. Use `src/App.tsx`. Do not use `/home/project/package.json`.
             - Call project_run_command for project setup, install, start, or verification command suggestions.
-            - The project root is `/home/project`; project_run_command commands run from `/home/project` by default.
-            - You do not need to write `cd /home/project &&` inside project_run_command commands.
+            - The project root is `/workspace`; project_run_command commands run from `/workspace` by default.
             - After all file writing and modifications are complete, you need to call `project_run_command` to start the project.
             - Before each batch of tool calls, briefly state what was just completed and what you will do next.
             - Visible explanatory prose must never replace native tool calls.""";

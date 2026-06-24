@@ -61,6 +61,7 @@ export const Preview = memo(({ setSelectedElement }: PreviewProps) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const hasSelectedPreview = useRef(false);
   const previews = useStore(workbenchStore.previews);
+  const workspaceId = useStore(workbenchStore.workspaceId);
   const activePreview = previews[activePreviewIndex];
   const [displayPath, setDisplayPath] = useState('/');
   const [iframeUrl, setIframeUrl] = useState<string | undefined>();
@@ -91,6 +92,16 @@ export const Preview = memo(({ setSelectedElement }: PreviewProps) => {
   const [isExpoQrModalOpen, setIsExpoQrModalOpen] = useState(false);
 
   useEffect(() => {
+    if (!workspaceId) {
+      return;
+    }
+
+    void workbenchStore.syncSavedWorkspaceToWebContainer().catch((error) => {
+      console.error('[Preview] Failed to sync saved workspace:', error);
+    });
+  }, [workspaceId]);
+
+  useEffect(() => {
     if (!activePreview) {
       setIframeUrl(undefined);
       setDisplayPath('/');
@@ -118,9 +129,11 @@ export const Preview = memo(({ setSelectedElement }: PreviewProps) => {
   }, [previews, findMinPortIndex]);
 
   const reloadPreview = () => {
-    if (iframeRef.current) {
-      iframeRef.current.src = iframeRef.current.src;
-    }
+    void workbenchStore.syncSavedWorkspaceToWebContainer().finally(() => {
+      if (iframeRef.current) {
+        iframeRef.current.src = iframeRef.current.src;
+      }
+    });
   };
 
   const toggleFullscreen = async () => {

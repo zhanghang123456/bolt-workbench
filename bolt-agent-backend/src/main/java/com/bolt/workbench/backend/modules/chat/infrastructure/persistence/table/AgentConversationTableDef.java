@@ -11,6 +11,7 @@ public final class AgentConversationTableDef {
     public static final String TITLE = "title";
     public static final String STATUS = "status";
     public static final String SOURCE = "source";
+    public static final String WORKSPACE_ID = "workspace_id";
     public static final String CREATED_AT = "created_at";
     public static final String UPDATED_AT = "updated_at";
     public static final String ARCHIVED_AT = "archived_at";

@@ -18,6 +18,7 @@ public class ReActAgentRequest {
 
     private String traceId;
     private ChatExecutionCommand command;
+    private Long workspaceId;
     private ChatExecutionState executionState;
     private List<ChatMessage> initialMessages;
     private LlmCallApplicationService.PreparedExecution initialPreparedExecution;

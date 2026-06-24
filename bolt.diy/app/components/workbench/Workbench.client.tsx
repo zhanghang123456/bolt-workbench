@@ -20,6 +20,7 @@ import { cubicEasingFn } from '~/utils/easings';
 import { renderLogger } from '~/utils/logger';
 import { EditorPanel } from './EditorPanel';
 import { Preview } from './Preview';
+import { SaveBeforeActionDialog } from './SaveBeforeActionDialog';
 import useViewport from '~/lib/hooks';
 
 import { usePreviewStore } from '~/lib/stores/previews';
@@ -308,14 +309,28 @@ export const Workbench = memo(
     const streaming = useStore(streamingState);
     const { exportChat } = useChatHistory();
     const [isSyncing, setIsSyncing] = useState(false);
+    const [pendingView, setPendingView] = useState<WorkbenchViewType | undefined>();
+    const [isSaveDialogOpen, setIsSaveDialogOpen] = useState(false);
+    const [isSavingBeforeView, setIsSavingBeforeView] = useState(false);
 
-    const setSelectedView = (view: WorkbenchViewType) => {
+    const setSelectedView = async (view: WorkbenchViewType) => {
+      if (view === 'preview' && workbenchStore.dirtyFileCount > 0) {
+        setPendingView(view);
+        setIsSaveDialogOpen(true);
+
+        return;
+      }
+
       workbenchStore.currentView.set(view);
+
+      if (view === 'preview') {
+        await workbenchStore.syncSavedWorkspaceToWebContainer();
+      }
     };
 
     useEffect(() => {
       if (hasPreview) {
-        setSelectedView('preview');
+        void setSelectedView('preview');
       }
     }, [hasPreview]);
 
@@ -332,12 +347,15 @@ export const Workbench = memo(
     }, []);
 
     const onFileSelect = useCallback((filePath: string | undefined) => {
-      workbenchStore.setSelectedFile(filePath);
+      void workbenchStore.setSelectedFileFromWorkspace(filePath).catch(() => {
+        toast.error('Failed to load file');
+      });
     }, []);
 
     const onFileSave = useCallback(() => {
       workbenchStore
         .saveCurrentDocument()
+        .then(() => workbenchStore.syncSavedWorkspaceToWebContainer())
         .then(() => {
           // Explicitly refresh all previews after a file save
           const previewStore = usePreviewStore();
@@ -353,9 +371,43 @@ export const Workbench = memo(
     }, []);
 
     const handleSelectFile = useCallback((filePath: string) => {
-      workbenchStore.setSelectedFile(filePath);
+      void workbenchStore.setSelectedFileFromWorkspace(filePath);
       workbenchStore.currentView.set('diff');
     }, []);
+
+    const continueToPendingView = useCallback(
+      async (saveFirst: boolean) => {
+        const view = pendingView;
+
+        if (!view) {
+          setIsSaveDialogOpen(false);
+          return;
+        }
+
+        setIsSavingBeforeView(saveFirst);
+
+        try {
+          if (saveFirst) {
+            await workbenchStore.saveAllFiles();
+          }
+
+          workbenchStore.currentView.set(view);
+
+          if (view === 'preview') {
+            await workbenchStore.syncSavedWorkspaceToWebContainer();
+          }
+
+          setPendingView(undefined);
+          setIsSaveDialogOpen(false);
+        } catch (error) {
+          console.error('Failed to continue after save decision:', error);
+          toast.error(saveFirst ? 'Failed to save files' : 'Failed to open preview');
+        } finally {
+          setIsSavingBeforeView(false);
+        }
+      },
+      [pendingView],
+    );
 
     const handleSyncFiles = useCallback(async () => {
       setIsSyncing(true);
@@ -403,7 +455,11 @@ export const Workbench = memo(
                       }
                     }}
                   />
-                  <Slider selected={selectedView} options={sliderOptions} setSelected={setSelectedView} />
+                  <Slider
+                    selected={selectedView}
+                    options={sliderOptions}
+                    setSelected={(view) => void setSelectedView(view)}
+                  />
                   <div className="ml-auto" />
                   {selectedView === 'code' && (
                     <div className="flex overflow-y-auto">
@@ -508,6 +564,18 @@ export const Workbench = memo(
               </div>
             </div>
           </div>
+          <SaveBeforeActionDialog
+            open={isSaveDialogOpen}
+            dirtyCount={unsavedFiles.size}
+            actionLabel="open preview"
+            isSaving={isSavingBeforeView}
+            onSaveAndContinue={() => void continueToPendingView(true)}
+            onContinueWithoutSaving={() => void continueToPendingView(false)}
+            onCancel={() => {
+              setPendingView(undefined);
+              setIsSaveDialogOpen(false);
+            }}
+          />
         </motion.div>
       )
     );
